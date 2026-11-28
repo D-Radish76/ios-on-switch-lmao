@@ -109,7 +109,7 @@ static void refusals(void)
                 XCHECK(r.gate.cause == (field == 3 ? T4A_CAUSE_CONFLICT : T4A_CAUSE_NOT_IDLE), "field %d bit %d cause %d", field, bit, r.gate.cause);
             }
     xrig r;
-    for (int mutate = 0; mutate < 4; mutate++) {
+    for (int mutate = 0; mutate < 6; mutate++) {
         xrig_init(&r, T4A_PROFILE_MAINLINE, 5, 60, 250000, 0);
         if (mutate == 0)
             r.gate.params.ptv_address = 0x60005070u;
@@ -117,8 +117,12 @@ static void refusals(void)
             r.gate.params.config_word = (r.gate.params.config_word & ~0xfu) | 7;
         else if (mutate == 2)
             r.gate.params.config_word |= 1u << 14;
-        else
+        else if (mutate == 3)
             r.gate.params.config_word &= ~0xfu;
+        else if (mutate == 4)
+            r.gate.params.profile = T4A_PROFILE_NVIDIA;
+        else
+            r.gate.params.other_ptv_address = 0x60005088u;
         XCHECK(arm(&r) == T4A_REFUSED_RUN && r.gate.cause == T4A_CAUSE_BAD_PARAMS && r.sim.accesses == 0 && xrig_writes(&r) == 0,
                "inconsistent params %d are refused before any access", mutate);
     }

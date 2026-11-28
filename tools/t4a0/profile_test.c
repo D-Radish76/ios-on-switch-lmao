@@ -33,12 +33,45 @@ static void consistency(void)
         p.config_word = (p.config_word & ~0xfu) | id;
         XCHECK(t4a_params_consistent(&p) == (id == 5), "id %u against the TMR5 address", id);
     }
-    for (int bit = 0; bit < 32; bit++) {
-        p = base;
-        p.config_word ^= 1u << bit;
-        int used = (T4A_CONFIG_USED_BITS >> bit) & 1;
-        XCHECK(t4a_params_consistent(&p) == (used && bit >= 4), "config bit %d flipped", bit);
-    }
+    for (int kind = 0; kind < 2; kind++)
+        for (uint32_t source = 5; source <= 7; source += 2)
+            for (uint32_t timeout = 1; timeout <= 255; timeout += 7) {
+                t4a_profile_make(&base, kind, source, timeout);
+                XCHECK(t4a_params_consistent(&base), "made params are consistent");
+                for (int field = 0; field < 4; field++)
+                    for (int bit = 0; bit < 32; bit++) {
+                        p = base;
+                        (field == 0 ? &p.ptv_word : field == 1 ? &p.config_word : field == 2 ? &p.ptv_address : &p.other_ptv_address)[0] ^= 1u << bit;
+                        XCHECK(!t4a_params_consistent(&p), "kind %d source %u timeout %u field %d bit %d flipped", kind, source, timeout, field, bit);
+                    }
+                for (int bit = 0; bit < 32; bit++) {
+                    p = base;
+                    p.profile ^= 1u << bit;
+                    XCHECK(!t4a_params_consistent(&p) || (bit == 0 && timeout == 1), "profile field bit %d flipped", bit);
+                    p = base;
+                    p.timeout_s ^= 1u << bit;
+                    XCHECK(!t4a_params_consistent(&p), "timeout field bit %d flipped", bit);
+                }
+                p = base;
+                p.profile = kind ? T4A_PROFILE_NVIDIA : T4A_PROFILE_MAINLINE;
+                XCHECK(!t4a_params_consistent(&p) || timeout == 1, "profile swapped (%d, %u s)", kind, timeout);
+                p = base;
+                p.other_ptv_address = p.ptv_address;
+                XCHECK(!t4a_params_consistent(&p), "other PTV equal to own");
+                p = base;
+                p.profile = T4A_PROFILE_UNSET;
+                XCHECK(!t4a_params_consistent(&p), "unset profile");
+            }
+    t4a_params_make(&p, 5, 4, 250000);
+    XCHECK(!t4a_params_consistent(&p), "params from the raw builder carry no profile");
+}
+
+static void bad_profile_values(void)
+{
+    t4a_params p;
+    static const int kinds[] = {-1, 2, 3, 0xff, 0x100, 0x7fffffff};
+    for (unsigned i = 0; i < sizeof kinds / sizeof kinds[0]; i++)
+        XCHECK(t4a_profile_make(&p, (enum t4a_profile)kinds[i], 5, 60) != 0, "profile value %d refused", kinds[i]);
 }
 
 static void check_profile(enum t4a_profile kind, uint32_t source, uint32_t timeout)
@@ -90,5 +123,6 @@ void run_profile_tests(void)
 {
     table();
     consistency();
+    bad_profile_values();
     profiles();
 }

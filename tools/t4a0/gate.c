@@ -19,6 +19,8 @@ int t4a_params_make(t4a_params *params, uint32_t source, uint32_t period_field, 
         params->source = source;
         params->ptv_address = candidates[i].ptv_address;
         params->other_ptv_address = candidates[i].other_ptv_address;
+        params->profile = T4A_PROFILE_UNSET;
+        params->timeout_s = 0;
         params->ptv_word = PTV_ENABLE | PTV_PERIODIC | ptv_count;
         params->config_word = source | (period_field << 4) | CONFIG_PMC2CAR;
         return 0;

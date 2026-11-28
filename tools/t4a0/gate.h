@@ -35,10 +35,14 @@ enum t4a_verdict { T4A_ALLOWED, T4A_DENIED, T4A_REFUSED_RUN, T4A_HUNG_RUN };
 #define T4A_PMC_SCRATCH0 0x7000e450u
 #define T4A_RCM_REQUEST 2u
 
+#define T4A_PROFILE_UNSET 0xffu
+
 typedef struct t4a_params {
     uint32_t source;
     uint32_t ptv_address;
     uint32_t other_ptv_address;
+    uint32_t profile;
+    uint32_t timeout_s;
     uint32_t ptv_word;
     uint32_t config_word;
 } t4a_params;

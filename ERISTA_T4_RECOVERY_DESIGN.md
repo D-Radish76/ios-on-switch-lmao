@@ -265,7 +265,7 @@ Findings that change the next steps:
 - NVIDIA arithmetic is exact (1000000 divides by 4). A 32 bit `timeout * 1000000` wraps from 4295 s, far outside the 255 s limit.
 - On a clean run the abort path stops the timer first and clears the RCM request second. A normal finish clears the request first.
 
-Mutation test: `t4a0_mutation_test` removes 26 refusals one at a time in a temp copy and needs the host tests to fail each time. One mutation was not observable at first (an inactive first STS read) and got a new failure model. A check of PTV above 29 bits in `profile_make` cannot be reached within 255 s, so it is defence only.
+Mutation test: `t4a0_mutation_test` removes 27 refusals one at a time in a temp copy and needs the host tests to fail each time. One mutation was not observable at first (an inactive first STS read) and got a new failure model. A check of PTV above 29 bits in `profile_make` cannot be reached within 255 s, so it is defence only.
 
 Unverified, treated as assumptions: the TMR5 and TMR7 PTV addresses and their ids come from the driver text and `heartbeat.h`, not a TRM table; TMR6, TMR9, TMR10 and WDT4 addresses follow the usual 8 byte timer spacing and a 0x20 WDT stride; the mainline profile words come from the earlier design notes and were not fetched again; the model's count and expiry semantics follow the NVIDIA driver's field layout and are not measured; whether timer 7 is idle after hekate is unknown.
 
