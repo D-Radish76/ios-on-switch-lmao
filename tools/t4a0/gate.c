@@ -5,8 +5,8 @@
 #define PTV_COUNT_MASK 0x1fffffffu
 #define CONFIG_PMC2CAR (1u << 15)
 
-static const struct { uint32_t source; uint32_t ptv_address; } candidates[] = {
-    {0, 0x60005088u}, {5, 0x60005060u}, {7, 0x60005070u},
+static const struct { uint32_t source; uint32_t ptv_address; uint32_t other_ptv_address; } candidates[] = {
+    {0, 0x60005088u, 0x60005060u}, {5, 0x60005060u, 0x60005070u}, {7, 0x60005070u, 0x60005060u},
 };
 
 int t4a_params_make(t4a_params *params, uint32_t source, uint32_t period_field, uint32_t ptv_count)
@@ -18,6 +18,7 @@ int t4a_params_make(t4a_params *params, uint32_t source, uint32_t period_field, 
             continue;
         params->source = source;
         params->ptv_address = candidates[i].ptv_address;
+        params->other_ptv_address = candidates[i].other_ptv_address;
         params->ptv_word = PTV_ENABLE | PTV_PERIODIC | ptv_count;
         params->config_word = source | (period_field << 4) | CONFIG_PMC2CAR;
         return 0;
@@ -59,6 +60,21 @@ static int hang(t4a_gate *gate)
     return T4A_HUNG_RUN;
 }
 
+static int rcm_clear(t4a_gate *gate, const t4a_io *io)
+{
+    uint64_t seen;
+    int status = emit(gate, io, T4A_PMC_SCRATCH0, gate->pmc_before);
+
+    if (status == T4A_OK)
+        status = io->read(io->context, T4A_PMC_SCRATCH0, 32, &seen);
+    if (status != T4A_OK)
+        return status;
+    if (seen != gate->pmc_before)
+        return T4A_FAULT;
+    gate->rcm_set = 0;
+    return T4A_OK;
+}
+
 static int stop_sequence(t4a_gate *gate, const t4a_io *io, enum t4a_cause cause)
 {
     const struct { uint32_t address; uint32_t value; } steps[] = {
@@ -81,7 +97,20 @@ static int stop_sequence(t4a_gate *gate, const t4a_io *io, enum t4a_cause cause)
     status = io->read(io->context, gate->params.ptv_address, 32, &seen);
     if (status == T4A_HANG)
         return hang(gate);
-    gate->state = status == T4A_OK && seen == 0 ? T4A_STOPPED : T4A_STOP_FAILED;
+    if (status == T4A_OK && seen == 0)
+        status = io->read(io->context, T4A_STATUS, 32, &seen);
+    else if (status == T4A_OK)
+        seen = 1;
+    if (status == T4A_HANG)
+        return hang(gate);
+    gate->state = status == T4A_OK && !(seen & 1) ? T4A_STOPPED : T4A_STOP_FAILED;
+    if (gate->rcm_set) {
+        status = rcm_clear(gate, io);
+        if (status == T4A_HANG)
+            return hang(gate);
+        if (status != T4A_OK)
+            gate->state = T4A_STOP_FAILED;
+    }
     return T4A_REFUSED_RUN;
 }
 
@@ -110,8 +139,8 @@ static int refuse(t4a_gate *gate, const t4a_io *io, enum t4a_cause cause)
 
 static int read_allowed(const t4a_gate *gate, uint32_t address)
 {
-    return address == T4A_TMRUS || address == gate->params.ptv_address || address == T4A_CONFIG ||
-           address == T4A_STATUS;
+    return address == T4A_TMRUS || address == gate->params.ptv_address || address == gate->params.other_ptv_address ||
+           address == T4A_CONFIG || address == T4A_STATUS;
 }
 
 int t4a_gate_read(t4a_gate *gate, const t4a_io *io, uint32_t address, unsigned width, uint64_t *value)
@@ -214,4 +243,62 @@ int t4a_gate_verify(t4a_gate *gate, const t4a_io *io)
         return stop_sequence(gate, io, T4A_CAUSE_READBACK);
     gate->read_back_ok = 1;
     return T4A_ALLOWED;
+}
+
+void t4a_gate_enable_rcm(t4a_gate *gate)
+{
+    if (gate->state == T4A_INIT)
+        gate->rcm_enabled = 1;
+}
+
+int t4a_gate_rcm_request(t4a_gate *gate, const t4a_io *io)
+{
+    uint64_t before, seen;
+    int status;
+
+    if (!gate->rcm_enabled || gate->rcm_set || !t4a_gate_may_park(gate)) {
+        gate->denied++;
+        return T4A_DENIED;
+    }
+    status = io->read(io->context, T4A_PMC_SCRATCH0, 32, &before);
+    if (status == T4A_HANG)
+        return hang(gate);
+    if (status == T4A_OK)
+        status = io->read(io->context, T4A_PMC_SCRATCH0, 32, &seen);
+    if (status == T4A_HANG)
+        return hang(gate);
+    if (status != T4A_OK)
+        return stop_sequence(gate, io, T4A_CAUSE_READ_FAULT);
+    if (seen != before)
+        return stop_sequence(gate, io, T4A_CAUSE_READBACK);
+    if (before & T4A_RCM_REQUEST)
+        return stop_sequence(gate, io, T4A_CAUSE_RCM_PRESET);
+    gate->pmc_before = (uint32_t)before;
+    gate->rcm_set = 1;
+    status = emit(gate, io, T4A_PMC_SCRATCH0, gate->pmc_before | T4A_RCM_REQUEST);
+    if (status == T4A_OK)
+        status = io->read(io->context, T4A_PMC_SCRATCH0, 32, &seen);
+    if (status == T4A_HANG)
+        return hang(gate);
+    if (status != T4A_OK)
+        return stop_sequence(gate, io, T4A_CAUSE_WRITE_FAULT);
+    if (seen != (gate->pmc_before | T4A_RCM_REQUEST))
+        return stop_sequence(gate, io, T4A_CAUSE_READBACK);
+    return T4A_ALLOWED;
+}
+
+int t4a_gate_finish(t4a_gate *gate, const t4a_io *io)
+{
+    if (gate->state != T4A_ARMED) {
+        gate->denied++;
+        return T4A_DENIED;
+    }
+    if (gate->rcm_set && rcm_clear(gate, io) == T4A_HANG)
+        return hang(gate);
+    return stop_sequence(gate, io, T4A_CAUSE_NONE);
+}
+
+int t4a_gate_abort(t4a_gate *gate, const t4a_io *io, enum t4a_cause cause)
+{
+    return gate->state == T4A_ARMED ? stop_sequence(gate, io, cause) : refuse(gate, io, cause);
 }

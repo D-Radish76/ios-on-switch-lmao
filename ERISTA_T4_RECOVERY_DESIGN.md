@@ -242,6 +242,33 @@ Host only. No new device access function, no loader, no package, no card, no MMI
 
 Safety checks beyond the unit tests: the eleven earlier diagnostic hashes, `diag_t3r` and `diag_t3` stay unchanged against `907ae9923` and `35d04ec55`; no step after E1 to E8 adds a write, a read address or a package; every new refusal has a test that fails if the refusal is removed; the Mac result of `t4a0_gate_test` is recorded before T4-A1 starts.
 
+## T4-A0 host extension: what was built and what it proves
+
+Host only, in `tools/t4a0`. No device access, no loader, no package. The pass condition is the model's state changes and refusals. It does not show that a real watchdog resets a hung console.
+
+| Policy | Where | Checked by |
+| --- | --- | --- |
+| E1 sources 5 and 7, id in CFG bits 3:0 must match the PTV address, source 0 refused | `profile.c` | `profile_test.c` (every id 0 to 15, every CFG bit flipped) |
+| E2 NVIDIA and mainline words, 1 to 255 s | `profile.c` | every timeout, both profiles, both sources: totals, 29 bit PTV, 8 bit period, CFG bits |
+| E3 STS after arming | `ext.c`, `sim.c` | active bit, count change across a TMRUS interval, expiry 0; four failure models plus a frozen TMRUS |
+| E4 idle precondition and the second candidate timer | `gate.c`, `ext.c` | every bit of PTV, CFG, STS and the other PTV, both sources |
+| E5 reset as a model outcome | `sim.c` | fourth expiry sets `reset_taken`; no timing is claimed |
+| E6 PMC_SCRATCH0 bit 1, off by default | `gate.c` | no PMC access with the switch off; set, clear, order, preset bit, fault sweep |
+| E7 I2C5, MAX77620, WDT4, TMR6, TMR9, TMR10 refused | `guard.c` | address sweeps over three ranges, with and without RCM |
+| E8 store audit | `ext_rig.h` | every run's log is checked against an allowlist written out a second time |
+
+Findings that change the next steps:
+
+- Period field 1 (the NVIDIA profile) never shows a count decrease before its first expiry, so the model can only say "active, expiry 0". The mainline profile (PTV 0.25 s, period T) shows a decrease within a second. A confirmation with the NVIDIA profile needs a wait of one PTV tick (up to 63.75 s at 255 s), and period 1 cannot tell a frozen count from a live one.
+- A single read of PMC_SCRATCH0 that came back wrong would have been written back with bit 1 set. The gate now reads it twice and stops on a mismatch.
+- A stop that only checked PTV 0 reported STOPPED after a dropped DISABLE. The stop now also reads STS and needs COUNTER_ACTIVE clear.
+- NVIDIA arithmetic is exact (1000000 divides by 4). A 32 bit `timeout * 1000000` wraps from 4295 s, far outside the 255 s limit.
+- On a clean run the abort path stops the timer first and clears the RCM request second. A normal finish clears the request first.
+
+Mutation test: `t4a0_mutation_test` removes 26 refusals one at a time in a temp copy and needs the host tests to fail each time. One mutation was not observable at first (an inactive first STS read) and got a new failure model. A check of PTV above 29 bits in `profile_make` cannot be reached within 255 s, so it is defence only.
+
+Unverified, treated as assumptions: the TMR5 and TMR7 PTV addresses and their ids come from the driver text and `heartbeat.h`, not a TRM table; TMR6, TMR9, TMR10 and WDT4 addresses follow the usual 8 byte timer spacing and a 0x20 WDT stride; the mainline profile words come from the earlier design notes and were not fetched again; the model's count and expiry semantics follow the NVIDIA driver's field layout and are not measured; whether timer 7 is idle after hekate is unknown.
+
 ## Questions for the owner
 
 1. What does the console do at power-on with no jig and no USB cable: the eMMC firmware, or something else? This decides whether P2 is a usable landing.

@@ -18,9 +18,36 @@ int t4a_sim_counting(const t4a_sim *sim)
     return sim->started && !sim->disabled && sim->ptv != 0;
 }
 
+uint32_t t4a_sim_status(const t4a_sim *sim)
+{
+    uint32_t tick = sim->ptv & 0x1fffffffu, period = (sim->config >> 4) & 0xffu;
+    uint64_t ticks, expiries;
+
+    if (!sim->started || sim->disabled || sim->sts_fault == T4A_STS_NEVER_ACTIVE || !period)
+        return sim->status;
+    ticks = tick && sim->sts_fault != T4A_STS_STATIC_COUNT ? sim->elapsed_us / tick : 0;
+    expiries = sim->sts_fault == T4A_STS_EARLY_EXPIRY ? 1 : ticks / period;
+    return 1u | (uint32_t)(period - ticks % period) << 4 | (uint32_t)(expiries > 3 ? 3 : expiries) << 12;
+}
+
+void t4a_sim_advance(t4a_sim *sim, uint64_t microseconds)
+{
+    uint32_t tick = sim->ptv & 0x1fffffffu, period = (sim->config >> 4) & 0xffu;
+
+    if (!sim->started || sim->disabled || sim->reset_taken)
+        return;
+    sim->elapsed_us += microseconds;
+    if (tick && period && sim->elapsed_us / tick / period >= 4) {
+        sim->reset_taken = 1;
+        sim->landing_rcm = (sim->pmc_scratch0 & T4A_RCM_REQUEST) != 0;
+        sim->started = 0;
+    }
+}
+
 static enum t4a_fault_kind next_fault(t4a_sim *sim)
 {
     unsigned index = sim->accesses++;
+    t4a_sim_advance(sim, sim->us_per_access);
     for (unsigned i = 0; i < sim->injected; i++)
         if (index == sim->fault_index[i])
             return sim->fault_kind[i];
@@ -51,10 +78,16 @@ static int sim_read(void *context, uint32_t address, unsigned width, uint64_t *v
             seen = sim->ptv;
         else if (address == T4A_CONFIG)
             seen = sim->config;
+        else if (address == sim->other_ptv_address)
+            seen = sim->other_ptv;
         else if (address == T4A_STATUS)
-            seen = sim->status;
+            seen = ++sim->status_reads == 2 && sim->sts_fault == T4A_STS_IDLE_ON_SECOND_READ ? t4a_sim_status(sim) & ~1u : t4a_sim_status(sim);
+        else if (address == T4A_PMC_SCRATCH0)
+            seen = sim->pmc_scratch0;
         else if (address == T4A_TMRUS)
-            seen = 0x1000u + 100u * sim->accesses;
+            seen = (uint32_t)(0x1000u + 100u * sim->accesses + sim->elapsed_us);
+        if (address == T4A_TMRUS && sim->tmrus_frozen)
+            seen = 0x1000u;
         if (fault == T4A_FAULT_CORRUPT)
             seen ^= 1;
         *value = seen;
@@ -69,11 +102,14 @@ static void apply(t4a_sim *sim, uint32_t address, uint64_t value)
         sim->ptv = (uint32_t)value;
     else if (address == T4A_CONFIG)
         sim->config = (uint32_t)value;
+    else if (address == T4A_PMC_SCRATCH0)
+        sim->pmc_scratch0 = (uint32_t)value;
     else if (address == T4A_UNLOCK)
         sim->unlocked = value == T4A_UNLOCK_KEY;
     else if (address == T4A_COMMAND && value == T4A_START) {
         sim->started = 1;
         sim->disabled = 0;
+        sim->elapsed_us = 0;
         sim->starts++;
     } else if (address == T4A_COMMAND && value == T4A_DISABLE && sim->unlocked)
         sim->disabled = 1;

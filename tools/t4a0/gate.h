@@ -19,6 +19,7 @@ enum t4a_state {
 enum t4a_cause {
     T4A_CAUSE_NONE, T4A_CAUSE_REFUSAL, T4A_CAUSE_READBACK, T4A_CAUSE_WRITE_FAULT,
     T4A_CAUSE_READ_FAULT, T4A_CAUSE_NOT_IDLE, T4A_CAUSE_SECOND_ARM, T4A_CAUSE_BAD_PARAMS,
+    T4A_CAUSE_CONFLICT, T4A_CAUSE_NOT_COUNTING, T4A_CAUSE_EARLY_EXPIRY, T4A_CAUSE_RCM_PRESET,
 };
 
 enum t4a_verdict { T4A_ALLOWED, T4A_DENIED, T4A_REFUSED_RUN, T4A_HUNG_RUN };
@@ -31,10 +32,13 @@ enum t4a_verdict { T4A_ALLOWED, T4A_DENIED, T4A_REFUSED_RUN, T4A_HUNG_RUN };
 #define T4A_UNLOCK_KEY 0xc45au
 #define T4A_START 1u
 #define T4A_DISABLE 2u
+#define T4A_PMC_SCRATCH0 0x7000e450u
+#define T4A_RCM_REQUEST 2u
 
 typedef struct t4a_params {
     uint32_t source;
     uint32_t ptv_address;
+    uint32_t other_ptv_address;
     uint32_t ptv_word;
     uint32_t config_word;
 } t4a_params;
@@ -49,6 +53,8 @@ typedef struct t4a_gate {
     unsigned denied;
     int read_back_ok;
     int line_drawn;
+    int rcm_enabled, rcm_set;
+    uint32_t pmc_before;
     int *once;
 } t4a_gate;
 
@@ -61,6 +67,14 @@ void t4a_gate_draw(t4a_gate *gate);
 int t4a_gate_read(t4a_gate *gate, const t4a_io *io, uint32_t address, unsigned width, uint64_t *value);
 int t4a_gate_write(t4a_gate *gate, const t4a_io *io, uint32_t address, unsigned width, uint64_t value);
 int t4a_gate_verify(t4a_gate *gate, const t4a_io *io);
+
+/* RCM request (PMC_SCRATCH0 bit 1) is off until enabled, and only valid on an armed, verified gate. */
+void t4a_gate_enable_rcm(t4a_gate *gate);
+int t4a_gate_rcm_request(t4a_gate *gate, const t4a_io *io);
+/* Normal end of a run: clears a pending RCM request first, then runs the stop order. */
+int t4a_gate_finish(t4a_gate *gate, const t4a_io *io);
+/* Stops an armed gate (or refuses an unarmed one) for a failure found by a layer above the gate. */
+int t4a_gate_abort(t4a_gate *gate, const t4a_io *io, enum t4a_cause cause);
 
 int t4a_gate_is_terminal(const t4a_gate *gate);
 int t4a_gate_may_park(const t4a_gate *gate);

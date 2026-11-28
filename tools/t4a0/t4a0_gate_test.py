@@ -9,7 +9,10 @@ import unittest
 from pathlib import Path
 
 HERE = Path('tools/t4a0')
-SOURCES = ('gate.c', 'sim.c', 'sequence.c')
+SOURCES = ('gate.c', 'sim.c', 'sequence.c', 'profile.c', 'guard.c', 'ext.c')
+HEADERS = ('gate.h', 'sim.h', 'sequence.h', 'profile.h', 'guard.h', 'ext.h', 'ext_rig.h')
+TESTS = {'gate_test.c': r't4a0 gate: \d+ checks, 0 failures', 'ext_test.c': r't4a0 ext: \d+ checks, 0 failures'}
+EXT_TEST_FILES = ('ext_test.c', 'profile_test.c', 'rcm_test.c')
 TARGET = 't4a0_gate_test'
 SOURCE_SUFFIXES = ('.c', '.h', '.py', '.bazel')
 # Entries Bazel puts next to the test in its runfiles tree. MEASURED were listed on the Mac (2f3f8314b, 2026-11-27);
@@ -27,21 +30,26 @@ DESIGN = Path('ERISTA_T4A_DESIGN.md').read_text()
 
 
 class Host(unittest.TestCase):
-    @unittest.skipUnless(shutil.which('clang') or shutil.which('cc'), 'no C compiler on PATH')
-    def test_the_c_tests_pass_with_warnings_as_errors(self) -> None:
-        compiler = shutil.which('clang') or shutil.which('cc')
+    def build_and_run(self, compiler: str, tests: tuple[str, ...], expected: str) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp) / 'gate_test'
+            out = Path(tmp) / 'test'
             built = subprocess.run(
                 [compiler, '-std=c11', '-Wall', '-Wextra', '-Werror', '-O1', f'-I{HERE}',
-                 *(str(HERE / s) for s in (*SOURCES, 'gate_test.c')), '-o', str(out)],
+                 *(str(HERE / s) for s in (*SOURCES, *tests)), '-o', str(out)],
                 capture_output=True, text=True, check=False,
             )  # fmt: skip
             self.assertEqual(0, built.returncode, built.stderr)
             ran = subprocess.run([str(out)], capture_output=True, text=True, check=False)
         self.assertEqual(0, ran.returncode, ran.stdout[-2000:])
-        self.assertRegex(ran.stdout, r't4a0 gate: \d+ checks, 0 failures')
-        self.assertIn('fault pairs:', ran.stdout)
+        self.assertRegex(ran.stdout, expected)
+        if tests == ('gate_test.c',):
+            self.assertIn('fault pairs:', ran.stdout)
+
+    @unittest.skipUnless(shutil.which('clang') or shutil.which('cc'), 'no C compiler on PATH')
+    def test_the_c_tests_pass_with_warnings_as_errors(self) -> None:
+        compiler = shutil.which('clang') or shutil.which('cc')
+        self.build_and_run(compiler, ('gate_test.c',), TESTS['gate_test.c'])
+        self.build_and_run(compiler, EXT_TEST_FILES, TESTS['ext_test.c'])
 
 
 def in_bazel() -> bool:
@@ -112,7 +120,7 @@ class Isolation(unittest.TestCase):
         self.assertEqual([], unexpected(HERE, bazel=in_bazel()))
 
     def test_nothing_reaches_a_device_or_the_loader(self) -> None:
-        for name in (*SOURCES, 'gate.h', 'sim.h', 'sequence.h', 'gate_test.c'):
+        for name in (*SOURCES, *HEADERS, 'gate_test.c', *EXT_TEST_FILES):
             text = (HERE / name).read_text()
             self.assertNotRegex(text, r'\bvolatile\b|\basm\b|__asm__|\bsmc\b', name)
             for include in re.findall(r'#include <([^>]+)>', text):
@@ -122,7 +130,9 @@ class Isolation(unittest.TestCase):
 
     def test_the_gate_has_one_store(self) -> None:
         self.assertEqual(1, len(re.findall(r'io->write\(', (HERE / 'gate.c').read_text())))
-        self.assertNotIn('->write(', (HERE / 'sequence.c').read_text())
+        for name in ('sequence.c', 'ext.c', 'profile.c'):
+            self.assertNotIn('->write(', (HERE / name).read_text(), name)
+        self.assertEqual(1, len(re.findall(r'inner\.write\(', (HERE / 'guard.c').read_text())))
 
     def test_no_build_target_links_it_and_no_loader_includes_it(self) -> None:
         build = (HERE / 'BUILD.bazel').read_text()
