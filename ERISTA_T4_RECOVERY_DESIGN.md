@@ -25,7 +25,7 @@ Status after this round. "Closer" means the new evidence below narrows it; nothi
 | Access number recorded before each access, in DRAM | A1 | open, a loader change |
 | Idle check aligned with T4-R (two `TMRUS` reads) | A1 | open |
 | The park loop (`wfe` with the event stream, or a `cntpct` spin) | A1 | open; the event stream wrote `CNTKCTL_EL1` in the loader exit before, so it is plausible at EL1 |
-| Timer source: index 5 at PTV `0x60005060`, or index 7 | A1 condition 2 | open. NVIDIA's L4T 28.2 page says "WDT0 is configured to use TIMER7" (P, vendor, tool summary); mainline Linux and this tree's panic path use 5. Only the TRM or a measurement settles it |
+| Timer source: index 5 at PTV `0x60005060`, or index 7 | A1 condition 2 | narrowed on 2026-11-29: two drivers choose two timers (see the section on TMR5 and TMR7); still open as a choice. NVIDIA's L4T 28.2 page says "WDT0 is configured to use TIMER7" (P, vendor, tool summary); mainline Linux and this tree's panic path use 5. Only the TRM or a measurement settles it |
 | The period unit and `T_A` | A1 condition 4 | open; Linux's 250 ms tick and four expiries are comments, unmeasured |
 | Where the console lands after a WDT0 reset | A2, owner's answer | **open, see the paths below** |
 | What the owner's console does at a cold start with no jig | A2 | unanswered; the owner knows it |
@@ -143,6 +143,105 @@ Safety checks that apply to every step with a write:
 - a time limit written as provisional, never as a safety guarantee;
 - the release build carries none of the diagnostic code.
 
+## Switchroot Linux on the console, and the driver sources (2026-11-29)
+
+### What the owner read on the running console
+
+Kernel `4.9.140-l4t`, read only; no DTB change, no watchdog enabled, nothing run for this purpose.
+
+| Reading | Value | Mark |
+| --- | --- | --- |
+| Config | `WATCHDOG`, `WATCHDOG_CORE`, `MAX77620_WATCHDOG`, `TEGRA21X_WATCHDOG`, `SOFT_PLATFORM_WATCHDOG`, `WQ_WATCHDOG` are `y`; `TEGRA_WATCHDOG`, `WATCHDOG_SYSFS`, `WATCHDOG_NOWAYOUT` unset | M |
+| Drivers | `tegra-wdt` and `max77620-watchdog` registered; neither bound to a device; no `/dev/watchdog*` | M |
+| `watchdog@60005100` | `status` disabled, `compatible` `nvidia,tegra-wdt-t21x`, `nvidia,timer-index` 7, `nvidia,expiry-count` 4, `timeout-sec` 120 | M |
+| `max77620@3c/watchdog` | `status` disabled, `maxim,wdt-clear-time` `0xD`, `maxim,wdt-boot-timeout` `0x10` | M |
+| dmesg | `bq2419x 0-006b: Charging WATCHDOG timer disabled` at 0.52 s; `last reset is due to pmic watchdog timeout` at 2.56 s | M |
+
+The Switch's Linux therefore never arms WDT0 or the PMIC watchdog. There is no field evidence from this console that either one counts, resets, or comes back.
+
+### Which source builds the driver
+
+| File | Finding | Mark |
+| --- | --- | --- |
+| `CTCaer/switch-l4t-kernel-4.9`, `linux-dev`, `drivers/watchdog/Makefile` and `Kconfig` | builds `tegra_wdt.o` (`TEGRA_WATCHDOG`, which selects `TEGRA_WATCHDOG_LEGACY`), `tegra-wdt-legacy.o` and `max77620_wdt.o`. It has no `TEGRA21X_WATCHDOG` and no `SOFT_PLATFORM_WATCHDOG` | P (tool summary) |
+| `CTCaer/switch-l4t-kernel-nvidia`, `linux-dev`, `drivers/watchdog/Makefile` | `tegra_wdt_t21x.o` for `TEGRA21X_WATCHDOG` ("watchdog timer embedded in NVIDIA Tegra T210 SoCs"), `softdog_platform.o` for `SOFT_PLATFORM_WATCHDOG` (software only: a kernel timer and a reboot notifier, no register access) | P (tool summary) |
+
+So the running kernel's WDT driver is `tegra_wdt_t21x.c`, from the second repository. `ERISTA_T4A_DESIGN.md` says the `nvidia,tegra-wdt-t21x` driver was not found in any reachable source; that is superseded by this section. All URLs: `https://raw.githubusercontent.com/CTCaer/switch-l4t-kernel-nvidia/linux-dev/drivers/watchdog/` plus `tegra_wdt_t21x.c`, `Makefile`, `Kconfig`, `softdog_platform.c`; `https://raw.githubusercontent.com/CTCaer/switch-l4t-kernel-4.9/linux-dev/drivers/` plus `watchdog/tegra_wdt.c`, `watchdog/tegra-wdt-legacy.c`, `watchdog/max77620_wdt.c`, `watchdog/Makefile`, `watchdog/Kconfig`, `mfd/max77620.c`. Branch head not recorded; fetched 2026-11-29.
+
+### `tegra_wdt_t21x.c`, from the tool summary
+
+| Item | Content |
+| --- | --- |
+| Match | only `nvidia,tegra-wdt-t21x` |
+| Registers | WDT block: `CFG` 0x0 (period shift 4, mask 0xff, `PMC2CAR_RST_EN` bit 15), `STS` 0x4 (count shift 4 mask 0xff, expiry shift 12 mask 0x3, `COUNTER_ACTIVE` bit 0), `CMD` 0x8 (start bit 0, disable bit 1), `UNLOCK` 0xc (`0xc45a`). Timer block: `PTV` 0x0 with `EN` bit 31 and `PERIODIC` bit 30 |
+| Start | refuses if `COUNTER_ACTIVE` is already set; writes `PTV` = `timeout * 1000000 / expiry_count` with `EN \| PERIODIC`; writes `CFG` = timer id, `trigger_period << 4` (default 1) and bit 15; writes `CMD` = start |
+| Stop | `UNLOCK` = `0xc45a`, `CMD` = disable, `PTV` = 0 |
+| Units | seconds to microseconds; limits 1 to 255 s before the expiry scaling; default 120 s |
+| Bits not used | `INT_EN`, `FIQ_EN`, `SYS_RST_EN` are not defined or written |
+| Reset reason | none logged by this driver |
+| Disabled status | the file does not read `status`; the device is simply not created |
+
+It writes in the same order as T4-A's design (PTV, config, command), checks for an active counter before arming as T4-A's idle check does, stops in the same order, and sets only bit 15. That is agreement between two drivers and this design, not a test on this console.
+
+The totals agree too. NVIDIA's: PTV `T/4` s, period field 1, four expiries, so `T`. Mainline `tegra_wdt.c` in the same tree: PTV `250000` µs, period field `T`, four expiries, so `T`. The two profiles are different words with one result; neither was run here.
+
+### TMR5 and TMR7: how the conflict resolves
+
+| Claim | Source | Reading |
+| --- | --- | --- |
+| Timer 5, PTV `0x60005060` | mainline and legacy-style `tegra_wdt.c` (constant `WDT_TIMER_ID 5`, timer block at `+0x60`) and this tree's panic path | a fixed constant from the Tegra30 era |
+| Timer 7, PTV `0x60005070` | `nvidia,timer-index` 7 in the console's DT; the L4T 28.2 page "WDT0 is configured to use TIMER7" | the T210 vendor choice |
+| DT `reg` of the timer: `0x60005088` | `ERISTA_T4A_DESIGN.md` (pinned DTB) | the address of timer 0 |
+
+`tegra_wdt_t21x.c` reads the timer from the second memory resource and the id from `nvidia,timer-index`. If the id derived from that address is nonzero and differs from the property, the probe fails with "Invalid Timer base address". If the derived id is zero, which `0x60005088` gives, the driver recomputes the base from the property with `tegra_tmr_addr()` (`start - (10 - i) * size`) and calls `adjust_resource()`. With size 8 and timer 7 that is `0x60005088 - 3 * 8 = 0x60005070`; with 5 it is `0x60005060`. The summary did not list the mapping for ids 3 to 9; it agrees with `heartbeat.h` (0 to `0x88`, 5 to `0x60`, 7 to `0x70`). The same driver resource is also the L4T 4.4 `tegra_wdt.c`'s (`nv-tegra` `linux-4.4`, `https://rtime.felk.cvut.cz/gitweb/hercules2020/nv-tegra/linux-4.4.git/blob/7f5ad900a3b2f2defc3e32c4970b32f95d334d80:/drivers/watchdog/tegra_wdt.c`, same override rule).
+
+Result: the disagreement is two drivers choosing two timers for the same WDT0, selected by the id in `WDT_CFG` bits 3:0 and by the PTV address. The hardware accepts either (I). The DT's `0x60005088` is a placeholder the driver overwrites. What it does not settle: the TRM's own table; which timers other firmware on the console uses; and whether timer 7 or 5 is idle after hekate (T4-R read timer 5 only; `0x60005070` was never read).
+
+### The two MAX77620 values
+
+| Property | Value | What is known | Mark |
+| --- | --- | --- | --- |
+| `maxim,wdt-boot-timeout` | `0x10` = 16 | the TWD field has four values, 2, 16, 64 and 128 s (`MAX77620_TWD_*`, Linux `max77620.h` and hekate); the field is 2 bits, so 16 cannot be a field value. 16 matches the 16 s step | I: seconds |
+| `maxim,wdt-clear-time` | `0xD` = 13 | 13 is below 16; it reads as the interval at which something clears the watchdog before a 16 s timeout | I: seconds |
+| Who reads them | in the Switchroot `4.9` tree `max77620_wdt.c` reads only `maxim,wdt-boot-init`, and `drivers/mfd/max77620.c` has no watchdog property, reset reason or `ONOFFSTAT` handling. The L4T forum points to `kernel/kernel-4.9/drivers/watchdog/max77620_wdt.c` of NVIDIA's own tree for the PMIC watchdog on the Nano | P (tool summary), reader not found |
+
+So the two values are present in the DTB and not consumed by either file read. Their units and the clear behaviour are not shown by source. The driver that does exist (Linux `max77620_wdt.c`) starts with `WDTEN` in `CNFGGLBL2` (0x01), sets the timeout in `TWD`, clears with a write of 1 into `WDTC` in `CNFGGLBL3` (0x02), and sets `WD_RST_WK` in `ONOFFCNFG2` (0x42) with the comment "WDT expire results in a restart" and `WDTOFFC`/`WDTSLPC` so the counter clears in OFF and sleep. The `bq2419x` line is the battery charger's own I2C watchdog and is another device.
+
+### The reset reason line
+
+| Question | Finding | Mark |
+| --- | --- | --- |
+| Where is `last reset is due to pmic watchdog timeout` printed | not found. It is not in the Switchroot `4.9` `max77620.c` or `max77620_wdt.c`, nor in `tegra_wdt_t21x.c`. Searches for the string returned nothing | U |
+| Where the reason can come from | hekate v6.5.5 `bdk/power/max77620.h`: `MAX77620_REG_NVERC 0x0C // Shutdown reason (non-volatile)`, bits 0 to 7 `SHDN`, `WTCHDG`, `HDRST`, `TOVLD`, `MBLSD`, `MBO`, `MBU`, `RSTIN` (`https://raw.githubusercontent.com/CTCaer/hekate/v6.5.5/bdk/power/max77620.h`). NVIDIA's cboot table for the same PMIC lists the same eight names (`https://forums.developer.nvidia.com/t/pmic-reset-reason-list-for-tx2-mb2/186948`, reply quoting `linuxboot_helper.c`). A value of exactly one bit selects an entry; more than one prints `NIL_OR_MORE_THAN_1_BIT` (a reading of the thread, not stated by it) | P, decoding I |
+| Is the register cleared by a read, or by what | not stated anywhere read here. The poster of the NVIDIA thread says the MAX77620 datasheet is not on Maxim's site; no copy was reachable | U |
+| Does it survive a power loss | "non-volatile" is hekate's comment. What keeps it, and for how long without the battery, is not known | U |
+| What the line shows on this console | that one bit of `NVERC`, read as the watchdog bit, was set when Linux booted. This project has never written the PMIC watchdog (no I2C5 write has been made, `ERISTA_T3T4_MINIMAL.md`), so the bit predates it or was set by firmware outside our knowledge; a stale latched bit and a real expiry look alike | I |
+
+So the log is not reliable evidence of a recent PMIC watchdog expiry, and it is not a reset reason the loader can rely on: the clear condition and the retention are unknown, only one boot's text is available, and the NVIDIA table decodes one bit per reason. It can be used as a hint after a watchdog test, never as a pass condition. A read of `NVERC` from Linux (the owner's tool, one byte at I2C address `0x3c`, register `0x0C`) would show the raw value, but it may clear it and has not been proposed as done.
+
+### What this changes
+
+- The timer source is settled as a parameter, not a conflict: sources 5 and 7 are both used by drivers on T210-class parts. T4-A keeps it a parameter. If the owner prefers the vendor T210 choice, source 7 with PTV `0x60005070` and the NVIDIA profile (PTV `T/4` s, period 1) is the pairing `tegra_wdt_t21x.c` writes.
+- The PMIC watchdog stays rejected for the XNU run: its feeder is a CPU task, and the unread DTB values do not change that.
+- No evidence from this console shows that a SoC or PMIC watchdog resets it.
+
+## T4-A0 extension policy
+
+Host only. No new device access function, no loader, no package, no card, no MMIO. T4-A0 stays a model beside `tools/t4a0`.
+
+| # | Extension | Why | Exit check |
+| --- | --- | --- | --- |
+| E1 | Timer source set `{5: 0x60005060, 7: 0x60005070}` with the id written into `CFG` bits 3:0, and a refusal of a config whose id does not match the PTV address in the same sequence. Source 0 (`0x60005088`) is kept as a refused value | the t21x driver takes both from one property; a mix arms a timer that is not running | tests for each pair of id and address; the gate refuses all four mixed pairs |
+| E2 | Two word profiles, NVIDIA (`PTV = T/4` s in µs, period 1) and mainline (`PTV = 250000` µs, period `T`), each fixed per image; the gate allows one and refuses the other, and refuses `T` outside 1 to 255 s | the two profiles total the same time and are different words; a loader that mixes them has an unreviewed arm | the gate's allowlist test, exhaustive over the words |
+| E3 | Read `STS` after the arm: active bit set, then a second read after a known `TMRUS` interval shows the count field changed and the expiry field 0. Model the failures: never active, active with a static count, expiry field nonzero before the first stage | turns "does it count" into a measurement before the CPU is parked, still read only | each failure ends in the stop order with no further write |
+| E4 | The idle precondition reads the chosen timer's `PTV` and `CFG`, `STS` and `CMD`; `COUNTER_ACTIVE` must be 0 (the driver refuses to arm on 1) | matches the vendor driver's own check | tests for active, nonzero PTV and nonzero config |
+| E5 | The park loop and the reset expectation as model outcomes only; no model of hardware timing | the host cannot say the reset occurs | the model states no pass for "reset occurs" |
+| E6 | The optional PMC scratch request and its clear from the RCM path, as a switch that is off by default, with order tests against PTV, config and command | needed only if the reset lands outside hekate | all earlier tests unchanged with it off |
+| E7 | A refusal of every access to the I2C5 controller and the MAX77620 in the allowlist, and to `WDT4` and `TMR9`, `TMR6` | keeps the PMIC and hekate's own watchdog out | static test over the access table |
+| E8 | An audit counting every store of the image and failing on any store address outside the allowlist | the review rule of the earlier images | audit tool test with a planted store |
+
+Safety checks beyond the unit tests: the eleven earlier diagnostic hashes, `diag_t3r` and `diag_t3` stay unchanged against `907ae9923` and `35d04ec55`; no step after E1 to E8 adds a write, a read address or a package; every new refusal has a test that fails if the refusal is removed; the Mac result of `t4a0_gate_test` is recorded before T4-A1 starts.
+
 ## Questions for the owner
 
 1. What does the console do at power-on with no jig and no USB cable: the eMMC firmware, or something else? This decides whether P2 is a usable landing.
@@ -152,4 +251,4 @@ Safety checks that apply to every step with a write:
 
 ## Not reachable here
 
-The T210 TRM, the TX1 erratum "BR-2", NVIDIA's `tegra-wdt-t21x` driver, any HAC-001 schematic, and Switchroot's device trees. Nothing in this file depends on them being read; the open items in the tables name them.
+The T210 TRM, the TX1 erratum "BR-2", any HAC-001 schematic, the MAX77620 datasheet, the source that prints the reset reason line, the NVIDIA `max77620_wdt.c` that reads `wdt-clear-time`, and Switchroot's device trees (the console's DT was read by the owner, not from source). Nothing in this file depends on them being read; the open items in the tables name them.
