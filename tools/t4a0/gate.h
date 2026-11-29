@@ -20,6 +20,7 @@ enum t4a_cause {
     T4A_CAUSE_NONE, T4A_CAUSE_REFUSAL, T4A_CAUSE_READBACK, T4A_CAUSE_WRITE_FAULT,
     T4A_CAUSE_READ_FAULT, T4A_CAUSE_NOT_IDLE, T4A_CAUSE_SECOND_ARM, T4A_CAUSE_BAD_PARAMS,
     T4A_CAUSE_CONFLICT, T4A_CAUSE_NOT_COUNTING, T4A_CAUSE_EARLY_EXPIRY, T4A_CAUSE_RCM_PRESET,
+    T4A_CAUSE_RESET_NOT_ALLOWED, T4A_CAUSE_WAIT_CAP,
 };
 
 enum t4a_verdict { T4A_ALLOWED, T4A_DENIED, T4A_REFUSED_RUN, T4A_HUNG_RUN };
@@ -36,6 +37,8 @@ enum t4a_verdict { T4A_ALLOWED, T4A_DENIED, T4A_REFUSED_RUN, T4A_HUNG_RUN };
 #define T4A_RCM_REQUEST 2u
 
 #define T4A_PROFILE_UNSET 0xffu
+/* WDT_CFG bits 12 to 15: IRQ, FIQ, SYSRESET, PMCRESET enables (hekate bdk timer.h). */
+#define T4A_CFG_EXPIRY_ACTION_BITS 0xf000u
 
 typedef struct t4a_params {
     uint32_t source;
@@ -43,6 +46,7 @@ typedef struct t4a_params {
     uint32_t other_ptv_address;
     uint32_t profile;
     uint32_t timeout_s;
+    uint32_t reset_output;
     uint32_t ptv_word;
     uint32_t config_word;
 } t4a_params;

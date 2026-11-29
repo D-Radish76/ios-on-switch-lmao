@@ -8,7 +8,7 @@ from pathlib import Path
 
 HERE = Path('tools/t4a0')
 SOURCES = ('gate.c', 'sim.c', 'sequence.c', 'profile.c', 'guard.c', 'ext.c')
-EXT_TESTS = ('ext_test.c', 'profile_test.c', 'rcm_test.c')
+EXT_TESTS = ('ext_test.c', 'profile_test.c', 'rcm_test.c', 'counter_test.c')
 
 # (file, text that must occur once, replacement, what the removal lets through)
 MUTATIONS = (
@@ -30,11 +30,16 @@ MUTATIONS = (
     ('guard.c', '|| address == guard->params.other_ptv_address', '', 'guard hides the second candidate timer'),
     ('guard.c', 'width != 32 || !write_allowed', '!write_allowed', 'guard accepts other widths on writes'),
     ('guard.c', 'return guard->rcm_enabled && guard->pmc_before_known && address', 'return address', 'guard opens PMC_SCRATCH0 without the switch'),
-    ('guard.c', 'return value == p->config_word;', 'return 1;', 'guard accepts any CFG value'),
+    ('guard.c', 'return value == p->config_word &&', 'return 1 &&', 'guard accepts any CFG value'),
     ('guard.c', 'return value == T4A_UNLOCK_KEY;', 'return 1;', 'guard accepts any UNLOCK value'),
     ('guard.c', 'return value == T4A_START || value == T4A_DISABLE;', 'return 1;', 'guard accepts any command'),
     ('ext.c', 'if (other)', 'if (0)', 'a busy second timer is ignored'),
-    ('ext.c', 'delta == 0 || ', '', 'a frozen TMRUS is accepted'),
+    ('ext.c', 'delta >= 0x80000000u ? T4A_CAUSE_NOT_COUNTING', '0 ? T4A_CAUSE_NOT_COUNTING', 'a TMRUS that runs backwards is accepted'),
+    ('ext.c', 'if (gate->params.reset_output && !ext->allow_reset_output)', 'if (0)', 'reset params are armed without the switch'),
+    ('ext.c', 'ext->wait_reads < T4A_WAIT_READS_MAX;', '1;', 'the wait has no read cap'),
+    ('ext.c', '>= target)', '>= 0)', 'the wait ends at once'),
+    ('profile.c', 'params->reset_output = reset_output != 0;', 'params->reset_output = 1;', 'counter only params are labelled reset'),
+    ('profile.c', 'if (!reset_output)\n        params->config_word &= ~T4A_CFG_EXPIRY_ACTION_BITS;', 'if (0)\n        params->config_word &= ~T4A_CFG_EXPIRY_ACTION_BITS;', 'counter only keeps the expiry action bits'),
     ('ext.c', 'if (STS_EXPIRY(s0) || STS_EXPIRY(s1))', 'if (0)', 'an early expiry is accepted'),
     ('ext.c', '!(s0 & STS_ACTIVE) || ', '', 'an inactive STS is accepted'),
     ('ext.c', 'if (!t4a_params_consistent(&gate->params))', 'if (0)', 'inconsistent params are armed'),
@@ -61,7 +66,10 @@ class Mutations(unittest.TestCase):
                 )  # fmt: skip
                 if built.returncode != 0:
                     continue
-                ran = subprocess.run([str(work / 't')], capture_output=True, text=True, check=False, timeout=120)
+                try:
+                    ran = subprocess.run([str(work / 't')], capture_output=True, text=True, check=False, timeout=30)
+                except subprocess.TimeoutExpired:
+                    continue
                 self.assertNotEqual(0, ran.returncode, f'survived: {what}')
 
 

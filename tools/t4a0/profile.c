@@ -15,7 +15,7 @@ int t4a_timer_ptv_address(uint32_t id, uint32_t *address)
     return 0;
 }
 
-int t4a_profile_make(t4a_params *params, enum t4a_profile profile, uint32_t source, uint32_t timeout_s)
+static int build(t4a_params *params, enum t4a_profile profile, uint32_t source, uint32_t timeout_s, uint32_t reset_output)
 {
     uint64_t ptv, period;
     uint32_t address;
@@ -32,14 +32,28 @@ int t4a_profile_make(t4a_params *params, enum t4a_profile profile, uint32_t sour
         return -1;
     params->profile = profile;
     params->timeout_s = timeout_s;
+    params->reset_output = reset_output != 0;
+    if (!reset_output)
+        params->config_word &= ~T4A_CFG_EXPIRY_ACTION_BITS;
     return 0;
+}
+
+int t4a_profile_make(t4a_params *params, enum t4a_profile profile, uint32_t source, uint32_t timeout_s)
+{
+    return build(params, profile, source, timeout_s, 1);
+}
+
+int t4a_profile_make_counter_only(t4a_params *params, enum t4a_profile profile, uint32_t source, uint32_t timeout_s)
+{
+    return build(params, profile, source, timeout_s, 0);
 }
 
 int t4a_params_consistent(const t4a_params *params)
 {
     t4a_params expected;
 
-    if (t4a_profile_make(&expected, params->profile, params->config_word & 0xf, params->timeout_s))
+    if (params->reset_output > 1 ||
+        build(&expected, params->profile, params->config_word & 0xf, params->timeout_s, params->reset_output))
         return 0;
     return memcmp(&expected, params, sizeof expected) == 0;
 }

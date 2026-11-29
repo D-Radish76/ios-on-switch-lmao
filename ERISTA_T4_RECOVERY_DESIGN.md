@@ -267,7 +267,7 @@ Findings that change the next steps:
 
 Mutation test: `t4a0_mutation_test` removes 27 refusals one at a time in a temp copy and needs the host tests to fail each time. One mutation was not observable at first (an inactive first STS read) and got a new failure model. A check of PTV above 29 bits in `profile_make` cannot be reached within 255 s, so it is defence only.
 
-Unverified, treated as assumptions: the TMR5 and TMR7 PTV addresses and their ids come from the driver text and `heartbeat.h`, not a TRM table; TMR6, TMR9, TMR10 and WDT4 addresses follow the usual 8 byte timer spacing and a 0x20 WDT stride; the mainline profile words come from the earlier design notes and were not fetched again; the model's count and expiry semantics follow the NVIDIA driver's field layout and are not measured; whether timer 7 is idle after hekate is unknown.
+Unverified, treated as assumptions: the TMR5 and TMR7 PTV addresses and their ids come from the driver text and `heartbeat.h`, not a TRM table; TMR6, TMR9, TMR10 and WDT4 addresses follow an 8 byte timer spacing and a 0x20 WDT stride (hekate's `timer.h` defines WDT4 at `0x180`, TMR8 at `0x78` and TMR9 at `0x80`, which supports both, as source and not as a TRM table); the mainline profile words come from the earlier design notes and were not fetched again; the model's count and expiry semantics follow the NVIDIA driver's field layout and are not measured; whether timer 7 is idle after hekate is unknown.
 
 ## Questions for the owner
 

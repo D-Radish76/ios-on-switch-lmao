@@ -3,6 +3,7 @@
 unsigned ext_checks, ext_failures;
 void run_profile_tests(void);
 void run_rcm_tests(void);
+void run_counter_tests(void);
 
 static int arm(xrig *r)
 {
@@ -66,7 +67,7 @@ static void failure_models(void)
         {T4A_PROFILE_MAINLINE, 250000, T4A_STS_STATIC_COUNT, T4A_CAUSE_NOT_COUNTING},
         {T4A_PROFILE_MAINLINE, 250000, T4A_STS_EARLY_EXPIRY, T4A_CAUSE_EARLY_EXPIRY},
         {T4A_PROFILE_MAINLINE, 250000, T4A_STS_IDLE_ON_SECOND_READ, T4A_CAUSE_NOT_COUNTING},
-        {T4A_PROFILE_MAINLINE, 1000, T4A_STS_TRUTHFUL, T4A_CAUSE_NOT_COUNTING},
+        {T4A_PROFILE_MAINLINE, 1000, T4A_STS_TRUTHFUL, T4A_CAUSE_WAIT_CAP},
         {T4A_PROFILE_NVIDIA, 1000000, T4A_STS_NEVER_ACTIVE, T4A_CAUSE_NOT_COUNTING},
         {T4A_PROFILE_NVIDIA, 1000000, T4A_STS_EARLY_EXPIRY, T4A_CAUSE_EARLY_EXPIRY},
         {T4A_PROFILE_NVIDIA, 10000000, T4A_STS_TRUTHFUL, T4A_CAUSE_EARLY_EXPIRY},
@@ -82,7 +83,7 @@ static void failure_models(void)
     xrig r;
     xrig_init(&r, T4A_PROFILE_MAINLINE, 5, 120, 250000, 0);
     r.sim.tmrus_frozen = 1;
-    XCHECK(arm(&r) == T4A_REFUSED_RUN && r.gate.cause == T4A_CAUSE_NOT_COUNTING, "a frozen TMRUS cannot confirm anything");
+    XCHECK(arm(&r) == T4A_REFUSED_RUN && r.gate.cause == T4A_CAUSE_WAIT_CAP && r.ext.wait_reads == T4A_WAIT_READS_MAX, "a frozen TMRUS ends the wait at the read cap");
     xrig_init(&r, T4A_PROFILE_NVIDIA, 5, 120, 1000000, 0);
     r.sim.sts_fault = T4A_STS_STATIC_COUNT;
     XCHECK(arm(&r) == T4A_ALLOWED && r.ext.evidence == T4A_EVIDENCE_ACTIVE_ONLY, "period 1 cannot tell a static count from a live one");
@@ -199,6 +200,7 @@ int main(void)
     abnormal_stop();
     run_profile_tests();
     run_rcm_tests();
+    run_counter_tests();
     printf("t4a0 ext: %u checks, %u failures\n", ext_checks, ext_failures);
     return ext_failures != 0;
 }

@@ -47,6 +47,7 @@ static inline void xrig_init(xrig *r, enum t4a_profile profile, uint32_t source,
     r->once = 0;
     r->rcm = rcm;
     r->pmc_before = 0;
+    r->ext = (t4a_ext){.allow_reset_output = 1};
     t4a_gate_init(&r->gate, &r->params, &r->once);
     if (rcm)
         t4a_gate_enable_rcm(&r->gate);

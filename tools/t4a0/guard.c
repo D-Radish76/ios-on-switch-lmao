@@ -18,7 +18,7 @@ static int write_allowed(const t4a_guard *guard, uint32_t address, uint64_t valu
     if (address == p->ptv_address)
         return value == p->ptv_word || value == 0;
     if (address == T4A_CONFIG)
-        return value == p->config_word;
+        return value == p->config_word && (p->reset_output || !(value & T4A_CFG_EXPIRY_ACTION_BITS));
     if (address == T4A_COMMAND)
         return value == T4A_START || value == T4A_DISABLE;
     if (address == T4A_UNLOCK)

@@ -8,7 +8,7 @@ enum t4a_fault_kind { T4A_FAULT_NONE, T4A_FAULT_BUS, T4A_FAULT_HANG, T4A_FAULT_D
 /* Ways the STS register can misreport a running timer. */
 enum t4a_sts_fault { T4A_STS_TRUTHFUL, T4A_STS_NEVER_ACTIVE, T4A_STS_STATIC_COUNT, T4A_STS_EARLY_EXPIRY, T4A_STS_IDLE_ON_SECOND_READ };
 
-#define T4A_LOG_MAX 64
+#define T4A_LOG_MAX 256
 
 typedef struct t4a_access {
     int is_write;
@@ -33,7 +33,7 @@ typedef struct t4a_sim {
     uint32_t pmc_scratch0;
     uint64_t elapsed_us;
     uint32_t us_per_access;
-    int reset_taken, landing_rcm, tmrus_frozen;
+    int reset_taken, landing_rcm, tmrus_frozen, tmrus_backwards, expired_without_reset;
     unsigned status_reads;
     enum t4a_sts_fault sts_fault;
     unsigned logged;

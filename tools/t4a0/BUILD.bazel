@@ -12,6 +12,7 @@ py_test(
     srcs = ["t4a0_gate_test.py"],
     data = [
         "BUILD.bazel",
+        "counter_test.c",
         "ext.c",
         "ext.h",
         "ext_rig.h",
@@ -39,6 +40,7 @@ py_test(
     size = "medium",
     srcs = ["t4a0_mutation_test.py"],
     data = [
+        "counter_test.c",
         "ext.c",
         "ext.h",
         "ext_rig.h",

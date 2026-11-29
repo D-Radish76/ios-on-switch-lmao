@@ -1,71 +1,112 @@
 # T4-A1 detailed design (paper only)
 
-Nothing here is implemented for a device. T4-A1 is the first image that would touch the watchdog block on the console. It is not approved to be written, built, copied or run. The host model in `tools/t4a0` is the reference for every step below, and its result is a model result, not evidence about the console.
+Nothing here is implemented for a device. T4-A1 would be the first image to touch the watchdog block on the console. It is not approved to be written, built, copied or run. The host model in `tools/t4a0` is the reference for every step, and its results are model results, not evidence about the console.
+
+Mac record of `aa240813c` (owner, 2026-11-29): Bazel regression 2 of 2 PASS, C tests 0 failures (counts not reported), `diag_images` exit 0, the twelve diagnostic hashes unchanged, diff exit 0.
+
+## Split
+
+| Image | Config word | What it shows |
+| --- | --- | --- |
+| T4-A1 (first candidate) | counter only: `id \| T << 4`, bits 12 to 15 clear | Whether the block counts and STS moves as modelled. |
+| T4-A2 | reset enabled: bit 15 set | Whether an expiry resets the console and where it lands. |
+
+A2 is not designed here beyond what the host model already checks. Only the reset enabled params are refused by default in the model (`allow_reset_output` is off).
+
+## What bit 15 is, and why there is no guarantee
+
+| Source | What it says |
+| --- | --- |
+| hekate `bdk/soc/timer.h` | CFG bit 12 `IRQENABL_EN`, 13 `FIQENABL_EN`, 14 `SYSRESET_EN`, 15 `PMCRESET_EN`, id in 3:0, period in 11:4. WDT4 CONFIG is `0x100 + 0x80`, so the WDT stride is 0x20. TMR8 and TMR9 PTV are `0x78` and `0x80`. |
+| hekate `bdk/soc/timer.c` | `watchdog_start` writes UNLOCK, TMR9 PTV, WDT4 CFG with `TIMER_SRC(9) \| TIMER_PER(1) \| mode`, then START; `mode` comes from the caller. `watchdog_end` clears PTV, unlocks, writes START ("re-arm to clear any interrupts"), then DISABLE. |
+| Linux mainline `tegra_wdt.c` | Defines only `INT_EN` (bit 12) and `PMC2CAR_RST_EN` (bit 15). Start writes PTV 250000, then CFG with the timer id, the timeout shifted by 4 and bit 15, then START. Stop: UNLOCK, DISABLE, PTV 0. Timer 5 (PTV offset 0x60). |
+| Android Tegra kernel `tegra_wdt.c` (older SoCs) | Defines `INT_EN` 12, `SYS_RST_EN` 14, `PMC2CAR_RST_EN` 15; the enable path sets bit 15, plus bit 12 when it uses the IRQ. |
+| NVIDIA t21x driver (Switchroot kernel) | Sets bit 15, period field 1, timer from the DT (7 on this console). |
+| NVIDIA L4T 28.2 guide | "the WDT0 hardware sends a reset signal to the CPU". Bit meanings are left to the TRM. |
+| NVIDIA forum thread (TX1, 2018) | Quotes the TRM (8.6, p. 217) as four expiry stages: IRQ, FIQ, CPU or COP reset, system reset. A user who set only `SystemResetEnable` got no working reboot; the answers do not settle whether the system reset happened and failed to boot, or never fired. |
+
+What follows from this:
+
+- Bit 15 is named as the PMC to CAR reset enable. Bit 14 is a separate system reset enable. Both exist on the T210 block per hekate.
+- No source says that clearing bits 12 to 15 prevents every reset. The third stage is a CPU or COP reset in the TRM description, and no source says it needs one of those bits. The TRM was not reachable here.
+- So the counter only image is lower risk, not a guarantee. If an expiry happened with a reset path enabled by something unknown, the console could reset. The model's "no reset without bits 14 and 15" is the model's rule, not a measured one.
+- Other reset paths not excluded: stage 3 as above; the PMIC watchdog (never armed by this project, and not touched here); the owner's Linux `dmesg` line about a PMIC watchdog stays a hint only.
+
+Counting with the expiry actions disabled is not described by any source. The model assumes the counter keeps running and the expiry field saturates at 3. STS behaviour in that state is unmeasured.
 
 ## Choices
 
 | Choice | Value | Why |
 | --- | --- | --- |
-| Profile | mainline: PTV 250000 us, period field T | One PTV tick is 0.25 s, so a count decrease shows within a second. The NVIDIA profile (period 1) cannot show one before its first expiry and needs a wait of up to T/4 s. |
-| Timer | TMR5, PTV `0x60005060`, CFG id 5 | Mainline's choice. T4-R read this PTV as 0. |
-| TMR7 | held | The Switchroot DT and the t21x driver pick it, but nothing was read from it on this console. It stays a read only conflict check. |
-| T | 120 s (first expiry after 30 s) | Longer than the whole A1 window by a wide margin. Provisional, not a safety figure. |
-| RCM request | out of scope | PMC_SCRATCH0 is not touched in A1. The model keeps it, off by default. |
+| Profile | mainline: PTV 250000 us, period field T | A tick is 0.25 s, so a count decrease shows within a second. The NVIDIA profile (period 1) cannot show one before its first expiry. |
+| Timer | TMR5, PTV `0x60005060`, CFG id 5 | Mainline's choice (timer 5 at offset 0x60). T4-R read the PTV as 0. The Switchroot DT and the NVIDIA driver pick timer 7; that stays a read only conflict check. |
+| T | 120 s | Provisional. In counter only mode the fourth expiry (after 120 s) is not meant to reset anything; the run ends within 3 s whatever happens. |
+| RCM request | out of scope | PMC_SCRATCH0 is not touched. |
+
+TMR5 and the conflict check: hekate's spacing (TMR8 at 0x78, TMR9 at 0x80) supports 8 bytes per timer, so 5 at 0x60 and 7 at 0x70 are consistent. Both candidates must read PTV 0 before anything is written. hekate itself uses WDT4 with TMR9 and ends it afterwards; neither is in the A1 allowlist.
 
 ## Sequence
 
 All accesses are 32 bit and pass one allowlist. Anything else stops the run before it reaches a device.
 
-1. Read TMR7 PTV (`0x60005070`). Nonzero: refuse, nothing written.
-2. Read TMR5 PTV, CFG (`0x60005100`), STS (`0x60005104`). Any nonzero: refuse, nothing written. This also covers COUNTER_ACTIVE.
-3. Write PTV `0xc0000000 | 250000`, read it back. Mismatch: stop sequence.
-4. Write CFG `5 | (T << 4) | 0x8000`, read back. Mismatch: stop sequence.
-5. Write CMD `1` (START). This is the one arm write of the run; a faulted START still counts as the arm.
+1. Params must rebuild exactly from profile, source and timeout, in counter only mode, with no expiry action bit. Reset enabled params are refused unless a separate switch (off) is set.
+2. Read TMR7 PTV (`0x60005070`). Nonzero: refuse, nothing written.
+3. Read TMR5 PTV, CFG (`0x60005100`), STS (`0x60005104`). Any nonzero: refuse, nothing written (this covers COUNTER_ACTIVE).
+4. Write PTV `0xc0000000 \| 250000`, read back. Write CFG `5 \| (T << 4)`, read back. Mismatch at either: stop sequence.
+5. Write CMD `1` (START). A faulted START still counts as the one arm.
 6. Read PTV and CFG back. Mismatch: stop sequence.
-7. Confirm: read TMRUS (`0x60005010`) and STS, wait, read TMRUS and STS again.
-   - Need COUNTER_ACTIVE set at both reads, expiry field 0 at both, count at most T.
-   - Need `t1 - t0` greater than 0 and below 2^31 (32 bit wrap safe).
-   - Need the count lower at the second read. The wait must be at least two PTV ticks, so 0.6 s. A shorter wait cannot show a decrease and counts as a failure, never as a pass.
-8. Stop sequence: write UNLOCK `0xc45a`, CMD `2` (DISABLE), PTV `0`. Read PTV and STS. Both must read idle, otherwise the end state is STOP_FAILED.
+7. Confirm, below.
+8. Stop sequence: UNLOCK `0xc45a`, CMD `2` (DISABLE), PTV `0`. Then read PTV and STS; both must read idle, otherwise STOP_FAILED.
 
-There is no park and no wait for a reset in A1. The run ends at step 8 whatever happened.
+No park and no wait for a reset in A1.
 
-## The wait
+## The wait, and a stopped TMRUS
 
-The model has no wait, so this part is not covered by the host tests beyond the interval rule. The wait is a bounded spin on TMRUS with a hard deadline of 2 s from START; it is a departure from the interrupt rule in `CLAUDE.md`, as T3's tach window is, and is listed for review. An interrupt based wait needs timer interrupt setup that no diagnostic image has. If the deadline passes without the second read, the run stops through step 8.
+Step 7 reads TMRUS (`0x60005010`) and STS, waits, then reads TMRUS and STS again. The wait reads TMRUS until the interval reaches two PTV ticks (0.5 s for the mainline profile, 0.1 s for period 1) or until a read cap is spent. The model's cap is 64 reads and it is checked:
 
-Total time from START to the end of step 8 is under 3 s by design, against 30 s to the first expiry. If a bus access hangs, no software limit applies; the watchdog would reach its fourth expiry after 120 s. What it does then is the open question of A2 and the recovery design.
+- A frozen TMRUS ends the wait at the cap and stops the timer (cause `WAIT_CAP`).
+- A TMRUS that runs backwards gives a huge unsigned difference and is refused after the wait.
+- A too slow TMRUS ends at the cap, never early: with 7000 us per access the cap is hit, with 8000 us the wait finishes after 61 reads.
+- Faults on any access of the wait keep the cap, add no stray store and leave no expiry action bit.
+
+What the model cannot say: how many reads fit in 0.5 s on the console, and how long the cap takes in real time. A real cap must be sized from a measured read latency, which does not exist yet; until it does the cap is a placeholder. A read that hangs is not helped by any cap. The loop is a poll, a departure from the project's interrupt rule, limited to one 0.5 s window, and needs the same explicit review as T3's tach window. An interrupt driven wait would need timer interrupt setup that no diagnostic image has.
 
 ## Failure handling
 
 | Event | End state | Writes after the failure |
 | --- | --- | --- |
-| Busy timer or nonzero STS before arming | REFUSED | none |
-| Read or write fault, read back mismatch, failed confirm before or after START | STOPPED, or STOP_FAILED if a stop write or the idle read fails | the three stop writes |
+| Busy timer, nonzero STS, bad params, reset params without the switch | REFUSED | none |
+| Read or write fault, read back mismatch, failed confirm, wait cap | STOPPED, or STOP_FAILED if a stop write or the idle read fails | the three stop writes |
 | Stop write faulted | STOP_FAILED, step kept | no later stop write |
 | Hang | HUNG | none, no further access |
 | Second arm in one run | REFUSED | none |
 
-STOP_FAILED and HUNG end the run with a red line and a halt. The loader must not reset from them.
+STOP_FAILED and HUNG end the run with a red line and a halt. The loader must not reset from them. A STOP_FAILED counter only run leaves a counting timer; whether it can then reset the console is the open question above.
+
+## Host model, what is checked
+
+Reset profile and counter only profile are separate parameter sets (`reset_output`), rebuilt from the profile and timeout; every bit of the words, both addresses, the profile and the timeout was flipped for both profiles and refused. Counter only words equal the reset words with bits 12 to 15 cleared, for every timeout from 1 to 255 s, both profiles, both timers. A CFG write carrying any of bits 12 to 15 is refused by the gate and by the guard in counter only mode. Past four expiries the model resets with bit 14 or 15 set, and only counts without them; the counter still stops. Fault sweeps over the wait keep the invariants. The mutation test removes 32 refusals one at a time; two checks (the mode value above 1 and the guard's own bit mask) are defence only, since the exact word rebuild and the exact word match catch the same inputs first.
 
 ## Registers and what is not confirmed
 
 | Item | Source | Status |
 | --- | --- | --- |
-| PTV EN bit 31, PERIODIC bit 30, count 29 bits | `tegra_wdt_t21x.c`, Linux `tegra_wdt.c` | read from driver text |
-| CFG id bits 3:0, period bits 11:4, bit 15 | same | read from driver text; bit 15 is `PMC2CAR_RST_EN` by name only |
-| STS COUNTER_ACTIVE bit 0, count bits 11:4, expiry bits 13:12 | `tegra_wdt_t21x.c` | from the NVIDIA driver; field meaning on the console not measured |
-| CMD START bit 0, DISABLE bit 1, UNLOCK `0xc45a` | same | from driver text |
-| Timer 5 at `0x60005060`, timer 7 at `0x60005070` | drivers and `heartbeat.h` | assumption until a TRM table |
-| WDT0 block at `0x60005100` with id to timer binding | drivers | assumption; the id is trusted, not read from hardware |
-| TMR6, TMR9, TMR10, WDT4 addresses used for refusals | usual 8 byte spacing, 0x20 WDT stride | assumption |
-| STS count rule (one count per PTV tick, expiry on period end) | model only | not measured |
-| That PTV 0 plus DISABLE stops everything | drivers | not measured |
+| PTV EN bit 31, PERIODIC bit 30, count 29 bits | drivers, hekate | read from driver text |
+| CFG id 3:0, period 11:4, bits 12 to 15 | hekate `timer.h`, Linux, Android kernel | read from source |
+| STS COUNTER_ACTIVE bit 0, count 11:4, expiry 13:12 | Linux, NVIDIA t21x | read from source; behaviour on the console not measured |
+| CMD START bit 0, DISABLE bit 1, UNLOCK `0xc45a` | drivers, hekate | read from source |
+| WDT stride 0x20, timer stride 8 | hekate defines for WDT4, TMR8, TMR9 | supported by source, not by a TRM table |
+| Timer 5 at `0x60005060`, timer 7 at `0x60005070` | drivers, `heartbeat.h` | source, not a TRM table |
+| WDT0 at `0x60005100` bound to the id in CFG | drivers | assumption |
+| That bits 12 to 15 clear means no reset | none | unknown, see above |
+| Counter behaviour with expiry actions off | none | model assumption |
+| STS count rule (one count per PTV tick) | model | not measured |
+| That PTV 0 plus DISABLE stops everything, with no START first | Linux, hekate differs | not measured; hekate re-arms before disabling to clear interrupts, which matters only with IRQ or FIQ enabled |
 | Timer 5 free of other firmware | T4-R read PTV 0 once | one sample |
-| What bit 15 does to the SoC after an expiry | none | unknown |
 | TMRUS runs at 1 MHz at this point of boot | hekate use | assumption |
+| Read latency for the wait cap | none | not measured |
 
 ## For the owner
 
-- A1 as written arms a watchdog that is allowed to reset the console. A variant without bit 15 would count and report STS but would not reset on expiry, which removes the stop failure risk from a first run. Whether bit 15 is the only reset path is not known, so the variant is a proposal, not yet modelled.
-- If A1 is ever approved, it needs its own image, allowlist, audit and run sheet, each reviewed before any card copy. T3's HOLD does not change.
+- If A1 is ever approved it needs its own image, allowlist, audit and run sheet, each reviewed before any card copy. T3's HOLD does not change.
+- Decide whether a counter only run, with no guarantee against a reset, is acceptable for a first watchdog access, or whether the TRM must be found first.

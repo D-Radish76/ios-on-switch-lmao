@@ -12,7 +12,7 @@ HERE = Path('tools/t4a0')
 SOURCES = ('gate.c', 'sim.c', 'sequence.c', 'profile.c', 'guard.c', 'ext.c')
 HEADERS = ('gate.h', 'sim.h', 'sequence.h', 'profile.h', 'guard.h', 'ext.h', 'ext_rig.h')
 TESTS = {'gate_test.c': r't4a0 gate: \d+ checks, 0 failures', 'ext_test.c': r't4a0 ext: \d+ checks, 0 failures'}
-EXT_TEST_FILES = ('ext_test.c', 'profile_test.c', 'rcm_test.c')
+EXT_TEST_FILES = ('ext_test.c', 'profile_test.c', 'rcm_test.c', 'counter_test.c')
 TARGET = 't4a0_gate_test'
 SOURCE_SUFFIXES = ('.c', '.h', '.py', '.bazel')
 # Entries Bazel puts next to the test in its runfiles tree. MEASURED were listed on the Mac (2f3f8314b, 2026-11-27);

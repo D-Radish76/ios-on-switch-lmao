@@ -38,6 +38,10 @@ void t4a_sim_advance(t4a_sim *sim, uint64_t microseconds)
         return;
     sim->elapsed_us += microseconds;
     if (tick && period && sim->elapsed_us / tick / period >= 4) {
+        if (!(sim->config & 0xc000u)) {
+            sim->expired_without_reset = 1;
+            return;
+        }
         sim->reset_taken = 1;
         sim->landing_rcm = (sim->pmc_scratch0 & T4A_RCM_REQUEST) != 0;
         sim->started = 0;
@@ -88,6 +92,8 @@ static int sim_read(void *context, uint32_t address, unsigned width, uint64_t *v
             seen = (uint32_t)(0x1000u + 100u * sim->accesses + sim->elapsed_us);
         if (address == T4A_TMRUS && sim->tmrus_frozen)
             seen = 0x1000u;
+        if (address == T4A_TMRUS && sim->tmrus_backwards)
+            seen = 0x1000000u - 100u * sim->accesses;
         if (fault == T4A_FAULT_CORRUPT)
             seen ^= 1;
         *value = seen;
