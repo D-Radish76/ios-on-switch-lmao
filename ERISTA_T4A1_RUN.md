@@ -1,0 +1,78 @@
+# T4-A1 run sheet (counter only)
+
+`//boot:diag_t4a1` (entry `ios-diag-t4a1`, hekate name `iOS Diag T4A1`, ident `iDiagA1`) arms timer 5 and WDT0 with no expiry action bit, reads the status count across half a second, then stops the timer. It is built offline. It is not approved to run, it is on no card, and `boot` stays 0.
+
+Mac record of `030ada8c2` (owner, 2026-11-29 15:20 JST): Bazel regression 2 of 2 PASS, base C test 139807 checks and extension C test 52705 checks with 0 failures, `diag_images` inspection exit 0, the twelve earlier hashes unchanged, diff exit 0.
+
+## What it does
+
+| Step | Access | Stops the run if |
+| --- | --- | --- |
+| 1 Clocks | TMRUS reads for 10 ms against CNTPCT | CNTFRQ is not 19.2 MHz, TMRUS runs backwards, TMRUS and CNTPCT differ by more than a quarter |
+| 2 Before | reads TMR7 PTV, TMR5 PTV, CONFIG, STATUS | any word is nonzero or reads all ones |
+| 3 PTV | writes `0xc003d090` to TMR5 PTV, reads it back | the readback differs |
+| 4 CONFIG | writes `0x00000785` to WDT0 CONFIG, reads it back | the readback differs |
+| 5 START | writes 1 to WDT0 COMMAND, reads PTV and CONFIG | either word changed, so an action bit appearing counts |
+| 6 Confirm | STATUS, wait 0.5 s on TMRUS, STATUS | STATUS is inactive, the count did not fall, the expiry field is nonzero, the clocks disagree, the wait ends early |
+| 7 Stop | UNLOCK `0xc45a`, DISABLE 2, PTV 0, then reads PTV and STATUS | PTV is not 0 or STATUS is active: STOP_FAILED |
+
+Every step has a screen line before it and a result line after it. A line that is not drawn and settled ends the run. The stop runs whenever any write was sent, after any stop code. Steps 1 and 2 write nothing, so a refusal there leaves the console as it was.
+
+The CONFIG word has bits 12 to 15 clear. The allowlist holds six (register, value) pairs and nothing else; a CONFIG value with any of those bits is refused by the allowlist and by a compile time assertion. No word with a reset enabled is in this image. T4-A2 (reset enabled) and T4-P are on hold.
+
+## Time limits
+
+All of these are provisional and not a safety guarantee.
+
+| Limit | Value | Clock |
+| --- | --- | --- |
+| Calibration window | 10 ms | CNTPCT |
+| Wait target | 500000 us of TMRUS (two PTV ticks of 0.25 s) | TMRUS |
+| Wait deadline | 2 s | CNTPCT |
+| Wait read cap | 2 times the reads that fit in 2 s, from the calibration, 100 to 50,000,000 | read count |
+| Armed limit | 5 s from START, checked after every drawn line | CNTPCT |
+
+The model's 64 read cap is not used. On the console a read takes an unknown time, so the cap is derived from the calibration at run time, and CNTPCT bounds the wait separately. A frozen TMRUS ends at the deadline, a TMRUS that runs backwards ends as a clock fault, a slow TMRUS ends at the deadline, and a CNTPCT that never advances ends at the cap.
+
+0.6 s against 0.5 s: the earlier design wrote 0.6 s as the minimum wait. That was a margin figure the model never enforced. The enforced rule is two PTV ticks, 0.5 s, and the status count must fall by at least one. 0.6 s is not used anywhere.
+
+The wait is a poll. It is a departure from the project's interrupt rule, limited to 0.5 s of TMRUS and 2 s by CNTPCT, and needs the same review as T3's tach window.
+
+An MMIO access that hangs cannot be recovered by software. Neither the cap nor the deadline can end a load that never returns, and the armed timer then keeps counting with no stop. The person holds POWER. Whether a POWER hold recovers the console in that state is not established. The screen says so.
+
+## What a pass shows
+
+PASS means the status count fell across 0.5 s of TMRUS and the stop read back idle. It does not prove that clearing bits 12 to 15 prevents a reset: no source says it does, and the model's behaviour with the expiry actions off is an assumption. The period is 30 s, so a reset inside the 5 s armed limit would be a finding about the hardware, not an expected outcome. If the console resets or powers off during a run, say so.
+
+STOP_FAILED means PTV or STATUS did not read idle after the stop writes. The line is red, the loader halts and does not reset, and the timer may still be counting. Hold POWER until the console is off.
+
+## Checks run offline (Linux, clang 18.1.3)
+
+| Check | Result |
+| --- | --- |
+| Host test `t4a1_test.cpp` | 35 cases, 0 failures (gtest stand-in; the Bazel target is `//boot/diag/loader/test:t4a1_test`) |
+| Mutation test `diag_t4a1_mutation_test.py` | 37 removed refusals each fail the host tests; 4 CONFIG words with an action bit do not build; one removal (the zero window check in the calibration) is equivalent, the read cap refuses the same input, and is left out |
+| Image inspection | `diag_images` 13 inspections passed |
+| MMIO audit | `AUDIT PASSED (T4-A1)`, saved in `boot/diag/erista-t4a1-mmio-audit.txt` |
+| Twelve earlier hashes | unchanged against HEAD built with the same clang |
+| Flat hash | `diag_t4a1` 0746b9d459b1bc8e5ab74a222f5e4e85ea227c3d9bbd8c27c04564dc3affc613 |
+
+Not run: Bazel (not installed here), the image on any console.
+
+## Mac commands
+
+```
+git pull
+bazel test //boot/diag/loader/test:t4a1_test //tools/package/test:diag_t4a1_test //tools/package/test:diag_t4a1_mutation_test //tools/package/test:diag_mmio_audit_test //tools/t4a0:all
+python3 tools/package/diag_images.py > /tmp/mac_hashes.txt; echo $?
+diff <(grep -v diag_t4a1 /tmp/mac_hashes.txt) <(git show 030ada8c2:boot/diag/erista-diag-image-hashes.txt)
+```
+
+The Mac hashes use the Mac clang and differ from the Linux hash file; compare each Mac line against the Mac run of the earlier commit, not against the Linux file.
+
+## Open
+
+- That bits 12 to 15 clear means no reset: unknown.
+- Counting with the expiry actions off, the STS count rule, the read latency and the 25 percent clock tolerance: unmeasured.
+- TMR5 and TMR7 addresses: from driver sources, no TRM table.
+- A POWER hold with an armed timer: not rehearsed.

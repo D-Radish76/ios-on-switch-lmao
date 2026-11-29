@@ -1,6 +1,8 @@
-# T4-A1 detailed design (paper only)
+# T4-A1 detailed design
 
-Nothing here is implemented for a device. T4-A1 would be the first image to touch the watchdog block on the console. It is not approved to be written, built, copied or run. The host model in `tools/t4a0` is the reference for every step, and its results are model results, not evidence about the console.
+The counter only variant is implemented as an offline image (`ERISTA_T4A1_RUN.md`). It is not approved to be copied or run. The host model in `tools/t4a0` is the reference for every step, and its results are model results, not evidence about the console. The reset enabled variant (A2) is not implemented.
+
+Mac record of `030ada8c2` (owner, 2026-11-29 15:20 JST): Bazel 2 of 2 PASS, base C test 139807 and extension C test 52705 checks with 0 failures, `diag_images` exit 0, twelve hashes unchanged, diff exit 0.
 
 Mac record of `aa240813c` (owner, 2026-11-29): Bazel regression 2 of 2 PASS, C tests 0 failures (counts not reported), `diag_images` exit 0, the twelve diagnostic hashes unchanged, diff exit 0.
 
@@ -62,14 +64,16 @@ No park and no wait for a reset in A1.
 
 ## The wait, and a stopped TMRUS
 
-Step 7 reads TMRUS (`0x60005010`) and STS, waits, then reads TMRUS and STS again. The wait reads TMRUS until the interval reaches two PTV ticks (0.5 s for the mainline profile, 0.1 s for period 1) or until a read cap is spent. The model's cap is 64 reads and it is checked:
+Step 7 reads TMRUS (`0x60005010`) and STS, waits, then reads TMRUS and STS again. The wait reads TMRUS until the interval reaches two PTV ticks (0.5 s for the mainline profile). The device image does not use the model's 64 read cap. It measures TMRUS against CNTPCT for 10 ms before any write, refuses to continue if they disagree by more than a quarter, and sizes the read cap as twice the reads that fit in 2 s. CNTPCT also holds a 2 s deadline, and a 5 s armed limit is checked after every drawn line. The model's 64 stays a model value.
 
-- A frozen TMRUS ends the wait at the cap and stops the timer (cause `WAIT_CAP`).
-- A TMRUS that runs backwards gives a huge unsigned difference and is refused after the wait.
-- A too slow TMRUS ends at the cap, never early: with 7000 us per access the cap is hit, with 8000 us the wait finishes after 61 reads.
-- Faults on any access of the wait keep the cap, add no stray store and leave no expiry action bit.
+- A frozen TMRUS ends at the CNTPCT deadline and the stop runs.
+- A TMRUS that runs backwards ends the wait as a clock fault.
+- A slow or fast TMRUS after START is a clock mismatch.
+- A CNTPCT that never advances ends at the read cap.
 
-What the model cannot say: how many reads fit in 0.5 s on the console, and how long the cap takes in real time. A real cap must be sized from a measured read latency, which does not exist yet; until it does the cap is a placeholder. A read that hangs is not helped by any cap. The loop is a poll, a departure from the project's interrupt rule, limited to one 0.5 s window, and needs the same explicit review as T3's tach window. An interrupt driven wait would need timer interrupt setup that no diagnostic image has.
+0.6 s against 0.5 s: 0.6 s was a margin figure in the earlier text that the model never enforced. The rule is two ticks, 0.5 s.
+
+A read that hangs is not helped by any cap or deadline, and cannot be recovered by software. The loop is a poll, a departure from the project's interrupt rule, and needs the same review as T3's tach window.
 
 ## Failure handling
 

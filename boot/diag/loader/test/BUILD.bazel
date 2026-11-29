@@ -6,6 +6,8 @@ load("//bazel/testing:defs.bzl", "host_library", "host_test")
 
 lint_files()
 
+exports_files(["t4a1_test.cpp"])
+
 host_library(
     name = "checks",
     srcs = [
@@ -245,6 +247,29 @@ host_test(
     name = "t3_test",
     srcs = ["t3_test.cpp"],
     deps = [":t3"],
+)
+
+# T4-A1's logic: the allowlists, the clock checks before any write, the wait bounds, the stop sequence after every end and the
+# screen lines.
+host_library(
+    name = "t4a1",
+    srcs = [
+        "//boot:diag/loader/report.c",
+        "//boot:diag/loader/report.h",
+        "//boot:diag/loader/t4a1.c",
+        "//boot:diag/loader/t4a1.h",
+        "//boot:diag/loader/t4a1_regs.c",
+        "//boot:diag/loader/t4a1_report.c",
+        "//boot:diag/loader/t4a1_report.h",
+        "//boot:diag/loader/t4a1_time.c",
+    ],
+    copts = ["-O1"],
+)
+
+host_test(
+    name = "t4a1_test",
+    srcs = ["t4a1_test.cpp"],
+    deps = [":t4a1"],
 )
 
 # The T2 image's logic: prelude, bus layer, sensor sequence and screen lines, against a model of the CAR words, I2C1 and a TMP451.
