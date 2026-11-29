@@ -22,8 +22,8 @@ Mac record of `8faf0ae58` (owner, 2026-11-29 17:17 JST): before the fix Bazel re
 
 ## Before a run, in order
 
-1. Mac verification of the F1, F2 and F3 fixes (commands in the commit report).
-2. Linux survey below, results reviewed.
+1. Mac verification of the F1, F2 and F3 fixes: done on `8a751e3f2` (`ERISTA_T4A1_RUN.md`).
+2. Linux survey below: done, results and kernel cross-check in the next section.
 3. Written approval for a real run, a card procedure like T3's, a POWER hold plan. T3's HOLD does not change.
 
 ## Linux survey (read only)
@@ -44,6 +44,47 @@ What each part answers:
 Also from the network (not on the console): read `drivers/watchdog/tegra_wdt_t21x.c`, the `tegra210` timer driver and the DT bindings in `CTCaer/switch-l4t-kernel-nvidia` and `switch-l4t-kernel-nvidia-linux` for comments or headers that name `WDT_CFG` bits 12 to 15 and say what clearing them does. That is the biggest open item and the most likely to be answered by source.
 
 Excluded this round: any write, `/dev/mem`, `devmem`, i2c tools against the PMIC, loading or unloading modules, opening `/dev/watchdog`.
+
+## Linux survey results and kernel cross-check (2026-11-29)
+
+Console facts from the owner's Switch (Ubuntu 24.04.4, kernel 4.9.140-l4t, aarch64): clocksource `arch_sys_counter`, arch timer 19.2 MHz, `osc` 38.4 MHz, `clk_m` 19.2 MHz, `clk_m_div2` 9.6 MHz, `clk_m_div4` 4.8 MHz, timer clock 19.2 MHz. `/proc/iomem` lists only the PMC block `7000e400-7000e7ff` for the search terms. The live DTB (172160 bytes, 974 nodes) has:
+
+| Node | Content |
+| --- | --- |
+| `/timer` | `arm,armv8-timer`, `clock-frequency` 19200000, okay |
+| `/timer@60005000` | `nvidia,tegra210-timer`, reg `0x60005000` size `0x400`, SPI 176 to 179, okay |
+| `/watchdog@60005100` | `nvidia,tegra-wdt-t21x`, reg `0x60005100` size `0x20` and `0x60005088` size 8, `nvidia,timer-index` 7, `nvidia,expiry-count` 4, `timeout-sec` 120, `nvidia,enable-on-init`, status disabled |
+| `/i2c@7000d000/max77620@3c/watchdog` | `maxim,wdt-boot-timeout` 16, `maxim,wdt-clear-time` 13, status disabled |
+
+Checked against `CTCaer/switch-l4t-kernel-4.9`, branch `linux-rel32` at `a4dc4f9ff2c9`. The branch name and kernel version match Switchroot's 4.9.140 line; that this is the exact commit of the 5.1.2 image is not known.
+
+**Timer numbers.** `drivers/clocksource/tegra210_timer.c` puts the per CPU event timers at `0x90 + cpu * 8`, so `tegra210_timer0` to `tegra210_timer3` sit at `0x60005090`, `98`, `a0`, `a8` and take SPI 176 to 179 in order. TMR5 at `0x60005060` is `0x30` below the first of them and no CPU timer uses it. The same driver writes the microsecond timer's `USEC_CFG` (`0x14`); TMRUS at `0x10` is not a CPU timer.
+
+**TMR5.** Mainline `drivers/watchdog/tegra_wdt.c` in the same tree uses `WDT_TIMER_BASE 0x60`, `WDT_TIMER_ID 5`. So TMR5 is the stock Linux watchdog timer, and T4-A1 uses the pair that driver uses. Its start writes `PTV = 250000 | EN | PERIODIC`, `CONFIG = 5 | timeout << 4 | bit 15`, then `COMMAND = 1`. Its stop writes unlock `0xc45a`, `COMMAND = 2`, `PTV = 0`. T4-A1 writes the same PTV, the same CONFIG without bit 15, the same START and the same stop. The driver comment says the reset happens on the fourth expiration, and `get_timeleft` reads STS count from bits 11:4 and expiry from bits 13:12, which is how T4-A1 decodes STATUS. NVIDIA's L4T guide says WDT0 uses TIMER7 there and TIMER7 must not be used for anything else ([WDT page](https://docs.nvidia.com/jetson/archives/l4t-archived/l4t-282/Tegra%20Linux%20Driver%20Package%20Development%20Guide/WDT_proc.html)), which is why the precheck reads TMR7 PTV too. This DTB disables the watchdog node, so on this image neither watchdog driver should be running; `/proc/iomem` agrees, but the timer driver maps with `of_iomap` and would not show there either, so that line is weak evidence on its own.
+
+**`0x60005088` against TMR7 `0x60005070`.** The difference is `0x18`, three timer slots of 8 bytes. In `tegra-wdt-legacy.c` the second reg is the watchdog's timer, and the timer source field is derived from its address: for offsets of `0x50` and above, `source = (3 + (offset - 0x50) / 8) % 10`. That gives 5 for `0x60`, 7 for `0x70`, and 0 for `0x88` (the `% 10` wraps 10 to 0). The legacy driver never reads `nvidia,timer-index`, so the property 7 is not what that driver uses, and its address would select source 0. The DTB is therefore internally inconsistent for any driver that follows this tree. The node is disabled, and the legacy driver here matches `nvidia,tegra-wdt`, not `nvidia,tegra-wdt-t21x` (match tables in `Makefile`/`Kconfig` not fetched, so which driver the Ubuntu image actually has is open). None of it touches TMR5, and a node that selected TMR7 or source 0 would make the precheck refuse: it requires WDT0 CONFIG, STATUS and both PTV words to read zero.
+
+**Bits 12 to 15.** The legacy driver names them: bit 12 `INT_EN`, 13 `FIQ_EN`, 14 `SYS_RST_EN`, 15 `PMC2CAR_RST_EN`. That is the same four actions T4-A1's CONFIG leaves clear (`0x785` has none of them). The mainline driver sets only bit 15 and says the reset happens at the fourth expiration. The legacy driver's debugfs `disable_wdt_reset` clears bits 14 and 15 and keeps the timer running, so NVIDIA's own driver has a mode where the counter runs with the reset enables off. It leaves bits 12 and 13 set, though, and it never runs with all four clear. So the source supports naming and layout; it does not state what an expiry does with every enable off, and the TRM is still missing. NVIDIA's L4T page says only that on timeout "the WDT0 hardware sends a reset signal to the CPU".
+
+**TMRUS.** Not a 1 MHz crystal. `tegra210_timer.c` programs `USEC_CFG` from the timer clock: for 19.2 MHz it writes `0x045f`, commented `(95+1)/(4+1)`, meaning the clock is multiplied by 5 and divided by 96, giving 1 MHz. The table also has 38.4 MHz at `0x04bf`. The value is rewritten on resume, so it is state somebody has to set. T4-A1 never writes it; it measures TMRUS against CNTPCT before any write and refuses unless the two agree within a quarter, so a bootloader that leaves it unset ends the run as a clock stop. CNTFRQ at Linux is 19.2 MHz, which is the 19.2 MHz the loader requires.
+
+## Residual risk and run decision (2026-11-29)
+
+Lower than before:
+
+- TMR5 and WDT0 CONFIG, PTV, COMMAND, UNLOCK and STS offsets and bit layout now agree with two NVIDIA driver sources and match the stock Linux watchdog's use of TMR5.
+- No CPU timer shares TMR5, and the DTB's watchdog and PMIC watchdog nodes are disabled.
+- The four expiry action bits are named, and T4-A1 leaves all four clear; the first expiry is 30 s away and the run ends after about 0.5 s.
+
+Unchanged:
+
+- What an expiry does with bits 12 to 15 clear is not documented anywhere reachable. T4-A1 does not rely on reaching an expiry, but a stop that fails leaves the timer armed.
+- The exception stop and the retried stop do not recover a hung MMIO access, and a POWER hold has not been shown to recover one.
+- Reading TMRUS, PTV and STS from the diagnostic image's exception level and with hekate's clock state is unmeasured, as are read latency and the 25 percent clock tolerance.
+- Whether anything between hekate and this image (BPMP firmware, secure monitor) uses TMR5 or the WDT block is unknown. The precheck would turn that into a stop, not a reset.
+- The kernel tree is the CTCaer branch, not proven to be the 5.1.2 build, and the DTB shows the node mismatch above.
+
+Decision: the offline work is finished and the Mac checks pass, but there is still no source that says what an expiry does with all four enables clear, and no rehearsal of the POWER hold. I would not run T4-A1 on the device yet, and nothing here changes the HOLDs: T4-A2 and T4-P, the T3 real run and the XNU real boot stay on hold, `boot` is 0, the feature mask is 0, and T3 and T4 are not waived. A run needs your written approval and a card procedure first.
 
 ## T4-A1 source files
 

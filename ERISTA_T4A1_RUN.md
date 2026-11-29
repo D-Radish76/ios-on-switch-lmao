@@ -8,6 +8,8 @@ Mac record of `a31478280` (owner, 2026-11-29 16:51 JST): Bazel regression 7 of 7
 
 Mac record of `8faf0ae58` (owner, 2026-11-29 17:17 JST): the fix works. Bazel build of `//boot:diag_t4a1` succeeds, the added flag regression tests pass 3 of 3, `AUDIT PASSED (T4-A1)` with audit exit 0, `diag_images` exit 0, the 13 hashes unchanged before and after, diff exit 0. Before the fix the regression was 7 of 7. Pre-run review: `ERISTA_T4A1_REVIEW.md` (two gaps found, not fixed).
 
+Mac record of `8a751e3f2` (owner, 2026-11-29 19:49 JST): Bazel regression 8 of 8 PASS, build succeeds, `AUDIT PASSED (T4-A1)` with audit exit 0, `diag_images` 13 inspections PASS, the twelve earlier hashes unchanged, only `diag_t4a1` changed, Mac flat hash `aad54cb105fd1434d945fa59019f589ccc1b56f96d3a28530b4af0e6baa62118`. The Mach-O section attribute error of `258469551` is gone. Linux survey and kernel source cross-check: `ERISTA_T4A1_REVIEW.md`.
+
 ## What it does
 
 | Step | Access | Stops the run if |
@@ -82,5 +84,5 @@ The Mac hashes use the Mac clang and differ from the Linux hash file; compare ea
 
 - That bits 12 to 15 clear means no reset: unknown.
 - Counting with the expiry actions off, the STS count rule, the read latency and the 25 percent clock tolerance: unmeasured.
-- TMR5 and TMR7 addresses: from driver sources, no TRM table.
+- TMR5 and TMR7 addresses: from two NVIDIA driver sources and the DTB, no TRM table. The DTB's second watchdog reg `0x60005088` and its timer index 7 disagree for the legacy driver; the node is disabled.
 - A POWER hold with an armed timer: not rehearsed.
