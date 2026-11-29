@@ -73,6 +73,10 @@ If the screen shows no new line for 30 s, or a red STOP_FAILED line, or the cons
 
 What supports this: a POWER hold on a running hekate returned to RCM (the rehearsal in `ERISTA_T3_RUN.md`, screen dark after 3 to 4 s). What does not: nothing shows that a hold ends an armed timer or a hung bus read, because that was never rehearsed. The plan is the best one known, not a guaranteed way out. The 30 s and the 5 s limits are provisional and not safety guarantees. Take the photograph of the screen at every step.
 
+## Read only measurements from T4-A1-R (2026-11-30)
+
+The five registers T4-A1 reads were read 37236 times on the console in the same boot environment, with no hang. All four state words read zero in all 8 rounds, a read costs 2.6 to 3.5 us, `CNTFRQ` is 19.2 MHz and TMRUS agrees with CNTPCT to under 1 permille. Details and what they leave open: `ERISTA_T4A1R_RUN.md`. The limits above were re-evaluated against them in `ERISTA_T4A1_REVIEW.md`. The run is still on hold.
+
 ## Checks run offline (Linux, clang 18.1.3)
 
 | Check | Result |
@@ -100,6 +104,6 @@ The Mac hashes use the Mac clang and differ from the Linux hash file; compare ea
 ## Open
 
 - That bits 12 to 15 clear means no reset: unknown.
-- Counting with the expiry actions off, the STS count rule, the read latency and the 25 percent clock tolerance: unmeasured.
+- Counting with the expiry actions off and the STS count rule: unmeasured. Read latency and the clock agreement were measured read only by T4-A1-R and are far inside the limits.
 - TMR5 and TMR7 addresses: from two NVIDIA driver sources and the DTB, no TRM table. The DTB's second watchdog reg `0x60005088` and its timer index 7 disagree for the legacy driver; the node is disabled.
 - A POWER hold with an armed timer: not rehearsed.

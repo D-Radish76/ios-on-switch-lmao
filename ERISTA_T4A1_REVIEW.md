@@ -25,7 +25,7 @@ Mac record of `8faf0ae58` (owner, 2026-11-29 17:17 JST): before the fix Bazel re
 1. Mac verification of the F1, F2 and F3 fixes: done on `8a751e3f2` (`ERISTA_T4A1_RUN.md`).
 2. Linux survey below: done, results and kernel cross-check in the next section.
 3. Written approval for a real run. The card procedure and the POWER hold plan are written in `ERISTA_T4A1_RUN.md` and not executed. T3's HOLD does not change.
-4. Optional and independent: the read only pre-diagnostic T4-A1-R (`ERISTA_T4A1R_RUN.md`) measures read latency and the clock tolerance first. It needs its own approval.
+4. The read only pre-diagnostic T4-A1-R: done, PASS on 2026-11-30 (`ERISTA_T4A1R_RUN.md`). Its re-evaluation of the limits and the run decision is the last section of this file.
 
 ## Linux survey (read only)
 
@@ -86,6 +86,60 @@ Unchanged:
 - The kernel tree is the CTCaer branch, not proven to be the 5.1.2 build, and the DTB shows the node mismatch above.
 
 Decision: the offline work is finished and the Mac checks pass, but there is still no source that says what an expiry does with all four enables clear, and no rehearsal of the POWER hold. I would not run T4-A1 on the device yet, and nothing here changes the HOLDs: T4-A2 and T4-P, the T3 real run and the XNU real boot stay on hold, `boot` is 0, the feature mask is 0, and T3 and T4 are not waived. A run needs your written approval and a card procedure first.
+
+## T4-A1-R result and re-evaluation (2026-11-30)
+
+The owner ran `diag_t4a1r` once (Mac and card record in `ERISTA_T4A1R_RUN.md`): `BITS 00`, `STOP 0000`, 37236 reads of the five registers, no hang, hekate returned by itself, mean read 2760 ns (2604 to 3489), CNTFRQ 19.2 MHz, deviation 0 permille in the 10, 50 and 200 ms windows, TMR7 PTV, TMR5 PTV, WDT0 CONFIG and STATUS all `00000000` in 8 rounds. Recorded as PASS. It is one boot of one console, and a read only pass.
+
+### Limits against the measurements
+
+37204 timed reads in about 260 ms of windows is about 143 loop passes per ms, or 7 us a pass. T4-A1's own loop differs a little, so read the counts as rough. The figures follow from that rate.
+
+| Limit | Now | Expected from the measurement | Margin | Recommendation |
+| --- | --- | --- | --- | --- |
+| Calibration read cap | 5,000,000 | about 1,430 for 10 ms | 3,500 times; a CNTPCT that never advances is polled for about 35 s, with nothing written | lower to 200,000 (140 times, about 1.4 s) |
+| Wait read cap | 2 times the reads of 2 s, about 573,000 | about 71,000 for the 0.5 s target | 8 times; only a CNTPCT that freezes mid wait reaches it, after about 4 s armed | factor 1 (about 286,000, 4 times the target, about 2 s) |
+| Wait target | 0.5 s of TMRUS | needed for one count on two PTV ticks | none to spare | keep |
+| Wait deadline | 2 s | 0.5 s | 4 times | keep |
+| Armed limit | 5 s | about 1 s: the wait plus about four lines at 0.1 s | 5 times expected, 2 times the 2.4 s worst case | keep |
+| Clock tolerance | 250 permille | under 1 permille | at least 250 times | optional 50 permille, still 50 times the measurement |
+| Slow read (T4-A1-R only) | 1 ms | 3.5 us worst | 280 times | not used by T4-A1 |
+
+The tolerance needs one more caveat: TMRUS comes from the same 19.2 MHz clock by the `USEC_CFG` ratio, so agreement shows the ratio is right and not that two clocks are independent. Both would move together if that clock changed, and the check could not see it.
+
+None of these recommendations is needed for safety on the measured evidence, and none is implemented. A change means a new image hash, a new Mac pass and a new audit, so it is worth doing only if the owner wants a run on the tighter numbers. With no change, the recorded `diag_t4a1` image stays as it is.
+
+### What the run settled and what it left
+
+Settled, for this boot: the five registers can be read from the diagnostic image at its exception level without a hang; TMR5, TMR7 and the WDT0 block are idle and nothing else touches them over about 1.75 s; the wait loop's cap, deadline and calibration rest on a real rate; TMRUS is 1 MHz.
+
+Left, and not reachable by reading:
+
+- Whether the PTV, CONFIG and START writes are accepted, read back and start the count. Only a write shows it.
+- What an expiry does with bits 12 to 15 clear. T4-A1 does not wait for one (30 s period against about 1 s, 2.4 s at worst), but a stop that fails leaves a counting timer.
+- Whether a POWER hold ends an armed timer or a hung access. It cannot be rehearsed without arming.
+- A write that hangs or faults. The read result says the block is clocked and answers reads, not that it answers writes.
+
+### Run decision
+
+The offline and read side conditions are met, and the reads that T4-A1 depends on behave as designed. That moves T4-A1 from "not ready" to "ready for an owner decision". It does not make it safe, and I do not claim that. The decision is whether to accept the four open items above. If the owner accepts them, the run can follow the conditions below. Without that written acceptance the HOLD stays. T4-A2 and T4-P, the T3 real run and the XNU real boot stay on hold, `boot` is 0, the feature mask is 0, and T3 and T4 are not waived.
+
+Required before a T4-A1 run:
+
+1. The owner's written approval of the run that names the four open items as accepted.
+2. A choice, before the run, between the recorded image (Mac flat hash `aad54cb105fd1434d945fa59019f589ccc1b56f96d3a28530b4af0e6baa62118`) and a rebuilt one with the tighter limits. A rebuilt image needs the Mac build, regression, audit and a new card hash check first.
+3. The card procedure of `ERISTA_T4A1_RUN.md`, with the new files hash checked on the card and the stash and restore done as for T4-A1-R.
+4. A charged console, the POWER hold plan open, one attempt, and a photograph at each step. Any line that is not PASS, any reset, and any 30 s with no new line ends the session, with no second run until the result is reviewed.
+5. Nothing else on the card writes to the console that boot.
+
+### Further diagnostics
+
+None is needed to take the decision, because none can answer what is left:
+
+- Another read only run adds little. It would only show a cold boot or a second console, which the owner can ask for at no cost to risk, but it cannot touch the four open items.
+- Reading `USEC_CFG` or other timers adds nothing: TMRUS already agrees with CNTPCT.
+- A write test with no arm (a PTV or CONFIG write alone) would test write acceptance, but it is the same exposure as T4-A1's steps 3 and 4, which write before START and stop on a readback mismatch. A separate image would repeat the same risk and add a review cycle for what T4-A1 reports anyway.
+- The expiry behaviour and the POWER hold with an armed timer need an expiry or an armed timer. That is T4-A2 and T4-P, or the run itself, and both stay on hold.
 
 ## T4-A1 source files
 

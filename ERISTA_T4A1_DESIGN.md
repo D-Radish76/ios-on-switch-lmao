@@ -106,9 +106,9 @@ Reset profile and counter only profile are separate parameter sets (`reset_outpu
 | Counter behaviour with expiry actions off | none | model assumption |
 | STS count rule (one count per PTV tick) | model | not measured |
 | That PTV 0 plus DISABLE stops everything, with no START first | Linux, hekate differs | not measured; hekate re-arms before disabling to clear interrupts, which matters only with IRQ or FIQ enabled |
-| Timer 5 free of other firmware | T4-R read PTV 0 once | one sample |
-| TMRUS runs at 1 MHz at this point of boot | hekate use | assumption |
-| Read latency for the wait cap | none | not measured |
+| Timer 5 free of other firmware | T4-R read PTV 0 once; T4-A1-R read TMR5, TMR7, CONFIG and STATUS as 0 in 8 rounds | two boots, read only |
+| TMRUS runs at 1 MHz at this point of boot | T4-A1-R: deviation under 1 permille against CNTPCT over 10, 50 and 200 ms | measured once, same clock source |
+| Read latency for the wait cap | T4-A1-R: 2.6 to 3.5 us per timed read, about 7 us per loop pass | measured once, reads only |
 
 ## For the owner
 
