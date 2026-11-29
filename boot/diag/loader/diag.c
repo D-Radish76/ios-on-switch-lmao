@@ -44,10 +44,13 @@
 #ifdef SWITCH_DIAG_T4A1
 #include "t4a1_report.h"
 #endif
+#ifdef SWITCH_DIAG_T4A1R
+#include "t4a1r_report.h"
+#endif
 
 #if defined(SWITCH_DIAG_T1) || defined(SWITCH_DIAG_T1R) || defined(SWITCH_DIAG_T1V3) || \
     defined(SWITCH_DIAG_T1T) || defined(SWITCH_DIAG_T2) || defined(SWITCH_DIAG_S2) || defined(SWITCH_DIAG_T4R) || \
-    defined(SWITCH_DIAG_T3R) || defined(SWITCH_DIAG_T3) || defined(SWITCH_DIAG_T4A1)
+    defined(SWITCH_DIAG_T3R) || defined(SWITCH_DIAG_T3) || defined(SWITCH_DIAG_T4A1) || defined(SWITCH_DIAG_T4A1R)
 #define SWITCH_DIAG_SINGLE_CHECK 1
 #endif
 
@@ -142,6 +145,14 @@ enum {
     D_T4A1_STOP_STATE,
     D_T4A1_READBACK,
 #endif
+#ifdef SWITCH_DIAG_T4A1R
+    D_T4A1R_VERDICT,
+    D_T4A1R_WINDOWS,
+    D_T4A1R_LATENCY,
+    D_T4A1R_WORDS_TMR,
+    D_T4A1R_WORDS_WDT,
+    D_T4A1R_MASKS,
+#endif
 #ifdef SWITCH_DIAG_T1T
     D_T1T_STOP_READS,
     D_T1T_CLOCKS_L,
@@ -175,6 +186,9 @@ _Static_assert(D_T3_READBACK_RAIL_PAD < R_RECORD_WORDS, "T3 results fit the prob
 #endif
 #ifdef SWITCH_DIAG_T4A1
 _Static_assert(D_T4A1_READBACK < R_RECORD_WORDS, "T4-A1 results fit the probe record");
+#endif
+#ifdef SWITCH_DIAG_T4A1R
+_Static_assert(D_T4A1R_MASKS < R_RECORD_WORDS, "T4-A1-R results fit the probe record");
 #endif
 
 /* 1280 x 720 as display_text draws it. The right column holds the registers, rows 0 to 30; the left column stops
@@ -795,6 +809,36 @@ static void report_t4a1(void)
 }
 #endif
 
+#ifdef SWITCH_DIAG_T4A1R
+_Static_assert(9 + SWITCH_T4A1R_LINE_ROWS < 26, "the T4-A1-R lines end above the notes");
+
+static int show_t4a1r(void *context, unsigned step, const struct switch_t4a1r_result *result)
+{
+    (void)context;
+    if (!diag.screen)
+        return 0;
+    struct switch_t4a1r_line line;
+    switch_t4a1r_screen_line(step, result, &line);
+    put(LEFT, 9 + line.row, &line.text, line.bad ? DISPLAY_RED : DISPLAY_WHITE);
+    return switch_t4a1r_settle();
+}
+
+static void report_t4a1r(void)
+{
+    put_text(26, "PERSON: NO NEW LINE FOR 30 S: HOLD POWER. A READ THAT HANGS THE BUS IS NOT LEFT BY ANY SOFTWARE LIMIT HERE", DISPLAY_WHITE);
+    put_text(27, "THIS IMAGE HAS NO STORE TO A DEVICE ADDRESS. IT DOES NOT ARM THE WATCHDOG OR WRITE USEC_CFG", DISPLAY_WHITE);
+    put_text(28, "THE LIMITS SHOWN ARE THE PROVISIONAL T4A1 LIMITS. A HELD CHECK IS NOT A SAFETY GUARANTEE", DISPLAY_WHITE);
+    struct switch_t4a1r_result result;
+    switch_t4a1r_run_on_hardware(&result, show_t4a1r);
+    probe_record[D_T4A1R_VERDICT] = (uint64_t)result.stop << 48 | (uint64_t)switch_t4a1r_not_ready(&result) << 32 | result.reads;
+    probe_record[D_T4A1R_WINDOWS] = (uint64_t)result.window[0].deviation_permille << 40 | (uint64_t)result.window[1].deviation_permille << 20 | result.window[2].deviation_permille;
+    probe_record[D_T4A1R_LATENCY] = (uint64_t)result.latency_min << 32 | result.latency_max;
+    probe_record[D_T4A1R_WORDS_TMR] = (uint64_t)result.words[0][0] << 32 | result.words[0][1];
+    probe_record[D_T4A1R_WORDS_WDT] = (uint64_t)result.words[0][2] << 32 | result.words[0][3];
+    probe_record[D_T4A1R_MASKS] = (uint64_t)result.changed_mask << 56 | (uint64_t)result.nonzero_mask << 48 | (uint64_t)result.all_ones_reads << 24 | result.rounds_done << 8 | result.windows_done;
+}
+#endif
+
 #ifdef SWITCH_DIAG_T1
 /* Rows 9 to 16, full width: T1 draws no register column. */
 static void report_t1(void)
@@ -831,6 +875,8 @@ void switch_diag_after_transition(void)
     put_text(0, "LOAD DIAG T4R. FOUR TKE REGISTER READS ONLY. EACH READ SHOWN FIRST. NO WRITE. NO KERNEL. NO BOOT", DISPLAY_GREEN);
 #elif defined(SWITCH_DIAG_T3R)
     put_text(0, "LOAD DIAG T3R. FAN STATE READS ONLY. EACH READ SHOWN FIRST. NO WRITE. NO FAN. NO KERNEL. NO BOOT", DISPLAY_GREEN);
+#elif defined(SWITCH_DIAG_T4A1R)
+    put_text(0, "LOAD DIAG T4A1R. FIVE TIMER REGISTER READS ONLY. EACH STEP SHOWN FIRST. NO WRITE. NO KERNEL. NO BOOT", DISPLAY_GREEN);
 #elif defined(SWITCH_DIAG_T4A1)
     put_text(0, "LOAD DIAG T4A1. TIMER 5 AND WDT0 COUNTER ONLY. NO EXPIRY ACTION BIT. EACH STEP SHOWN FIRST. NO KERNEL", DISPLAY_RED);
 #elif defined(SWITCH_DIAG_T3)
@@ -881,6 +927,11 @@ void switch_diag_after_transition(void)
             report_t3r();
         else
             put_text(9, "NOT AN ERISTA. NO T3R REGISTER TOUCHED", DISPLAY_RED);
+#elif defined(SWITCH_DIAG_T4A1R)
+        if (known && board->t210b01 == 0)
+            report_t4a1r();
+        else
+            put_text(9, "NOT AN ERISTA. NO T4A1R REGISTER TOUCHED", DISPLAY_RED);
 #elif defined(SWITCH_DIAG_T4A1)
         if (known && board->t210b01 == 0)
             report_t4a1();
@@ -931,7 +982,7 @@ void switch_diag_after_transition(void)
     put_text(28, "BOOT STAYS 0. NO KERNEL WINDOW IN THIS BUILD. PHOTOGRAPH THE SCREEN", DISPLAY_WHITE);
 #elif defined(SWITCH_DIAG_T3R)
     put_text(30, "BOOT STAYS 0. NO KERNEL WINDOW IN THIS BUILD. PHOTOGRAPH THE SCREEN", DISPLAY_WHITE);
-#elif defined(SWITCH_DIAG_T4A1)
+#elif defined(SWITCH_DIAG_T4A1R) || defined(SWITCH_DIAG_T4A1)
     put_text(30, "BOOT STAYS 0. NO KERNEL WINDOW IN THIS BUILD. PHOTOGRAPH THE SCREEN", DISPLAY_WHITE);
 #elif defined(SWITCH_DIAG_T3)
     put_text(30, "BOOT STAYS 0. NO KERNEL WINDOW IN THIS BUILD. PHOTOGRAPH THE SCREEN", DISPLAY_WHITE);

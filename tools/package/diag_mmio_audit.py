@@ -154,6 +154,7 @@ def path_lines(code: dict[str, list[tuple[str, str]]]) -> list[str]:
         'switch_t3_write32',
         'switch_t4a1_read32',
         'switch_t4a1_write32',
+        'switch_t4a1r_read32',
         'switch_t2_read32',
         'switch_t2_write32',
     ):
@@ -194,6 +195,12 @@ def path_lines(code: dict[str, list[tuple[str, str]]]) -> list[str]:
             '   T4-A1: static table (switch_t4a1_address) -> switch_t4a1_access (switch_t4a1_may_read / switch_t4a1_may_write decide '
             'first) -> switch_t4a1_read32 / switch_t4a1_write32; '
             f'switch_t4a1_address called by {", ".join(callers(code, "switch_t4a1_address"))}'
+        )
+    if 'switch_t4a1r_access' in code:
+        lines.append(
+            '   T4-A1-R: static table (switch_t4a1r_address) -> switch_t4a1r_access (switch_t4a1r_may_read decides first) -> '
+            'switch_t4a1r_read32, which has no store counterpart; '
+            f'switch_t4a1r_address called by {", ".join(callers(code, "switch_t4a1r_address"))}'
         )
     if 'switch_t2_access' in code:
         lines.append(
@@ -251,6 +258,9 @@ def judge(found: Findings, code: dict[str, list[tuple[str, str]]]) -> list[str]:
         if c != 'switch_t4a1_access'
     ]
     problems += [
+        f'switch_t4a1r_read32 is called by {c}' for c in callers(code, 'switch_t4a1r_read32') if c != 'switch_t4a1r_access'
+    ]
+    problems += [
         f'{raw} is called by {c}'
         for raw in ('switch_t1v3_read32', 'switch_t1v3_write32')
         for c in callers(code, raw)
@@ -277,6 +287,7 @@ def audit(  # noqa: PLR0913
     t3r: bool = False,
     t3: bool = False,
     t4a1: bool = False,
+    t4a1r: bool = False,
 ) -> tuple[list[str], list[str]]:
     """Return the report lines and the problems."""
     code = parse(disassembly)
@@ -311,10 +322,12 @@ def audit(  # noqa: PLR0913
         problems += inspect_disassembly(disassembly, t3=True)
     if t4a1:
         problems += inspect_disassembly(disassembly, t4a1=True)
+    if t4a1r:
+        problems += inspect_disassembly(disassembly, t4a1r=True)
     if flat is not None:
-        listed = inspect_image(flat, t1t=t1t, t1v3=t1v3, s2=s2, t2=t2, t4r=t4r, t3r=t3r, t3=t3, t4a1=t4a1)
-        name = 'D0-S v2' if s2 else 'T1-T' if t1t else 'T2' if t2 else 'T4-R' if t4r else 'T3-R' if t3r else 'T3' if t3 else 'T4-A1' if t4a1 else 'T1 v3'
-        checked = t1t or t1v3 or s2 or t2 or t4r or t3r or t3 or t4a1
+        listed = inspect_image(flat, t1t=t1t, t1v3=t1v3, s2=s2, t2=t2, t4r=t4r, t3r=t3r, t3=t3, t4a1=t4a1, t4a1r=t4a1r)
+        name = 'D0-S v2' if s2 else 'T1-T' if t1t else 'T2' if t2 else 'T4-R' if t4r else 'T3-R' if t3r else 'T3' if t3 else 'T4-A1' if t4a1 else 'T4-A1-R' if t4a1r else 'T1 v3'
+        checked = t1t or t1v3 or s2 or t2 or t4r or t3r or t3 or t4a1 or t4a1r
         report.append(
             '6. Flat image: '
             + (
@@ -340,6 +353,7 @@ def main() -> int:
     parser.add_argument('--t3r', action='store_true', help='the image is T3-R: check its register address words')
     parser.add_argument('--t3', action='store_true', help='the image is T3: check its register address words and raw accesses')
     parser.add_argument('--t4a1', action='store_true', help='the image is T4-A1: check its register address words and raw accesses')
+    parser.add_argument('--t4a1r', action='store_true', help='the image is T4-A1-R: check its register address words and its one raw read')
     parser.add_argument(
         '--t2', action='store_true', help='the image is T2: check its register address words and raw accesses'
     )
@@ -355,7 +369,7 @@ def main() -> int:
             print('not a legacy U-Boot image', file=sys.stderr)
             return 2
         flat = raw[UIMAGE_HEADER:]
-    report, problems = audit(args.disassembly.read_text(), flat, t1t=args.t1t, t1v3=args.t1v3, s2=args.s2, t2=args.t2, t4r=args.t4r, t3r=args.t3r, t3=args.t3, t4a1=args.t4a1)
+    report, problems = audit(args.disassembly.read_text(), flat, t1t=args.t1t, t1v3=args.t1v3, s2=args.s2, t2=args.t2, t4r=args.t4r, t3r=args.t3r, t3=args.t3, t4a1=args.t4a1, t4a1r=args.t4a1r)
     if args.t2 and args.t2_sources:
         directory = args.t2_sources
         bus = (directory / 't2_bus.c').read_text() + (directory.parent / 't2' / 't2.h').read_text()
@@ -393,6 +407,13 @@ def main() -> int:
             '\nAUDIT PASSED (T3): the image holds exactly the 20 listed fan state register addresses, each once; '
             'switch_t3_access is the only caller of the one word load and the one word store, and calls the read and '
             'write allowlists first; in code only the two identity registers are formed.'
+        )
+        return 0
+    if args.t4a1r:
+        print(
+            '\nAUDIT PASSED (T4-A1-R): the image holds exactly the five listed timer register addresses, each once; '
+            'switch_t4a1r_access is the only caller of the one word load, calls the read allowlist first, and the image '
+            'has no store to a device address and no write function.'
         )
         return 0
     if args.t4a1:

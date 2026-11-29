@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What the D0 loader's binary may contain, read from its link map and its disassembly.
 
-    diag_loader_inspect.py --map MAP --disassembly DIS [--report OUT] [--sd | --t1 | --t1r | --t1v3 | --t1t | --t2 | --s2 | --t4r | --t3r | --t3 | --t4a1]
+    diag_loader_inspect.py --map MAP --disassembly DIS [--report OUT] [--sd | --t1 | --t1r | --t1v3 | --t1t | --t2 | --s2 | --t4r | --t3r | --t3 | --t4a1 | --t4a1r]
 
 Exits nonzero, naming every violation, when the link pulled in the normal loader's kernel path, when code writes a CPU
 system register that WRITES does not list, or when an instruction outside the reviewed set is present. WRITES is the
@@ -279,6 +279,30 @@ T4A1_CALL = re.compile(r'\b(?:bl|b)\s+0x[0-9a-f]+ <(switch_t4a1_read32|switch_t4
 T4A1_PAGES = ((0x60005000, 0x60006000),)
 T4A1_ADDRESSES = frozenset({0x60005010, 0x60005060, 0x60005070, 0x60005100, 0x60005104, 0x60005108, 0x6000510C})
 
+# T4-A1-R (boot/diag/loader/t4a1r*.c) reads the same five registers as T4-A1 and has no store counterpart, no write allowlist and no
+# write gate. It links nothing of T4-A1: it must not be able to arm anything.
+T4A1R_SYMBOLS = (
+    'switch_t4a1r_run_on_hardware',
+    'switch_t4a1r_run',
+    'switch_t4a1r_access',
+    'switch_t4a1r_read32',
+    'switch_t4a1r_may_read',
+    'switch_t4a1r_address',
+    'switch_t4a1r_ticks_us',
+    'switch_t4a1r_ticks_ns',
+    'switch_t4a1r_ms_ticks',
+    'switch_t4a1r_deviation_permille',
+    'switch_t4a1r_not_ready',
+    'switch_t4a1r_counter',
+    'switch_t4a1r_settle',
+)
+T4A1R_GATE = 'switch_t4a1r_access'
+T4A1R_RAW = 'switch_t4a1r_read32'
+T4A1R_CALL = re.compile(r'\b(?:bl|b)\s+0x[0-9a-f]+ <switch_t4a1r_read32>')
+T4A1R_ADDRESS_HOLDERS = ('switch_t4a1r_address', 'switch_t4a1r_may_read', 'switch_t4a1r_read32')
+T4A1R_PAGES = ((0x60005000, 0x60006000),)
+T4A1R_ADDRESSES = frozenset({0x60005010, 0x60005060, 0x60005070, 0x60005100, 0x60005104})
+
 # T4-R's allowlist (boot/diag/loader/t4r_regs.c) as the linker laid it out: TMRUS, timer 5's PTV, WDT0's config and status.
 T4R_PAGES = ((0x60005000, 0x60006000),)
 T4R_ADDRESSES = frozenset({0x60005010, 0x60005060, 0x60005100, 0x60005104})
@@ -334,6 +358,7 @@ def inspect_map(  # noqa: PLR0913
     t3r: bool = False,
     t3: bool = False,
     t4a1: bool = False,
+    t4a1r: bool = False,
 ) -> list[str]:
     forbidden = [name for name in FORBIDDEN_SYMBOLS if not (sd and name == 'switch_sd_')]
     problems = [f'the link has {name}' for name in forbidden if name in text]
@@ -350,6 +375,7 @@ def inspect_map(  # noqa: PLR0913
         *(T3R_SYMBOLS if t3r else ()),
         *(T3_SYMBOLS if t3 else ()),
         *(T4A1_SYMBOLS if t4a1 else ()),
+        *(T4A1R_SYMBOLS if t4a1r else ()),
     )
     problems += [f'the link lacks {name}' for name in wanted if name not in text]
     problems += [f'the link has {name} outside T1' for name in T1_SYMBOLS if not t1 and name in text]
@@ -362,12 +388,22 @@ def inspect_map(  # noqa: PLR0913
     problems += [f'the link has {name} outside T3-R' for name in T3R_SYMBOLS if not t3r and name in text]
     problems += [f'the link has {name} outside T3' for name in T3_SYMBOLS if not t3 and name in text]
     problems += [f'the link has {name} outside T4-A1' for name in T4A1_SYMBOLS if not t4a1 and name in text]
+    problems += [f'the link has {name} outside T4-A1-R' for name in T4A1R_SYMBOLS if not t4a1r and name in text]
+    if t4a1r:
+        problems += [
+            f'T4-A1-R links {name}'
+            for name in (
+                'switch_t1_', 'switch_t1r_', 'switch_t1v3_', 'switch_t1t_', 'switch_t2_', 'switch_s2_', 'switch_t4r_',
+                'switch_t3r_', 'switch_t3_', 'switch_t4a1_', 'write32',
+            )
+            if name in text
+        ]
     if t4a1:
         problems += [
             f'T4-A1 links {name}'
             for name in (
                 'switch_t1_', 'switch_t1r_', 'switch_t1v3_', 'switch_t1t_', 'switch_t2_', 'switch_s2_', 'switch_t4r_',
-                'switch_t3r_', 'switch_t3_',
+                'switch_t3r_', 'switch_t3_', 'switch_t4a1r_',
             )
             if name in text
         ]
@@ -376,20 +412,20 @@ def inspect_map(  # noqa: PLR0913
             f'T3 links {name}'
             for name in (
                 'switch_t1_', 'switch_t1r_', 'switch_t1v3_', 'switch_t1t_', 'switch_t2_', 'switch_s2_', 'switch_t4r_',
-                'switch_t3r_', 'switch_t4a1_',
+                'switch_t3r_', 'switch_t4a1_', 'switch_t4a1r_',
             )
             if name in text
         ]
     if t3r:
         problems += [
             f'T3-R links {name}'
-            for name in ('switch_t1_', 'switch_t1r_', 'switch_t1v3_', 'switch_t1t_', 'switch_t2_', 'switch_s2_', 'switch_t4r_', 'switch_t3r_write', 'switch_t3_', 'switch_t4a1_')
+            for name in ('switch_t1_', 'switch_t1r_', 'switch_t1v3_', 'switch_t1t_', 'switch_t2_', 'switch_s2_', 'switch_t4r_', 'switch_t3r_write', 'switch_t3_', 'switch_t4a1_', 'switch_t4a1r_')
             if name in text
         ]
     if t4r:
         problems += [
             f'T4-R links {name}'
-            for name in ('switch_t1_', 'switch_t1r_', 'switch_t1v3_', 'switch_t1t_', 'switch_t2_', 'switch_s2_', 'switch_t4r_write', 'switch_t3r_', 'switch_t4a1_')
+            for name in ('switch_t1_', 'switch_t1r_', 'switch_t1v3_', 'switch_t1t_', 'switch_t2_', 'switch_s2_', 'switch_t4r_write', 'switch_t3r_', 'switch_t4a1_', 'switch_t4a1r_')
             if name in text
         ]
     if s2:
@@ -569,6 +605,14 @@ def inspect_s2(code: dict[str, list[str]]) -> list[str]:
     )
 
 
+def inspect_t4a1r(code: dict[str, list[str]]) -> list[str]:
+    problems = inspect_read_only(code, T4A1R_GATE, T4A1R_RAW, T4A1R_CALL, T4A1R_ADDRESS_HOLDERS)
+    gate = '\n'.join(code.get(T4A1R_GATE, []))
+    if '<switch_t4a1r_may_read>' not in gate:
+        problems.append(f'{T4A1R_GATE} does not call switch_t4a1r_may_read')
+    return problems
+
+
 def inspect_t4r(code: dict[str, list[str]]) -> list[str]:
     return inspect_read_only(code, T4R_GATE, T4R_RAW, T4R_CALL, T4R_ADDRESS_HOLDERS)
 
@@ -588,9 +632,10 @@ def inspect_image(  # noqa: PLR0913
     t3r: bool = False,
     t3: bool = False,
     t4a1: bool = False,
+    t4a1r: bool = False,
 ) -> list[str]:
     """Return what is wrong with the linked flat image: the register addresses it holds as data, each once."""
-    if not (t1v3 or t1t or t2 or s2 or t4r or t3r or t3 or t4a1):
+    if not (t1v3 or t1t or t2 or s2 or t4r or t3r or t3 or t4a1 or t4a1r):
         return []
     name, pages, listed = (
         ('T1 v3', T1V3_PAGES, T1V3_ADDRESSES)
@@ -607,6 +652,8 @@ def inspect_image(  # noqa: PLR0913
         if t3
         else ('T4-A1', T4A1_PAGES, T4A1_ADDRESSES)
         if t4a1
+        else ('T4-A1-R', T4A1R_PAGES, T4A1R_ADDRESSES)
+        if t4a1r
         else ('T1-T', T1T_PAGES, T1T_ADDRESSES)
     )
     found = [
@@ -640,6 +687,7 @@ def inspect_disassembly(  # noqa: C901, PLR0913
     t3r: bool = False,
     t3: bool = False,
     t4a1: bool = False,
+    t4a1r: bool = False,
 ) -> list[str]:
     code = functions(disassembly)
     writes, special, problems = count_instructions(code, sd)
@@ -680,6 +728,8 @@ def inspect_disassembly(  # noqa: C901, PLR0913
             for check in ('switch_t3_may_read', 'switch_t3_may_write')
             if f'<{check}>' not in gate
         ]
+    if t4a1r:
+        problems += inspect_t4a1r(code)
     if t4a1:
         problems += inspect_t1(code, 'switch_t4a1_')
         gate = '\n'.join(code.get(T4A1_GATE, []))
@@ -714,10 +764,11 @@ def main() -> int:
     parser.add_argument('--t3r', action='store_true', help='the T3-R image: the 21 fan state register reads are linked')
     parser.add_argument('--t3', action='store_true', help='the T3 image: the fan state reads and six reviewed writes are linked')
     parser.add_argument('--t4a1', action='store_true', help='the T4-A1 image: five timer reads and six reviewed writes are linked')
+    parser.add_argument('--t4a1r', action='store_true', help='the T4-A1-R image: five timer reads and no store are linked')
     args = parser.parse_args()
     flags = {
         'sd': args.sd, 't1': args.t1, 't1r': args.t1r, 't1v3': args.t1v3, 't1t': args.t1t, 't2': args.t2, 's2': args.s2,
-        't4r': args.t4r, 't3r': args.t3r, 't3': args.t3, 't4a1': args.t4a1,
+        't4r': args.t4r, 't3r': args.t3r, 't3': args.t3, 't4a1': args.t4a1, 't4a1r': args.t4a1r,
     }  # fmt: skip
     problems = inspect_map(args.map.read_text(), **flags) + inspect_disassembly(args.disassembly.read_text(), **flags)
     if args.report:

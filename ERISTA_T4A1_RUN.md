@@ -56,6 +56,23 @@ PASS means the status count fell across 0.5 s of TMRUS and the stop read back id
 
 STOP_FAILED means PTV or STATUS did not read idle after three stop attempts. The line is red, the loader halts and does not reset, and the timer may still be counting. Hold POWER until the console is off.
 
+## Card procedure and POWER hold plan (not executed; copying stays on hold)
+
+Nothing is copied until the owner approves a run in writing. The package has the same four files as T3 with `t4a1` in the names: `switchroot/ios-diag-t4a1/bl31.bin`, `bl33.bin`, `script.txt` and `bootloader/ini/ios-diag-t4a1.ini`. The T3 card procedure in `ERISTA_T3_RUN.md` applies step for step with these changes:
+
+- `diag_t3` becomes `diag_t4a1` and `ios-diag-t3` becomes `ios-diag-t4a1` in every command, and the list files are `~/t4a1-pkg.txt`, `~/t4a1-before.txt` and `~/t4a1-after.txt`.
+- Step 3 searches for `diag-t4a1` and `diag t4a1`. The T4-A1-R entry `ios-diag-t4a1r` is a different name; stash its ini the way step 4 stashes the others.
+- Step 5 must list exactly four paths. Steps 6 and 7 only after the written approval, and the diff must show the four added lines and `0` removed lines.
+- Step 8 restores the stashed inis and compares with the before list.
+
+If the screen shows no new line for 30 s, or a red STOP_FAILED line, or the console is dark and warm:
+
+1. Hold POWER for at least 12 s, the time Nintendo gives for an unresponsive console (`ERISTA_T3_SAFETY_RESEARCH.md`). Do not shorten it because the screen went dark earlier.
+2. Leave the console off for one minute, then enter RCM and load hekate. If it comes back, read the last line from the photograph and stop.
+3. If it does not come back, do not retry the run. Charge it through the dock and keep it off.
+
+What supports this: a POWER hold on a running hekate returned to RCM (the rehearsal in `ERISTA_T3_RUN.md`, screen dark after 3 to 4 s). What does not: nothing shows that a hold ends an armed timer or a hung bus read, because that was never rehearsed. The plan is the best one known, not a guaranteed way out. The 30 s and the 5 s limits are provisional and not safety guarantees. Take the photograph of the screen at every step.
+
 ## Checks run offline (Linux, clang 18.1.3)
 
 | Check | Result |
@@ -67,7 +84,7 @@ STOP_FAILED means PTV or STATUS did not read idle after three stop attempts. The
 | Twelve earlier hashes | unchanged against HEAD built with the same clang |
 | Flat hash | `diag_t4a1` b2f0c3b51ad8aa05f74fd78c2a8fe5d7e0239dadcb292b14c085603e4c20b886 |
 
-Not run: Bazel (not installed here), the image on any console.
+Not run: Bazel (not installed here), the image on any console. T4-A1-R, the read only pre-diagnostic that needs no timer arm, is in `ERISTA_T4A1R_RUN.md`.
 
 ## Mac commands
 

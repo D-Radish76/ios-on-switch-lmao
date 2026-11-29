@@ -6,7 +6,10 @@ load("//bazel/testing:defs.bzl", "host_library", "host_test")
 
 lint_files()
 
-exports_files(["t4a1_test.cpp"])
+exports_files([
+    "t4a1_test.cpp",
+    "t4a1r_test.cpp",
+])
 
 host_library(
     name = "checks",
@@ -318,3 +321,26 @@ exports_files([
     "t2_bus_test.cpp",
     "t2_measured_test.cpp",
 ])
+
+# T4-A1-R's logic: the five read allowlist, the clock windows, the latency figures, the repeated reads, the not ready bits, the time
+# bounds and the screen lines. It has no write function to test.
+host_library(
+    name = "t4a1r",
+    srcs = [
+        "//boot:diag/loader/report.c",
+        "//boot:diag/loader/report.h",
+        "//boot:diag/loader/t4a1r.c",
+        "//boot:diag/loader/t4a1r.h",
+        "//boot:diag/loader/t4a1r_regs.c",
+        "//boot:diag/loader/t4a1r_report.c",
+        "//boot:diag/loader/t4a1r_report.h",
+        "//boot:diag/loader/t4a1r_time.c",
+    ],
+    copts = ["-O1"],
+)
+
+host_test(
+    name = "t4a1r_test",
+    srcs = ["t4a1r_test.cpp"],
+    deps = [":t4a1r"],
+)

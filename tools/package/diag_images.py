@@ -116,6 +116,15 @@ T4A1 = (
     'diag/loader/t4a1_settle.c',
     'diag/loader/t4a1_access.c',
 )
+T4A1R = (
+    'diag/loader/t4a1r.c',
+    'diag/loader/t4a1r_regs.c',
+    'diag/loader/t4a1r_gate.c',
+    'diag/loader/t4a1r_time.c',
+    'diag/loader/t4a1r_report.c',
+    'diag/loader/t4a1r_settle.c',
+    'diag/loader/t4a1r_access.c',
+)
 RESERVATIONS = ('diag/loader/reservations.c',)
 SD = ('diag/sd_loader/sd_report.c', 'storage/sd_reference.c')
 
@@ -138,6 +147,7 @@ IMAGES = {
     'diag_t3r': (COMMON + T3R + TAIL, ('-DSWITCH_DIAG_T3R=1',), 't3r'),
     'diag_t3': (COMMON + T3 + TAIL, ('-DSWITCH_DIAG_T3=1',), 't3'),
     'diag_t4a1': (COMMON + T4A1 + TAIL, ('-DSWITCH_DIAG_T4A1=1',), 't4a1'),
+    'diag_t4a1r': (COMMON + T4A1R + TAIL, ('-DSWITCH_DIAG_T4A1R=1',), 't4a1r'),
 }
 
 
@@ -163,7 +173,7 @@ def build(name: str, tools: argparse.Namespace, scratch: Path) -> tuple[str, lis
     )
     flags = {flag: True} if flag else {}
     problems = inspect_map(linkmap.read_text(), **flags) + inspect_disassembly(dis.stdout, **flags)
-    problems += inspect_image(flat.read_bytes(), **{k: True for k in ('t1v3', 't1t', 't2', 's2', 't4r', 't3r', 't3', 't4a1') if flag == k})
+    problems += inspect_image(flat.read_bytes(), **{k: True for k in ('t1v3', 't1t', 't2', 's2', 't4r', 't3r', 't3', 't4a1', 't4a1r') if flag == k})
     return hashlib.sha256(flat.read_bytes()).hexdigest(), problems
 
 

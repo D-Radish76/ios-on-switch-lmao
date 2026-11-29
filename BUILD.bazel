@@ -74,6 +74,7 @@ exports_files([
     "ERISTA_T4A_RESET_PATH.md",
     "ERISTA_T4A1_DESIGN.md",
     "ERISTA_T4A1_RUN.md",
+    "ERISTA_T4A1R_RUN.md",
     "ERISTA_XNU_BOOT_STAGES.md",
     "ERISTA_XNU_EARLY_INIT.md",
     "ERISTA_IOKIT_DEPENDENCIES.md",

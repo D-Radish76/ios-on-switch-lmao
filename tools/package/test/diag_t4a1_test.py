@@ -322,7 +322,7 @@ class RealLink(unittest.TestCase):
 class Isolation(unittest.TestCase):
     def test_the_twelve_earlier_hashes_are_unchanged_and_t4a1_is_the_thirteenth(self) -> None:
         lines = [ln.split() for ln in HASHES.splitlines() if ln.startswith('diag_')]
-        self.assertEqual([*EARLIER, 'diag_t4a1'], [ln[0] for ln in lines])
+        self.assertEqual([*EARLIER, 'diag_t4a1', 'diag_t4a1r'], [ln[0] for ln in lines])
         recorded = {ln[0]: ln[1] for ln in lines}
         for name, short in EARLIER.items():
             self.assertTrue(recorded[name].startswith(short), name)

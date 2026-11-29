@@ -47,7 +47,7 @@ DTB = (ROOT / 'bazel/pinned/firmware/erista-sku0.dtb').read_bytes()
 SOURCES = sorted(
     p
     for p in (ROOT / 'boot/diag/loader').glob('*.[chS]')
-    if p.name not in ('t1_access.c', 't1r_access.c', 't1v3_access.c', 't1t_access.c', 't2_access.c', 's2_access.c', 't4r_access.c', 't3r_access.c', 't3_access.c', 't4a1_access.c')
+    if p.name not in ('t1_access.c', 't1r_access.c', 't1v3_access.c', 't1t_access.c', 't2_access.c', 's2_access.c', 't4r_access.c', 't3r_access.c', 't3_access.c', 't4a1_access.c', 't4a1r_access.c')
 )
 
 COMMANDS = {'setenv', 'test', 'echoe', 'base', 'itest.l', 'fdt', 'cp.b', 'bootm', 'sleep', 'reset', 'true'}
@@ -489,6 +489,7 @@ class BazelFlags(unittest.TestCase):
 
     def test_every_stage_flag_is_a_known_option_of_the_link_step(self) -> None:
         self.assertIn('t4a1', self.FLAGS)
+        self.assertIn('t4a1r', self.FLAGS)
         for flag in self.FLAGS:
             done = subprocess.run(
                 [sys.executable, str(ROOT / 'tools/package/diag_loader.py'), 'link', f'--{flag}'],
@@ -503,7 +504,7 @@ class BazelFlags(unittest.TestCase):
             if flag in ('sd',):
                 continue
             self.assertIn(f"'{flag}': args.{flag}", self.LOADER_PY, flag)
-            if flag in ('t1v3', 't1t', 't2', 's2', 't4r', 't3r', 't3', 't4a1'):
+            if flag in ('t1v3', 't1t', 't2', 's2', 't4r', 't3r', 't3', 't4a1', 't4a1r'):
                 call = self.LOADER_PY[self.LOADER_PY.index('inspect_image(flat.read_bytes()') :].splitlines()[0]
                 self.assertIn(f'{flag}=args.{flag}', call, flag)
 
