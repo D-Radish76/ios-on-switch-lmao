@@ -11,7 +11,7 @@ static struct {
     volatile unsigned run_stopping;
     volatile unsigned hook_stopping;
     volatile unsigned halt;
-} hook __attribute__((section(".data")));
+} hook SWITCH_T4A1_IMAGE_DATA;
 
 static void clear_result(struct switch_t4a1_result *result)
 {
@@ -307,7 +307,7 @@ unsigned switch_t4a1_exception_stop(void)
         return T4A1_EXC_NOTHING;
     if (hook.confirmed)
         return T4A1_EXC_STOPPED;
-    static struct switch_t4a1_result scratch __attribute__((section(".data")));
+    static struct switch_t4a1_result scratch SWITCH_T4A1_IMAGE_DATA;
     hook.hook_stopping = 1;
     clear_result(&scratch);
     const int stopped = stop_attempts(&hook.io, &scratch);

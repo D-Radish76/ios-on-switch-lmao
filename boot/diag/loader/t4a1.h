@@ -2,6 +2,16 @@
 #define SWITCH_DIAG_T4A1_H
 #include <stdint.h>
 
+/* The device image is ELF and has no .bss, so state that must exist in the raw image goes to .data. A Mach-O host names a
+ * section as segment,section. */
+#ifdef __ELF__
+#define SWITCH_T4A1_IMAGE_DATA __attribute__((section(".data")))
+#elif defined(__MACH__)
+#define SWITCH_T4A1_IMAGE_DATA __attribute__((section("__DATA,__data")))
+#else
+#define SWITCH_T4A1_IMAGE_DATA
+#endif
+
 /* T4-A1 arms timer 5 and WDT0 with no expiry action enabled (WDT_CFG bits 12 to 15 clear), reads STS across a measured
  * interval, then stops it. Five 32 bit reads and six exact writes, listed in t4a1_regs.c; nothing else is reachable. Whether
  * clearing bits 12 to 15 prevents every reset is not known (ERISTA_T4A1_DESIGN.md). A reset enabled word is not in this image. */

@@ -60,7 +60,7 @@ MUTATIONS = (
     ('t4a1.c', 'if (delta >= 0x80000000u || !result->read_cap)', 'if (!result->read_cap)', 'a TMRUS that runs backwards in calibration'),
     ('t4a1.c', 'else if (!switch_t4a1_clocks_agree(delta, result->calibrate_cnt_us))', 'else if (0)', 'a TMRUS at the wrong rate in calibration'),
     ('t4a1.c', 'if (reads >= SWITCH_T4A1_CALIBRATE_READS) {', 'if (0) {', 'a calibration with no end'),
-    ('t4a1.c', 'if (result->before[i])\n            stop(result, SWITCH_T4A1_BUSY);', '', 'a busy timer, config or status is ignored'),
+    ('t4a1.c', 'if (result->before[i])\n            stop(result, SWITCH_T4A1_BUSY);', 'if (0)\n            stop(result, SWITCH_T4A1_BUSY);', 'a busy timer, config or status is ignored'),
     ('t4a1.c', 'if (ptv != SWITCH_T4A1_PTV_WORD || config != SWITCH_T4A1_CONFIG_WORD)', 'if (0)', 'an action bit that appears after START'),
     ('t4a1.c', 'if (delta >= 0x80000000u) {\n            stop(result, SWITCH_T4A1_CLOCK);\n            return 0;\n        }\n        if (delta >= SWITCH_T4A1_TARGET_US)', 'if (delta >= SWITCH_T4A1_TARGET_US)', 'a TMRUS that runs backwards in the wait'),
     ('t4a1.c', 'if (!deadline || spent >= deadline) {', 'if (0) {', 'the wait has no CNTPCT deadline'),
@@ -167,6 +167,7 @@ class Mutations(unittest.TestCase):
                 (work / name).write_text(text.replace(old, new))
                 result = build_and_run(work, 'clang', 'clang++')
                 self.assertNotEqual(0, result.returncode, f'the host tests still pass without: {what}')
+                self.assertNotIn('error:', result.stderr, f'the mutant did not build, which proves nothing: {what}')
 
     def test_an_expiry_action_bit_in_the_config_word_does_not_build(self) -> None:
         for word in ('0x00001785u', '0x00002785u', '0x00004785u', '0x00008785u'):
@@ -177,7 +178,9 @@ class Mutations(unittest.TestCase):
                 old = '#define SWITCH_T4A1_CONFIG_WORD  0x00000785u'
                 self.assertEqual(1, header.count(old))
                 (work / 't4a1.h').write_text(header.replace(old, f'#define SWITCH_T4A1_CONFIG_WORD  {word}'))
-                self.assertNotEqual(0, build_and_run(work, 'clang', 'clang++').returncode)
+                result = build_and_run(work, 'clang', 'clang++')
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn('static assertion', result.stderr + result.stdout)
 
 
 if __name__ == '__main__':
