@@ -6,6 +6,8 @@ Mac record of `030ada8c2` (owner, 2026-11-29 15:20 JST): Bazel regression 2 of 2
 
 Mac record of `a31478280` (owner, 2026-11-29 16:51 JST): Bazel regression 7 of 7 PASS, `diag_images` 13 inspections PASS, the twelve earlier hashes unchanged, diff exit 1 with only the added `diag_t4a1` line, Mac flat hash `99b2da98053922bc25a3103978437da79ff223c159fabf15f2c25a72a938bded`. `bazel build --config=ios17 //boot:diag_t4a1` failed: `diag_loader.py: error: unrecognized arguments: --t4a1`, so no `loader.uboot.bin` and the MMIO audit had no input. Cause: `loader.bzl` passes `--t4a1` but `diag_loader.py` never registered it, and it was missing from that script's flag dictionary and its `inspect_image` call. Linux checks use `diag_images.py`, which does not go through `diag_loader.py`, so they could not see it. Fixed in the next commit; `diag_loader_test.py` now checks that every flag `loader.bzl` passes is accepted by `diag_loader.py link` and reaches the inspection. The Bazel build and the audit on the built `loader.uboot.bin` are still to be run on the Mac.
 
+Mac record of `8faf0ae58` (owner, 2026-11-29 17:17 JST): the fix works. Bazel build of `//boot:diag_t4a1` succeeds, the added flag regression tests pass 3 of 3, `AUDIT PASSED (T4-A1)` with audit exit 0, `diag_images` exit 0, the 13 hashes unchanged before and after, diff exit 0. Before the fix the regression was 7 of 7. Pre-run review: `ERISTA_T4A1_REVIEW.md` (two gaps found, not fixed).
+
 ## What it does
 
 | Step | Access | Stops the run if |

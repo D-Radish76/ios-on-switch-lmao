@@ -1,0 +1,15 @@
+load("@rules_python//python:py_test.bzl", "py_test")
+load("//bazel/lint:defs.bzl", "lint_files")
+
+package(default_visibility = ["//visibility:public"])
+
+lint_files()
+
+exports_files(["t4a1_survey.sh"])
+
+# The Linux survey for the T4-A1 review reads only.
+py_test(
+    name = "survey_test",
+    srcs = ["survey_test.py"],
+    data = ["t4a1_survey.sh"],
+)
