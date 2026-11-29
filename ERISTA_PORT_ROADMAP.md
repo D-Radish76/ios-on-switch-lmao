@@ -1,5 +1,7 @@
 # Erista: roadmap from the first XNU entry to touch on SpringBoard
 
+Superseded on 2026-11-30 by `ERISTA_IPADOS_ROADMAP.md`, which is the current plan. Kept for its phase detail.
+
 Written 2026-11-27 from the source reading in `ERISTA_XNU_BOOT_STAGES.md` and `ERISTA_IOKIT_DEPENDENCIES.md`. It orders work; it approves nothing. Every phase that touches the console needs the owner's written approval for that run. `boot` stays 0 and the feature mask 0 until a person changes them, the first XNU run is on HOLD, T3 and T4 are not waived. Marks: **confirmed**, **inferred**, **unknown**. No dates or durations are given because none was measured.
 
 How this relates to the older plans: `ERISTA_NATIVE_PORT_PLAN.md` lists the blockers per row and `ERISTA_FIRST_XNU_BLOCKERS.md` the steps to the first run. This file starts where those end and adds the later phases.

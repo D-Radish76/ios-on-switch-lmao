@@ -1,0 +1,163 @@
+# Erista: roadmap to the iPadOS 17 home screen
+
+Written 2026-11-30. Goal: SpringBoard and the home screen on an original Switch (HAC-001, Erista T210) with iPadOS 17 (xnu-10063.141.1, `--config=ios17`). iOS 27 is out of scope. This file replaces `ERISTA_PORT_ROADMAP.md` as the plan; it approves nothing. Every console run still needs the owner's written approval, `boot` stays 0, the feature mask stays 0, T3 and T4 are not waived, and the first XNU run is on HOLD.
+
+Source reading only. Nothing was built or run for this file. Bazel is not installed in the session that wrote it.
+
+## Evidence levels
+
+| Level | Meaning |
+| --- | --- |
+| Implemented | The code exists in the tree |
+| Built | Bazel built it on the owner's Mac |
+| Host verified | A host test, static audit or emulator run passed |
+| Device verified | Observed on an Erista |
+
+Each level includes nothing of the next. The emulator (`tools/emu`) is host verification: it models an OLED-shaped SoC, not the Erista, and its results carry less weight than the device's.
+
+What is device verified on the Erista is all at loader level (EL1 state, DRAM banks, MC words, GIC reads, timer frequency, `PSCI SYSTEM_RESET` back to hekate, TMP451, SDMMC1 clock and reset, sector 0 read). No XNU instruction has run on an Erista.
+
+## Milestones
+
+The three early milestones are separate. Each can fail alone, and passing one says nothing about the next.
+
+| Milestone | Passes when | Device state |
+| --- | --- | --- |
+| M1: stage 21 | Trace kernel marks 1 to 21 drawn, then `XNU VM INITIALIZED` | never run |
+| M2: return from `arm_vm_init` | The kernel continues past `switch_diag_vm_done` into `PE_init_platform(TRUE)` and `machine_startup` (the timed stop is removed) | never run |
+| M3: IOKit init onward | `PE_init_iokit`, `bsd_init` and IOKit matching run; with no root partition the expected end is the 30 s root wait and a `Failed to mount root device` panic | never run |
+| M4: root mounted | `vfs_mountroot` succeeds on the SD card | never run |
+| M5: launchd alive | First user process stays up | never run |
+| M6: pixels | Anything beyond the text console is drawn by iPadOS | never run |
+| M7: SpringBoard | Home screen visible | never run |
+
+M1 is a stop by firmware call (`switch_stop_after_vm`, `PSCI SYSTEM_RESET`, built and host checked only). M2 is the first run with no planned stop. The interrupt controller is absent from the Erista ADT, so `pe_arm_map_interrupt_controller` finds nothing and `pe_arm_init_timer` is skipped (inferred harmless, `ERISTA_XNU_EARLY_INIT.md`). M3 is the first code that depends on interrupts.
+
+## Stages
+
+Order follows the owner's priority list. "Reusable" means shared with the OLED build unchanged.
+
+### 1. XNU init and VM init (M1)
+
+- Implemented: stages 1 to 6 marks in `start.s`, stages 7 to 21 in `switch_diag_early_stage`, `XNU VM INITIALIZED` text, `switch_stop_after_vm` timed reset. Trace builds only (`--//kernel:early_trace=true`). The 4 KiB `TCR_EL1` value in the built kernel was read from the binary.
+- Built: trace kernel and the Erista package (`//boot:erista_package`) per the Mac records in `ERISTA_XNU_HANDOFF.md`. Not rebuilt at this commit in this session.
+- Host verified: loader gate tests, ADT audit, `switch_board_start_source_test`; the emulator reaches the OLED equivalents.
+- Device verified: nothing under XNU.
+- Reusable: all of it. The kernel is built for the generic `BCM2837` board config, not an Apple family, so Apple-only register blocks are compiled out.
+- Erista specific: the repeating random seed (no SE2), one-core ADT, A57 clock and voltage at handoff (unknown), `ID_AA64MMFR0_EL1`, `MPIDR_EL1` as XNU sees them (unknown), MC and carveout rows (measured at loader level).
+- Depends on: loader handoff (device verified at loader level), `boot` gate and the owner's run approval.
+- Without a device: ADT, page-table setup, early-memory stages and the stop path can run in the emulator. A57 behaviour cannot.
+
+### 2. Interrupts and timer (M2, then M3)
+
+- Implemented: `ArmGIC`, `ArmCpu`, architected timer use in `start.s`; `ArmDTPlatform` publishes from the ADT.
+- Built: yes as part of the kernel. Host verified: the emulator runs the OLED GIC and timer paths to launchd.
+- Device verified: GIC-400 register reads and 19.2 MHz `CNTFRQ` at EL1 in the loader. No interrupt has been delivered on an Erista. A `wfe` wake under XNU's `CNTKCTL_EL1` is unmeasured.
+- Reusable: GIC-400 is the same block on T210 and T210B01. The ADT carries the addresses.
+- Erista specific: one core and no `/psci` node, so SMP stays off. Whether the ADT's GIC and timer description matches the T210 interrupt numbering is inferred from the OLED, not checked.
+- Depends on: M1, M2. Without a device: GIC and timer logic in the emulator only.
+
+### 3. IOKit init (M3)
+
+- Implemented: `PE_init_iokit`, matching of `ArmDTPlatform` and `ArmCpu`, `NativeSwitchWatchdog` (no hardware in release), board thread. With feature mask 0 only the watchdog stub runs (`switch_board_has` gates the rest).
+- Host verified: `switch_board_start_source_test`, emulator `--until cores`.
+- Device verified: nothing.
+- Reusable: all, with the mask at 0.
+- Erista specific: the board row (`t210b01=0`, `sku=0`, `boot 0`, `features 0`). The sensor wait is already skipped without SENSORS.
+- Depends on: stage 2. Failure evidence: panic text and the saved panic record only, since there is no serial.
+
+### 4. Erista platform driver
+
+- Implemented: the Erista board row, Erista ADT (`native_erista_adt.py`), loader carveouts per row, package target.
+- Missing: any Erista-specific kernel driver. `SwitchPMIC` knows MAX77812 only and the Erista needs MAX77621, so the PMIC bit stays off. Charger (BQ24193, MAX17050) and the buttons path are unchecked against the Erista.
+- Reusable: `TegraI2C`, `TegraGPIO`, `TegraSMMU`, `TegraAPBDMA`, `TegraHost1x` are T210 family blocks (unchecked against T210 differences).
+- Erista specific: rails, TMP451 offset 0 instead of -12.5 C, fan and 5 V rules. These belong to the thermal work, which is frozen below.
+- Depends on: stage 3. Needed for the home screen only if the display or SD path requires a rail the loader left on; whether it does is unknown.
+- Without a device: reading T210 against T210B01 register differences from the TRM and Linux sources.
+
+### 5. SD card driver (M4 part 1)
+
+- Implemented: `NativeSwitchBlock` (publishes after IOBSD, one APFS partition required, UHS skipped when HIDREV major is below 2, CMD49 pair writes unconditional).
+- Built: yes. Host verified: block and GPT logic, emulator `--until sd`.
+- Device verified: SDMMC1 clock and reset and a sector 0 read, from the loader and U-Boot. Nothing under XNU.
+- Reusable: the driver. Erista specific: HIDREV major 1 (UHS path off, `switch-no-sd-uhs` suggested), DMA coherency with `TegraSMMU` (unknown), the CMD49 decision.
+- Depends on: M3. Without a device: emulator with an SD image; the emulator is not modelled for HIDREV 1.
+
+### 6. APFS root file system (M4 part 2)
+
+- Implemented: install and bootstrap tooling (`install/`, `bootstrap/`, `overlay/`, `NativeRamBlock` for the RAM-disk baseline), card gate that refuses writes outside the APFS partition.
+- Host verified: package and installer tests; emulator `--until root`.
+- Device verified: nothing. The card is written by the OS from here on, so every run needs a backup and a hash compare.
+- Reusable: all of it. Erista specific: the card layout only if the loader's SD reference differs (rows 16 and 18 of `ERISTA_NATIVE_PORT_PLAN.md`).
+- Open: whether the root can mount read only first is unknown.
+
+### 7. Userspace and launchd (M5)
+
+- Implemented: `SwitchBootstrap`, `bootstrap/`, overlay, `vm_init_before_launchd`, `load_init_program`, NVRAM controller, watchdog stub for launchd's events.
+- Host verified: emulator `--until launchd` (OLED shape).
+- Reusable: all. The iOS 17 userland is arm64 (j120ap, iPad7,1), so the arm64e translation in `translate/arm64e` is not on this path (the pretranslated pins exist for 24B119 only). `hw.cpufamily` reads 0 on a Cortex-A57; what userspace does with that is unknown, and the OLED build shares it.
+- Depends on: M4.
+
+### 8. Framebuffer and LCD
+
+- Implemented: hekate leaves the panel lit and the loader keeps the framebuffer at `0xF5A00000`; the XNU text console and the early marks draw there. `NativeMobileDisplay` and `TegraDisplayFlip` drive scanout on the OLED.
+- Missing: InnoLux panel init and PWM0 backlight back end for the Erista, and widening the `sc7Display` gate, which panics for non-OLED panels.
+- Erista specific: panel type and backlight. Adopting the lit panel avoids the panel init; whether `NativeMobileDisplay` can scan out of hekate's framebuffer without a display driver init was not traced here (unknown).
+- Device verified: nothing under XNU. Without a device: the display controller model under `tools/emu:dc_test` covers the OLED-shaped path.
+
+### 9. IOSurface, compositing and GPU (M6)
+
+- Implemented: `TegraGM20B` and `TegraGM20BMetal` bring the GPU up in stages M1 to M4; `SwitchAccelStub` and the boot-arg `switch-no-gpu`.
+- Erista specific: GM20B on T210 needs different clock and rail checks (`TegraDFLL/platform.c:695`, `gpu_power.c:187`, `gpu_clock.c:131` are T210B01 only). The Erista GPU path is not started with the feature bit off.
+- Device verified: nothing on any board for the pieces below Erista.
+
+**Is there a path to the screen without the GPU?** Code level, unverified:
+
+- With `switch-no-gpu`, `TegraGM20B` probe does nothing and `SwitchAccelStub` publishes an `IOAcceleratorES` with no `MetalPluginName`. The comment in the code says this ends QuartzCore's poll so Core Animation keeps its CPU renderer. `SwitchCpuScanoutCopy.h` and `NativeGOPPresenter.cpp` exist as the CPU copy into the scanout buffer.
+- No record in this tree shows this path reaching a visible SpringBoard, on the emulator or a device. The emulator's GPU model draws nothing, so it cannot confirm it either.
+- Treat it as a candidate to test, not as a working route. If SpringBoard or backboardd crashes on it, the rule in `CLAUDE.md` applies: find the missing contract and fix it at the source instead of stubbing the crashing component.
+
+### 10. SpringBoard (M7)
+
+- Implemented: layout metrics at the UI scale (`switch_ui_scale_sites_<build>.h`), app registration, the 720x1280 panel path from the OLED.
+- Host verified: emulator gates stop at `launchd` and `gpu`; none reaches the home screen on an Erista-shaped model.
+- Depends on: M5, M6. No separate Erista change is known beyond display and GPU.
+
+### 11. Touch and peripherals
+
+- Implemented: `SwitchTouch` (FTM4 family), `NativeHidInput`, buttons, sensors, Joy-Con, USB, Wi-Fi, audio for the OLED.
+- Erista specific: the touch controller, its bus and its interrupt are unknown. The OLED's description must not be reused. Everything here stays behind feature bits and does not block the home screen picture.
+
+## Critical path to SpringBoard
+
+M1 then M2 then M3 then M4 then M5, then M6 and M7. The branches off that line:
+
+- SD (stage 5) and APFS (stage 6) are on the line: no root, no launchd.
+- Display (stage 8) needs only an adopted framebuffer for text, but the home screen needs either the CPU renderer or the GPU (stage 9).
+- Erista platform driver (stage 4), touch and peripherals (stage 11) are off the line for the first home screen.
+- A57 clock and voltage at handoff and the lack of any reset for a hang on a release kernel are risks across all runs. The run conditions in `ERISTA_FIRST_XNU_BLOCKERS.md` still apply, and T3 and T4 are not waived.
+
+## What can progress without the device
+
+| Work | Where |
+| --- | --- |
+| Erista ADT and board row checks against the real kernel's early and IOKit paths | host and emulator |
+| Reading T210 against T210B01 register and clock differences for SD, display and GPU | source reading |
+| Root image and installer for a card with one APFS partition | host tests |
+| CPU renderer path: what QuartzCore, backboardd and `NativeMobileDisplay` need from the kernel with `switch-no-gpu` | emulator `--until display`, code reading |
+
+Everything about A57 behaviour, interrupt delivery, SD under XNU and the panel needs the device.
+
+## Frozen work
+
+WDT, automatic recovery and fan control development is frozen. Nothing is deleted. The T3 and T4 documents, the diagnostic images with their hashes (`boot/diag/erista-diag-image-hashes.txt`), the host tests and the mutation tests stay in the tree and keep passing.
+
+Resume when the owner asks. The state at the freeze:
+
+- T4-R and T4-A1-R device passed; T4-A1 has tightened limits (200000 calibration reads, wait cap factor 1, 50 permille clock tolerance) and has not been run.
+- T3 (temperature display and fan) has designs and read-only results; no fan write has been made.
+- Recovery for a hang is open (`ERISTA_T4A_RESET_PATH.md`: where the console lands after a watchdog reset is unknown). Until then a hung run needs the person at the console holding POWER, which is not claimed as sure recovery.
+
+## Not allowed from this plan
+
+Real-device runs, SD copies, `boot` 1, feature bits, and any unconditional waiver of the T3 and T4 safety conditions. Each stays with the owner.
