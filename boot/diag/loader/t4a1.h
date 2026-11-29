@@ -44,6 +44,10 @@ enum switch_t4a1_write {
 #define SWITCH_T4A1_STS_COUNT(s)    (((s) >> 4) & 0xffu)
 #define SWITCH_T4A1_STS_EXPIRY(s)   (((s) >> 12) & 0x3u)
 #define SWITCH_T4A1_ALL_ONES        0xffffffffu
+/* While the timer runs only ACTIVE, the count and the expiry field may be set. After the stop only ACTIVE is judged: the
+ * count and expiry fields may keep their last value, and they are shown, not required to be zero. */
+#define SWITCH_T4A1_STS_KNOWN       (SWITCH_T4A1_STS_ACTIVE | 0xffu << 4 | 0x3u << 12)
+#define SWITCH_T4A1_STOP_ATTEMPTS   3u
 
 enum {
     SWITCH_T4A1_DENIED = 0xb01,       /* the allowlist refused an access: a loader bug */
@@ -58,6 +62,8 @@ enum {
     SWITCH_T4A1_TIME_MISMATCH = 0xb0a, /* TMRUS and CNTPCT disagree over the interval */
     SWITCH_T4A1_STOP_FAILED = 0xb0b,  /* PTV or STS did not read idle after the stop writes: not a normal end, no reset follows */
     SWITCH_T4A1_ARMED_TIME = 0xb0c,   /* the armed limit passed */
+    SWITCH_T4A1_RESEND = 0xb0d,       /* a write that arms was asked for twice, or while the timer was being stopped */
+    SWITCH_T4A1_STATUS_BITS = 0xb0e,  /* STS held a bit outside ACTIVE, count and expiry while the timer ran */
 };
 
 /* Phase p is announced by step 1 + 2 p and reported by 2 + 2 p. */
@@ -129,6 +135,9 @@ struct switch_t4a1_result {
     uint32_t stop_ptv, stop_status;
     uint64_t armed_at;
     unsigned stop_ran;
+    unsigned stop_attempts;
+    unsigned stop_confirmed; /* PTV read 0 and STS inactive after a stop attempt */
+    unsigned stopping;       /* the stop sequence is under way: nothing that arms may be sent */
 };
 
 uint32_t switch_t4a1_address(unsigned reg);
@@ -149,6 +158,26 @@ int switch_t4a1_clocks_agree(uint64_t tmrus_us, uint64_t cnt_us);
  * interval and stops the timer. The stop sequence runs whenever any word was written, whatever ended the run. A hang of the
  * bus is not left by this code, and no software limit can leave it: the person holds POWER. */
 void switch_t4a1_run(const struct switch_t4a1_io *io, struct switch_t4a1_result *result);
+
+/* Nonzero when the run is a pass: the count fell, nothing stopped the run, the timer is confirmed stopped. A final line that
+ * was not drawn sets a stop code, so it is not a pass. */
+int switch_t4a1_passed(const struct switch_t4a1_result *result);
+
+/* The stop code that refuses to send an arming write (PTV, CONFIG, START), or 0. An arming write is refused when it was
+ * sent before, when the stop sequence has started and after any stop code. */
+int switch_t4a1_arm_refused(const struct switch_t4a1_result *result, unsigned write);
+
+/* What the exception handler must do after switch_t4a1_exception_stop. */
+enum {
+    T4A1_EXC_NOTHING = 0,       /* nothing was written: go on as for any exception */
+    T4A1_EXC_STOPPED,           /* the stop is confirmed: go on as for any exception */
+    T4A1_EXC_HALT,              /* the stop is not confirmed, or it ran inside another stop: draw, then halt, no reset */
+    T4A1_EXC_HALT_NO_DRAW       /* an exception inside the exception stop: halt at once, draw nothing */
+};
+
+/* Called first by the exception handler, before it draws anything. Runs the stop sequence if the run wrote anything and has
+ * not confirmed the stop, with up to three attempts and no screen. It does not make a hung bus access return. */
+unsigned switch_t4a1_exception_stop(void);
 
 /* t4a1_settle.c */
 uint64_t switch_t4a1_counter(void);

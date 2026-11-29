@@ -1,5 +1,25 @@
 #include "t4a1.h"
 
+/* What the exception handler needs when the run is abandoned: the access functions and a few facts. Volatile because an
+ * exception can arrive between any two statements of the run. Both objects sit in .data because the loader image has no
+ * .bss. */
+static struct {
+    struct switch_t4a1_io io;
+    volatile unsigned active;
+    volatile unsigned issued;
+    volatile unsigned confirmed;
+    volatile unsigned run_stopping;
+    volatile unsigned hook_stopping;
+    volatile unsigned halt;
+} hook __attribute__((section(".data")));
+
+static void clear_result(struct switch_t4a1_result *result)
+{
+    /* A struct assignment would call memset, which the loader image does not link. */
+    for (volatile uint8_t *p = (volatile uint8_t *)result; p < (volatile uint8_t *)(result + 1); ++p)
+        *p = 0;
+}
+
 static void stop(struct switch_t4a1_result *result, int code)
 {
     if (!result->stop)
@@ -55,8 +75,23 @@ static int arms(unsigned write)
     return write == T4A1_W_PTV || write == T4A1_W_CONFIG || write == T4A1_W_START;
 }
 
-/* Sends a write through the allowlist check and, for a register that may be read, reads it back. The writes that arm are not
- * sent after a stop. The writes that stop the timer are never held back by anything. */
+int switch_t4a1_arm_refused(const struct switch_t4a1_result *result, unsigned write)
+{
+    if (!arms(write))
+        return 0;
+    if ((result->issued & (1u << write)) || result->stopping)
+        return SWITCH_T4A1_RESEND;
+    return result->stop;
+}
+
+int switch_t4a1_passed(const struct switch_t4a1_result *result)
+{
+    return result->evidence == T4A1_EVIDENCE_COUNT_DECREASED && !result->stop && result->stop_confirmed &&
+           result->timer == T4A1_TIMER_STOPPED;
+}
+
+/* Sends a write through the allowlist check and, for a register that may be read, reads it back. A write that arms is sent
+ * once, and never after a stop code or while the stop sequence runs. */
 static int write_checked(const struct switch_t4a1_io *io, struct switch_t4a1_result *result, unsigned write)
 {
     const unsigned reg = switch_t4a1_write_reg(write);
@@ -65,12 +100,16 @@ static int write_checked(const struct switch_t4a1_io *io, struct switch_t4a1_res
         stop(result, SWITCH_T4A1_DENIED);
         return 0;
     }
-    if (arms(write) && result->stop)
+    const int refused = switch_t4a1_arm_refused(result, write);
+    if (refused) {
+        stop(result, refused);
         return 0;
+    }
     if (write == T4A1_W_START) {
         result->timer = T4A1_TIMER_MAYBE_COUNTING;
         result->armed_at = io->ticks(io->context);
     }
+    hook.issued = 1;
     result->issued |= 1u << write;
     ++result->writes;
     io->write(io->context, reg, value);
@@ -161,16 +200,20 @@ static int wait_interval(const struct switch_t4a1_io *io, struct switch_t4a1_res
         result->tmrus1 = now;
         result->interval_tmrus_us = delta;
         result->interval_cnt_us = (uint32_t)switch_t4a1_ticks_us(spent, frequency);
+        if (!deadline || spent >= deadline) {
+            stop(result, SWITCH_T4A1_WAIT);
+            return 0;
+        }
+        if (armed_spent(io, result)) {
+            stop(result, SWITCH_T4A1_ARMED_TIME);
+            return 0;
+        }
         if (delta >= 0x80000000u) {
             stop(result, SWITCH_T4A1_CLOCK);
             return 0;
         }
         if (delta >= SWITCH_T4A1_TARGET_US)
             break;
-        if (!deadline || spent >= deadline) {
-            stop(result, SWITCH_T4A1_WAIT);
-            return 0;
-        }
     }
     if (result->interval_tmrus_us < SWITCH_T4A1_TARGET_US) {
         stop(result, SWITCH_T4A1_WAIT);
@@ -186,6 +229,8 @@ static void confirm(const struct switch_t4a1_io *io, struct switch_t4a1_result *
         return;
     if (!switch_t4a1_clocks_agree(result->interval_tmrus_us, result->interval_cnt_us))
         stop(result, SWITCH_T4A1_TIME_MISMATCH);
+    else if ((result->status0 | result->status1) & ~SWITCH_T4A1_STS_KNOWN)
+        stop(result, SWITCH_T4A1_STATUS_BITS);
     else if (!(result->status0 & result->status1 & SWITCH_T4A1_STS_ACTIVE))
         stop(result, SWITCH_T4A1_NOT_COUNTING);
     else if (SWITCH_T4A1_STS_EXPIRY(result->status0) || SWITCH_T4A1_STS_EXPIRY(result->status1))
@@ -197,17 +242,56 @@ static void confirm(const struct switch_t4a1_io *io, struct switch_t4a1_result *
         result->evidence = T4A1_EVIDENCE_COUNT_DECREASED;
 }
 
-/* Unlock, disable, PTV zero, then PTV and STS must read idle. A word that does not read idle ends the run as STOP_FAILED, over
- * any earlier stop code, and the loader does not reset. */
+static void send_stop(const struct switch_t4a1_io *io, struct switch_t4a1_result *result, unsigned write)
+{
+    const unsigned reg = switch_t4a1_write_reg(write);
+    const uint32_t value = switch_t4a1_write_value(write);
+    if (!switch_t4a1_may_write(reg, value)) {
+        stop(result, SWITCH_T4A1_DENIED);
+        return;
+    }
+    result->issued |= 1u << write;
+    ++result->writes;
+    io->write(io->context, reg, value);
+}
+
+/* A read for the stop check. It records no stop code: a word that is not idle only costs another attempt. */
+static int idle_read(const struct switch_t4a1_io *io, struct switch_t4a1_result *result, unsigned reg, uint32_t *value)
+{
+    if (!switch_t4a1_may_read(reg, T4A1_WIDTH))
+        return 0;
+    ++result->reads;
+    *value = io->read(io->context, reg);
+    return 1;
+}
+
+/* Unlock, disable, PTV zero, then PTV and STS must read idle. Up to three attempts and none after one read idle. The stop
+ * writes carry no readback of their own: the idle reads are the check. */
+static int stop_attempts(const struct switch_t4a1_io *io, struct switch_t4a1_result *result)
+{
+    result->stopping = 1;
+    for (unsigned attempt = 0; attempt < SWITCH_T4A1_STOP_ATTEMPTS; ++attempt) {
+        send_stop(io, result, T4A1_O_UNLOCK);
+        send_stop(io, result, T4A1_O_DISABLE);
+        send_stop(io, result, T4A1_O_PTV_ZERO);
+        result->stop_ran = 1;
+        ++result->stop_attempts;
+        const int ptv_read = idle_read(io, result, T4A1_TMR5_PTV, &result->stop_ptv);
+        const int status_read = idle_read(io, result, T4A1_WDT0_STATUS, &result->stop_status);
+        if (ptv_read && status_read && !result->stop_ptv && !(result->stop_status & SWITCH_T4A1_STS_ACTIVE)) {
+            result->stop_confirmed = 1;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* A failed stop is STOP_FAILED over any earlier stop code, and the loader does not reset. */
 static void stop_sequence(const struct switch_t4a1_io *io, struct switch_t4a1_result *result)
 {
-    write_checked(io, result, T4A1_O_UNLOCK);
-    write_checked(io, result, T4A1_O_DISABLE);
-    write_checked(io, result, T4A1_O_PTV_ZERO);
-    result->stop_ran = 1;
-    const int ptv_read = read32(io, result, T4A1_TMR5_PTV, &result->stop_ptv);
-    const int status_read = read32(io, result, T4A1_WDT0_STATUS, &result->stop_status);
-    if (ptv_read && status_read && !result->stop_ptv && !(result->stop_status & SWITCH_T4A1_STS_ACTIVE)) {
+    hook.run_stopping = 1;
+    if (stop_attempts(io, result)) {
+        hook.confirmed = 1;
         if (result->timer == T4A1_TIMER_MAYBE_COUNTING)
             result->timer = T4A1_TIMER_STOPPED;
         return;
@@ -215,11 +299,39 @@ static void stop_sequence(const struct switch_t4a1_io *io, struct switch_t4a1_re
     result->stop = SWITCH_T4A1_STOP_FAILED;
 }
 
+unsigned switch_t4a1_exception_stop(void)
+{
+    if (hook.hook_stopping || hook.halt)
+        return T4A1_EXC_HALT_NO_DRAW;
+    if (!hook.active || !hook.issued)
+        return T4A1_EXC_NOTHING;
+    if (hook.confirmed)
+        return T4A1_EXC_STOPPED;
+    static struct switch_t4a1_result scratch __attribute__((section(".data")));
+    hook.hook_stopping = 1;
+    clear_result(&scratch);
+    const int stopped = stop_attempts(&hook.io, &scratch);
+    if (stopped)
+        hook.confirmed = 1;
+    hook.hook_stopping = 0;
+    if (stopped && !hook.run_stopping)
+        return T4A1_EXC_STOPPED;
+    hook.halt = 1;
+    return T4A1_EXC_HALT;
+}
+
 void switch_t4a1_run(const struct switch_t4a1_io *io, struct switch_t4a1_result *result)
 {
-    /* A struct assignment would call memset, which the loader image does not link. */
-    for (volatile uint8_t *p = (volatile uint8_t *)result; p < (volatile uint8_t *)(result + 1); ++p)
-        *p = 0;
+    clear_result(result);
+    hook.active = 0;
+    hook.issued = hook.confirmed = hook.run_stopping = hook.hook_stopping = hook.halt = 0;
+    hook.io.context = io->context;
+    hook.io.read = io->read;
+    hook.io.write = io->write;
+    hook.io.show = 0;
+    hook.io.ticks = io->ticks;
+    hook.io.frequency = io->frequency;
+    hook.active = 1;
     if (shown(io, result, SWITCH_T4A1_STEP_START) && begin(io, result, T4A1_PHASE_CALIBRATE)) {
         calibrate(io, result);
         done(io, result, T4A1_PHASE_CALIBRATE);

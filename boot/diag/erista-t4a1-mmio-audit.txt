@@ -1,7 +1,7 @@
 1. Instructions that form an address in the device window 0x50000000 to 0x7fffffff
    switch_diag_after_transition a0000a58: movk w0, #0x7000, lsl #16  -> 0x70000804
    switch_diag_after_transition a0000a68: movk w0, #0x7000, lsl #16  -> 0x7000f9d8
-   loader_check_fdt_memory_ranges a0004320: mov w8, #0x7fd00000  -> 0x7fd00000
+   loader_check_fdt_memory_ranges a00046d8: mov w8, #0x7fd00000  -> 0x7fd00000
 2. Where those registers go (loads, stores, copies, calls)
    switch_diag_after_transition a0000a5c: bl 0xa000023c <switch_diag_read32>  (bl switch_diag_read32 with x0=0x70000804)
    switch_diag_after_transition a0000a6c: bl 0xa000023c <switch_diag_read32>  (bl switch_diag_read32 with x0=0x7000f9d8)
@@ -25,11 +25,15 @@
    switch_diag_line_hex: load pointer x3, store pointer x3
    switch_diag_line_decimal: load pointer x3, store pointer x4
    switch_diag_register_line: load pointer x79, store pointer x114
-   switch_t4a1_run: load pointer x241, store pointer x72
-   write_checked: load pointer x11, store pointer x7
+   switch_t4a1_arm_refused: load pointer x1
+   switch_t4a1_passed: load pointer x4
+   switch_t4a1_exception_stop: load pointer x1, store pointer x5
+   stop_attempts: load pointer x18, store pointer x13
+   switch_t4a1_run: load pointer x245, store pointer x66
+   write_checked: load pointer x14, store pointer x7
    switch_t4a1_write_reg: load pointer x1
    switch_t4a1_write_value: load pointer x1
-   switch_t4a1_screen_line: load pointer x51, store pointer x9
+   switch_t4a1_screen_line: load pointer x47, store pointer x9
    write_text: load pointer x5, store pointer x2
    switch_t4a1_read32: load pointer x1
    switch_t4a1_write32: store pointer x1
@@ -38,7 +42,7 @@
    be64: load pointer x10
    overlaps_any: load pointer x3, store pointer x1
    name_is: load pointer x3
-5. Memory accesses by base: load pointer x539, load stack x135, load static data x29, store pointer x285, store stack x99, store static data x42
+5. Memory accesses by base: load RAM constant x2, load pointer x566, load stack x142, load static data x36, store pointer x297, store stack x107, store static data x56
 6. Flat image: register address words match the T4-A1 list
 
 AUDIT PASSED (T4-A1): the image holds exactly the seven listed timer register addresses, each once; switch_t4a1_access is the only caller of the one word load and the one word store, and calls the read and write allowlists first; in code only the two identity registers are formed.

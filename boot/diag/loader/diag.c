@@ -785,7 +785,7 @@ static void report_t4a1(void)
     put_text(29, "PASS IS ONE FALL OF THE STATUS COUNT ACROSS 0.5 S. IT IS NOT A RESET TEST", DISPLAY_WHITE);
     struct switch_t4a1_result result;
     switch_t4a1_run_on_hardware(&result, show_t4a1);
-    probe_record[D_T4A1_STOP_COUNTS] = (uint64_t)result.stop << 48 | (uint64_t)result.timer << 44 | (uint64_t)result.evidence << 40 |
+    probe_record[D_T4A1_STOP_COUNTS] = (uint64_t)result.stop_confirmed << 60 | (uint64_t)result.stop << 48 | (uint64_t)result.timer << 44 | (uint64_t)result.evidence << 40 |
                                        (uint64_t)result.issued << 32 | result.mismatched << 24 | result.writes << 16 | (result.reads & 0xffffu);
     probe_record[D_T4A1_CLOCKS] = (uint64_t)result.calibrate_reads << 32 | result.read_cap;
     probe_record[D_T4A1_INTERVAL] = (uint64_t)result.interval_tmrus_us << 32 | result.interval_cnt_us;
@@ -953,7 +953,7 @@ void switch_diag_after_transition(void)
     }
 #endif
 #ifdef SWITCH_DIAG_T4A1
-    if ((probe_record[D_T4A1_STOP_COUNTS] >> 48 & 0xfffu) == SWITCH_T4A1_STOP_FAILED) {
+    if ((probe_record[D_T4A1_STOP_COUNTS] >> 32 & 0xffu) && !(probe_record[D_T4A1_STOP_COUNTS] >> 60 & 1u)) {
         put_text(21, "STOP NOT CONFIRMED. THE TIMER MAY STILL BE COUNTING. NO RESET IS ASKED FOR. IF THE CONSOLE RESETS, THAT IS A FINDING", DISPLAY_RED);
         probe_halt();
     }
@@ -964,12 +964,25 @@ void switch_diag_after_transition(void)
 void probe_show_exception(uint64_t el, uint64_t esr, uint64_t far, uint64_t pc)
 {
     probe_record[R_STAGE] = 0xee;
+#ifdef SWITCH_DIAG_T4A1
+    /* Before anything is drawn: the timer may be counting, and a second exception here must find the hook already running. */
+    const unsigned t4a1 = switch_t4a1_exception_stop();
+    if (t4a1 == T4A1_EXC_HALT_NO_DRAW)
+        probe_halt();
+#endif
     if (diag.screen) {
         hex_line(LEFT, 17, "EXCEPTION AT EL ", el >> 2, 1, "", DISPLAY_RED);
         hex_line(LEFT, 18, "ESR ", esr, 8, "", DISPLAY_RED);
         hex_line(LEFT, 19, "FAR ", far, 16, "", DISPLAY_RED);
         hex_line(LEFT, 20, "PC ", pc, 16, "", DISPLAY_RED);
     }
+#ifdef SWITCH_DIAG_T4A1
+    if (t4a1 == T4A1_EXC_HALT) {
+        if (diag.screen)
+            put_text(21, "STOP NOT CONFIRMED. THE TIMER MAY STILL BE COUNTING. NO RESET. HOLD POWER", DISPLAY_RED);
+        probe_halt();
+    }
+#endif
     if (el != 4)
         probe_halt();
     switch_diag_exit(say);

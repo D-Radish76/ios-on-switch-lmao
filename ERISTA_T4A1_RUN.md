@@ -18,9 +18,13 @@ Mac record of `8faf0ae58` (owner, 2026-11-29 17:17 JST): the fix works. Bazel bu
 | 4 CONFIG | writes `0x00000785` to WDT0 CONFIG, reads it back | the readback differs |
 | 5 START | writes 1 to WDT0 COMMAND, reads PTV and CONFIG | either word changed, so an action bit appearing counts |
 | 6 Confirm | STATUS, wait 0.5 s on TMRUS, STATUS | STATUS is inactive, the count did not fall, the expiry field is nonzero, the clocks disagree, the wait ends early |
-| 7 Stop | UNLOCK `0xc45a`, DISABLE 2, PTV 0, then reads PTV and STATUS | PTV is not 0 or STATUS is active: STOP_FAILED |
+| 7 Stop | UNLOCK `0xc45a`, DISABLE 2, PTV 0, then reads PTV and STATUS; up to three attempts in all, none after one reads idle | PTV is not 0 or STATUS is active after the third attempt: STOP_FAILED |
 
 Every step has a screen line before it and a result line after it. A line that is not drawn and settled ends the run. The stop runs whenever any write was sent, after any stop code. Steps 1 and 2 write nothing, so a refusal there leaves the console as it was.
+
+START, and the PTV and CONFIG writes, are sent once. A second send, or any send once the stop has begun, is refused at run time. A STATUS bit outside ACTIVE, the count and the expiry field while the timer runs stops the run (code `0xb0e`); after the stop only ACTIVE and PTV are judged. A read that lands past the 2 s deadline is a failed wait even if TMRUS reached the target, and the 5 s armed limit is judged on every wait read. A PASS needs no stop code, a confirmed stop and a stopped timer, so a final line that could not be drawn is never a PASS.
+
+An exception while the timer may be armed runs the same stop sequence before anything is drawn. If the stop is confirmed the exception goes on as before. If it is not, or the exception came inside the loader's own stop, the screen shows STOP NOT CONFIRMED and the CPU halts with no reset. A second exception during that stop halts at once without drawing. The loader never takes the normal reset path while a stop is unconfirmed. The exception time stop does not make a hung bus access return, so it gives no recovery from an MMIO hang.
 
 The CONFIG word has bits 12 to 15 clear. The allowlist holds six (register, value) pairs and nothing else; a CONFIG value with any of those bits is refused by the allowlist and by a compile time assertion. No word with a reset enabled is in this image. T4-A2 (reset enabled) and T4-P are on hold.
 
@@ -48,7 +52,7 @@ An MMIO access that hangs cannot be recovered by software. Neither the cap nor t
 
 PASS means the status count fell across 0.5 s of TMRUS and the stop read back idle. It does not prove that clearing bits 12 to 15 prevents a reset: no source says it does, and the model's behaviour with the expiry actions off is an assumption. The period is 30 s, so a reset inside the 5 s armed limit would be a finding about the hardware, not an expected outcome. If the console resets or powers off during a run, say so.
 
-STOP_FAILED means PTV or STATUS did not read idle after the stop writes. The line is red, the loader halts and does not reset, and the timer may still be counting. Hold POWER until the console is off.
+STOP_FAILED means PTV or STATUS did not read idle after three stop attempts. The line is red, the loader halts and does not reset, and the timer may still be counting. Hold POWER until the console is off.
 
 ## Checks run offline (Linux, clang 18.1.3)
 
@@ -59,7 +63,7 @@ STOP_FAILED means PTV or STATUS did not read idle after the stop writes. The lin
 | Image inspection | `diag_images` 13 inspections passed |
 | MMIO audit | `AUDIT PASSED (T4-A1)`, saved in `boot/diag/erista-t4a1-mmio-audit.txt` |
 | Twelve earlier hashes | unchanged against HEAD built with the same clang |
-| Flat hash | `diag_t4a1` 0746b9d459b1bc8e5ab74a222f5e4e85ea227c3d9bbd8c27c04564dc3affc613 |
+| Flat hash | `diag_t4a1` b2f0c3b51ad8aa05f74fd78c2a8fe5d7e0239dadcb292b14c085603e4c20b886 |
 
 Not run: Bazel (not installed here), the image on any console.
 

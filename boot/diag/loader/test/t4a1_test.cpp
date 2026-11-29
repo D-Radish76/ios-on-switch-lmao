@@ -4,6 +4,8 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <csetjmp>
+#include <functional>
 
 #include <set>
 #include <string>
@@ -38,6 +40,11 @@ struct Fake {
     uint32_t armed_extra = 0;
     uint32_t count_start = SWITCH_T4A1_PERIOD;
     unsigned percent_after_start = 0;
+    unsigned ignore_disable_count = 0;
+    unsigned ops = 0, armed_tmrus_reads = 0, slow_armed_tmrus_read = 0;
+    uint64_t slow_ticks = 0;
+    std::function<void(unsigned, bool)> before_op, after_op;
+    std::function<void(unsigned, switch_t4a1_result *)> on_show;
     uint32_t config_or_on_start = 0;
     bool all_ones_when_armed = false;
     bool ptv_readback_wrong = false, config_readback_wrong = false, all_ones_on_status = false;
@@ -78,7 +85,21 @@ struct Fake {
 
     uint32_t read(unsigned reg)
     {
+        if (before_op)
+            before_op(++ops, false);
+        else
+            ++ops;
         now += armed ? read_ticks_after_start : read_ticks;
+        if (armed && reg == T4A1_TMRUS && ++armed_tmrus_reads == slow_armed_tmrus_read)
+            now += slow_ticks;
+        const uint32_t value = read_value(reg);
+        if (after_op)
+            after_op(ops, false);
+        return value;
+    }
+
+    uint32_t read_value(unsigned reg)
+    {
         switch (reg) {
         case T4A1_TMRUS: return tmrus();
         case T4A1_TMR5_PTV: return ptv5 ^ (ptv_readback_wrong && ptv5 ? 1u : 0u);
@@ -90,6 +111,17 @@ struct Fake {
     }
 
     void write(unsigned reg, uint32_t value)
+    {
+        if (before_op)
+            before_op(++ops, true);
+        else
+            ++ops;
+        write_effect(reg, value);
+        if (after_op)
+            after_op(ops, true);
+    }
+
+    void write_effect(unsigned reg, uint32_t value)
     {
         now += write_ticks;
         writes.emplace_back(reg, value);
@@ -107,7 +139,10 @@ struct Fake {
                 armed_at = now;
                 frozen_tmrus = tmrus();
             } else if (value == SWITCH_T4A1_DISABLE_WORD && unlocked && !ignore_disable) {
-                armed = false;
+                if (ignore_disable_count)
+                    --ignore_disable_count;
+                else
+                    armed = false;
             }
         }
     }
@@ -115,6 +150,8 @@ struct Fake {
     int show(unsigned step, const switch_t4a1_result *result)
     {
         steps.push_back(step);
+        if (on_show)
+            on_show(step, const_cast<switch_t4a1_result *>(result));
         seen.push_back(*result);
         now += show_ticks;
         if ((int)step == jump_after_step)
@@ -590,4 +627,398 @@ TEST(T4a1Report, APassIsWhiteAndAFailureIsRed)
     switch_t4a1_screen_line(SWITCH_T4A1_STEP_COMPLETE, &fail, &line);
     EXPECT_TRUE(line.bad);
     EXPECT_EQ(std::string(line.text.text).find("PASS:"), std::string::npos);
+}
+
+namespace {
+bool armed_write(const Write &w)
+{
+    return w == Write(T4A1_TMR5_PTV, SWITCH_T4A1_PTV_WORD) || w == Write(T4A1_WDT0_CONFIG, SWITCH_T4A1_CONFIG_WORD) ||
+           w == Write(T4A1_WDT0_COMMAND, SWITCH_T4A1_START_WORD);
+}
+
+void expect_no_arming_write_after_the_first_stop_write(const Fake &f)
+{
+    bool stopping = false;
+    for (const auto &w : f.writes) {
+        if (w == Write(T4A1_WDT0_UNLOCK, SWITCH_T4A1_UNLOCK_WORD))
+            stopping = true;
+        if (stopping) {
+            EXPECT_FALSE(armed_write(w)) << w.first << " " << w.second;
+        }
+    }
+}
+
+unsigned count_writes(const Fake &f, const Write &which)
+{
+    return (unsigned)std::count(f.writes.begin(), f.writes.end(), which);
+}
+
+jmp_buf *trap_target;
+
+struct Trapped {
+    bool trapped;
+    unsigned exception;
+};
+
+/* Runs until the trap fires on MMIO operation number `at` (before its effect, or after it), then calls the exception hook the
+ * way the vector handler does, with the trap disarmed. */
+Trapped run_with_exception(Fake &f, unsigned at, bool after_effect)
+{
+    jmp_buf target;
+    trap_target = &target;
+    auto trap = [at](unsigned op, bool) {
+        if (op == at)
+            longjmp(*trap_target, 1);
+    };
+    (after_effect ? f.after_op : f.before_op) = trap;
+    switch_t4a1_io io = {&f, io_read, io_write, io_show, io_ticks, io_frequency};
+    switch_t4a1_result result;
+    if (setjmp(target) == 0) {
+        switch_t4a1_run(&io, &result);
+        return {false, T4A1_EXC_NOTHING};
+    }
+    f.before_op = nullptr;
+    f.after_op = nullptr;
+    return {true, switch_t4a1_exception_stop()};
+}
+
+} // namespace
+
+namespace {
+struct Ops {
+    unsigned total = 0, first_write = 0, start = 0;
+};
+
+Ops measure_clean_run()
+{
+    Ops ops;
+    Fake f;
+    f.before_op = [&ops](unsigned op, bool is_write) {
+        if (is_write && !ops.first_write)
+            ops.first_write = op;
+    };
+    Fake g;
+    g.before_op = [&g, &ops](unsigned op, bool is_write) {
+        if (is_write && g.writes.size() == 2)
+            ops.start = op;
+    };
+    run(f);
+    run(g);
+    ops.total = f.ops;
+    return ops;
+}
+
+/* Every operation from just before the first write on, and a stride through the calibration and the wait, where thousands of
+ * reads repeat the same step. */
+std::vector<unsigned> exception_points(const Ops &ops)
+{
+    std::set<unsigned> at;
+    for (unsigned op = ops.first_write - 3; op <= ops.first_write + 60; ++op)
+        at.insert(op);
+    for (unsigned op = ops.start - 6; op <= ops.start + 6; ++op)
+        at.insert(op);
+    for (unsigned op = ops.total - 12; op <= ops.total; ++op)
+        at.insert(op);
+    for (unsigned op = 1; op <= ops.total; op += 997)
+        at.insert(op);
+    return std::vector<unsigned>(at.begin(), at.end());
+}
+} // namespace
+
+TEST(T4a1Exception, AnExceptionAtAnyMmioOperationStopsTheTimerOrHasNothingToStop)
+{
+    const Ops ops = measure_clean_run();
+    EXPECT_GT(ops.total, 20u);
+    for (unsigned at : exception_points(ops)) {
+        for (bool after : {false, true}) {
+            Fake f;
+            const Trapped t = run_with_exception(f, at, after);
+            EXPECT_TRUE(t.trapped) << at;
+            expect_only_reviewed(f);
+            expect_no_arming_write_after_the_first_stop_write(f);
+            if (f.writes.empty()) {
+                EXPECT_EQ(t.exception, (unsigned)T4A1_EXC_NOTHING) << at;
+            } else if (at + 4 >= ops.total) {
+                EXPECT_EQ(t.exception, (unsigned)T4A1_EXC_HALT) << at;
+            } else {
+                EXPECT_EQ(t.exception, (unsigned)T4A1_EXC_STOPPED) << at << " " << after;
+                EXPECT_FALSE(f.armed) << at;
+                EXPECT_EQ(f.ptv5, 0u) << at;
+            }
+        }
+    }
+}
+
+TEST(T4a1Exception, JustBeforeAndJustAfterStartTheTimerEndsStopped)
+{
+    const unsigned start_op = measure_clean_run().start;
+    EXPECT_GT(start_op, 0u);
+    for (unsigned at : {start_op - 1, start_op, start_op + 1}) {
+        for (bool after : {false, true}) {
+            Fake f;
+            const Trapped t = run_with_exception(f, at, after);
+            EXPECT_EQ(t.exception, (unsigned)T4A1_EXC_STOPPED) << at;
+            EXPECT_FALSE(f.armed) << at;
+            EXPECT_EQ(f.ptv5, 0u) << at;
+            EXPECT_LE(count_writes(f, Write(T4A1_WDT0_COMMAND, SWITCH_T4A1_START_WORD)), 1u);
+        }
+    }
+}
+
+TEST(T4a1Exception, AnExceptionInsideTheRunsOwnStopHaltsAndNeverReturnsToTheReset)
+{
+    const unsigned total = measure_clean_run().total;
+    for (unsigned at = total - 4; at <= total; ++at) {
+        Fake f;
+        const Trapped t = run_with_exception(f, at, false);
+        EXPECT_TRUE(t.trapped) << at;
+        EXPECT_EQ(t.exception, (unsigned)T4A1_EXC_HALT) << at;
+        expect_only_reviewed(f);
+        expect_no_arming_write_after_the_first_stop_write(f);
+    }
+}
+
+TEST(T4a1Exception, AnExceptionWhileTheHandlerStopsTheTimerHaltsWithoutTouchingTheBusAgain)
+{
+    const unsigned start_op = measure_clean_run().start;
+    Fake f;
+    jmp_buf run_target;
+    jmp_buf handler_target;
+    trap_target = &run_target;
+    f.after_op = [start_op](unsigned op, bool) {
+        if (op == start_op)
+            longjmp(*trap_target, 1);
+    };
+    switch_t4a1_io io = {&f, io_read, io_write, io_show, io_ticks, io_frequency};
+    switch_t4a1_result result;
+    if (setjmp(run_target) == 0) {
+        switch_t4a1_run(&io, &result);
+        EXPECT_TRUE(false);
+        return;
+    }
+    f.after_op = nullptr;
+    trap_target = &handler_target;
+    volatile unsigned nested = 99;
+    volatile unsigned ops_at_nested = 0;
+    volatile bool fired = false;
+    f.before_op = [&](unsigned, bool is_write) {
+        if (is_write && !fired) {
+            fired = true;
+            nested = switch_t4a1_exception_stop();
+            ops_at_nested = f.ops;
+            longjmp(*trap_target, 1);
+        }
+    };
+    if (setjmp(handler_target) == 0)
+        switch_t4a1_exception_stop();
+    EXPECT_TRUE(fired);
+    EXPECT_EQ(nested, (unsigned)T4A1_EXC_HALT_NO_DRAW);
+    EXPECT_EQ(f.ops, ops_at_nested);
+}
+
+TEST(T4a1Exception, AStopThatTakesOnTheSecondAttemptRecovers)
+{
+    Fake f;
+    f.ignore_disable_count = 1;
+    const auto r = run(f);
+    EXPECT_EQ(r.stop, 0);
+    EXPECT_EQ(r.stop_attempts, 2u);
+    EXPECT_TRUE(r.stop_confirmed);
+    EXPECT_EQ(r.timer, (unsigned)T4A1_TIMER_STOPPED);
+    EXPECT_TRUE(switch_t4a1_passed(&r));
+    EXPECT_EQ(count_writes(f, Write(T4A1_WDT0_UNLOCK, SWITCH_T4A1_UNLOCK_WORD)), 2u);
+    expect_no_arming_write_after_the_first_stop_write(f);
+    expect_only_reviewed(f);
+}
+
+TEST(T4a1Exception, AStopThatTakesOnTheThirdAttemptRecoversAndNoFourthIsSent)
+{
+    Fake f;
+    f.ignore_disable_count = 2;
+    const auto r = run(f);
+    EXPECT_EQ(r.stop_attempts, 3u);
+    EXPECT_TRUE(r.stop_confirmed);
+    EXPECT_EQ(count_writes(f, Write(T4A1_WDT0_UNLOCK, SWITCH_T4A1_UNLOCK_WORD)), 3u);
+}
+
+TEST(T4a1Exception, AConfirmedStopIsNeverSentAgain)
+{
+    Fake f;
+    const auto r = run(f);
+    EXPECT_EQ(r.stop_attempts, 1u);
+    EXPECT_EQ(count_writes(f, Write(T4A1_WDT0_UNLOCK, SWITCH_T4A1_UNLOCK_WORD)), 1u);
+    EXPECT_EQ(count_writes(f, Write(T4A1_WDT0_COMMAND, SWITCH_T4A1_DISABLE_WORD)), 1u);
+    EXPECT_EQ(switch_t4a1_exception_stop(), (unsigned)T4A1_EXC_STOPPED);
+    EXPECT_EQ(count_writes(f, Write(T4A1_WDT0_UNLOCK, SWITCH_T4A1_UNLOCK_WORD)), 1u);
+}
+
+TEST(T4a1Exception, EveryStopAttemptFailingIsStopFailedAfterThreeAttempts)
+{
+    Fake f;
+    f.ignore_disable = true;
+    const auto r = run(f);
+    EXPECT_EQ(r.stop, SWITCH_T4A1_STOP_FAILED);
+    EXPECT_EQ(r.stop_attempts, SWITCH_T4A1_STOP_ATTEMPTS);
+    EXPECT_FALSE(r.stop_confirmed);
+    EXPECT_EQ(r.timer, (unsigned)T4A1_TIMER_MAYBE_COUNTING);
+    EXPECT_FALSE(switch_t4a1_passed(&r));
+    EXPECT_EQ(count_writes(f, Write(T4A1_WDT0_UNLOCK, SWITCH_T4A1_UNLOCK_WORD)), SWITCH_T4A1_STOP_ATTEMPTS);
+    expect_no_arming_write_after_the_first_stop_write(f);
+}
+
+TEST(T4a1Exception, AnExceptionAfterAFailedRunStopHaltsAndTriesAgainOnlyBounded)
+{
+    Fake f;
+    f.ignore_disable = true;
+    run(f);
+    const size_t before = f.writes.size();
+    EXPECT_EQ(switch_t4a1_exception_stop(), (unsigned)T4A1_EXC_HALT);
+    EXPECT_LE(f.writes.size() - before, 3u * SWITCH_T4A1_STOP_ATTEMPTS);
+    EXPECT_EQ(switch_t4a1_exception_stop(), (unsigned)T4A1_EXC_HALT_NO_DRAW);
+}
+
+TEST(T4a1Exception, AnExceptionBeforeAnyWriteLeavesTheBusAlone)
+{
+    Fake f;
+    switch_t4a1_io io = {&f, io_read, io_write, io_show, io_ticks, io_frequency};
+    switch_t4a1_result result;
+    f.refuse_step = SWITCH_T4A1_STEP_BEGIN(T4A1_PHASE_PTV);
+    switch_t4a1_run(&io, &result);
+    EXPECT_TRUE(f.writes.empty());
+    EXPECT_EQ(switch_t4a1_exception_stop(), (unsigned)T4A1_EXC_NOTHING);
+    EXPECT_TRUE(f.writes.empty());
+}
+
+TEST(T4a1Start, ARepeatedOrLateArmingWriteIsRefused)
+{
+    switch_t4a1_result r = {};
+    for (unsigned w : {(unsigned)T4A1_W_PTV, (unsigned)T4A1_W_CONFIG, (unsigned)T4A1_W_START}) {
+        EXPECT_EQ(switch_t4a1_arm_refused(&r, w), 0);
+        switch_t4a1_result sent = {};
+        sent.issued = 1u << w;
+        EXPECT_EQ(switch_t4a1_arm_refused(&sent, w), SWITCH_T4A1_RESEND);
+        switch_t4a1_result stopping = {};
+        stopping.stopping = 1;
+        EXPECT_EQ(switch_t4a1_arm_refused(&stopping, w), SWITCH_T4A1_RESEND);
+        switch_t4a1_result stopped = {};
+        stopped.stop = SWITCH_T4A1_WAIT;
+        EXPECT_EQ(switch_t4a1_arm_refused(&stopped, w), SWITCH_T4A1_WAIT);
+    }
+    for (unsigned w : {(unsigned)T4A1_O_UNLOCK, (unsigned)T4A1_O_DISABLE, (unsigned)T4A1_O_PTV_ZERO}) {
+        switch_t4a1_result held = {};
+        held.stopping = 1;
+        held.stop = SWITCH_T4A1_WAIT;
+        held.issued = 0xffu;
+        EXPECT_EQ(switch_t4a1_arm_refused(&held, w), 0);
+    }
+}
+
+TEST(T4a1Start, AStartThatIsAlreadyMarkedSentIsRefusedAtRunTimeAndNotWritten)
+{
+    Fake f;
+    f.on_show = [](unsigned step, switch_t4a1_result *r) {
+        if (step == SWITCH_T4A1_STEP_BEGIN(T4A1_PHASE_START))
+            r->issued |= 1u << T4A1_W_START;
+    };
+    const auto r = run(f);
+    EXPECT_EQ(r.stop, SWITCH_T4A1_RESEND);
+    EXPECT_EQ(count_writes(f, Write(T4A1_WDT0_COMMAND, SWITCH_T4A1_START_WORD)), 0u);
+    EXPECT_FALSE(switch_t4a1_passed(&r));
+    EXPECT_FALSE(f.armed);
+    EXPECT_EQ(f.ptv5, 0u);
+    EXPECT_TRUE(r.stop_confirmed);
+}
+
+TEST(T4a1Start, AnArmingWriteWhileTheStopIsUnderWayIsRefusedAndNotWritten)
+{
+    for (unsigned phase : {(unsigned)T4A1_PHASE_PTV, (unsigned)T4A1_PHASE_CONFIG, (unsigned)T4A1_PHASE_START}) {
+        Fake f;
+        f.on_show = [phase](unsigned step, switch_t4a1_result *r) {
+            if (step == SWITCH_T4A1_STEP_BEGIN(phase))
+                r->stopping = 1;
+        };
+        const auto r = run(f);
+        EXPECT_EQ(r.stop, SWITCH_T4A1_RESEND) << phase;
+        EXPECT_EQ(count_writes(f, Write(T4A1_WDT0_COMMAND, SWITCH_T4A1_START_WORD)), 0u) << phase;
+    }
+}
+
+TEST(T4a1Start, StartIsSentOnceInEveryRun)
+{
+    for (int variant = 0; variant < 4; ++variant) {
+        Fake f;
+        f.ignore_disable_count = (unsigned)variant;
+        run(f);
+        EXPECT_LE(count_writes(f, Write(T4A1_WDT0_COMMAND, SWITCH_T4A1_START_WORD)), 1u);
+        EXPECT_LE(count_writes(f, Write(T4A1_TMR5_PTV, SWITCH_T4A1_PTV_WORD)), 1u);
+        EXPECT_LE(count_writes(f, Write(T4A1_WDT0_CONFIG, SWITCH_T4A1_CONFIG_WORD)), 1u);
+    }
+}
+
+TEST(T4a1Wait, AReadPastTheDeadlineIsAFailedWaitEvenWhenTmrusReachedTheTarget)
+{
+    Fake f;
+    f.slow_armed_tmrus_read = 2;
+    f.slow_ticks = 2500 * kMs;
+    const auto r = run(f);
+    EXPECT_EQ(r.stop, SWITCH_T4A1_WAIT);
+    EXPECT_GE(r.interval_tmrus_us, SWITCH_T4A1_TARGET_US);
+    EXPECT_EQ(r.evidence, (unsigned)T4A1_EVIDENCE_NONE);
+    EXPECT_FALSE(switch_t4a1_passed(&r));
+    expect_stopped(f, r);
+}
+
+TEST(T4a1Wait, TheArmedLimitIsJudgedOnEveryWaitRead)
+{
+    Fake f;
+    f.slow_armed_tmrus_read = 1;
+    f.slow_ticks = 4800 * kMs;
+    const auto r = run(f);
+    EXPECT_EQ(r.stop, SWITCH_T4A1_ARMED_TIME);
+    EXPECT_EQ(r.wait_reads, 1u);
+    expect_stopped(f, r);
+}
+
+TEST(T4a1Confirm, AStatusBitOutsideActiveCountAndExpiryIsNotAPass)
+{
+    for (uint32_t bit : {0x2u, 0x4u, 0x8u, 0x4000u, 0x8000u, 0x10000u, 0x80000000u}) {
+        Fake f;
+        f.armed_extra = bit;
+        const auto r = run(f);
+        EXPECT_EQ(r.stop, SWITCH_T4A1_STATUS_BITS) << bit;
+        EXPECT_FALSE(switch_t4a1_passed(&r)) << bit;
+        expect_stopped(f, r);
+    }
+}
+
+TEST(T4a1Report, AFailureToDrawTheFinalLineIsNeverAPass)
+{
+    Fake f;
+    f.refuse_step = SWITCH_T4A1_STEP_COMPLETE;
+    const auto r = run(f);
+    EXPECT_EQ(r.stop, SWITCH_T4A1_NOT_SHOWN);
+    EXPECT_EQ(r.evidence, (unsigned)T4A1_EVIDENCE_COUNT_DECREASED);
+    EXPECT_FALSE(switch_t4a1_passed(&r));
+    switch_t4a1_line line;
+    switch_t4a1_screen_line(SWITCH_T4A1_STEP_COMPLETE, &r, &line);
+    EXPECT_TRUE(line.bad);
+}
+
+TEST(T4a1Report, APassNeedsAConfirmedStopAndAStoppedTimer)
+{
+    Fake f;
+    switch_t4a1_result r = run(f);
+    EXPECT_TRUE(switch_t4a1_passed(&r));
+    switch_t4a1_result a = r;
+    a.stop_confirmed = 0;
+    EXPECT_FALSE(switch_t4a1_passed(&a));
+    switch_t4a1_result b = r;
+    b.timer = T4A1_TIMER_MAYBE_COUNTING;
+    EXPECT_FALSE(switch_t4a1_passed(&b));
+    switch_t4a1_result c = r;
+    c.stop = SWITCH_T4A1_WAIT;
+    EXPECT_FALSE(switch_t4a1_passed(&c));
+    switch_t4a1_result d = r;
+    d.evidence = T4A1_EVIDENCE_NONE;
+    EXPECT_FALSE(switch_t4a1_passed(&d));
 }

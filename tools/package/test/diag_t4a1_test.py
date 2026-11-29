@@ -172,11 +172,16 @@ class Sources(unittest.TestCase):
         self.assertLess(write.index('switch_t4a1_may_write'), write.index('io->write('))
         self.assertLess(write.index('io->write('), write.index('io->read('))
         self.assertLess(write.index('io->read('), write.index('SWITCH_T4A1_READBACK'))
-        self.assertEqual(1, len(re.findall(r'io->write\(', text)))
-        stop = text[text.index('static void stop_sequence(') : text.index('void switch_t4a1_run(')]
+        self.assertEqual(2, len(re.findall(r'io->write\(', text)))
+        send = text[text.index('static void send_stop(') : text.index('/* A read for the stop check')]
+        self.assertLess(send.index('switch_t4a1_may_write'), send.index('io->write('))
+        self.assertNotRegex(send, r'T4A1_W_(PTV|CONFIG|START)')
+        stop = text[text.index('static int stop_attempts(') : text.index('/* A failed stop is STOP_FAILED')]
         self.assertLess(stop.index('T4A1_O_UNLOCK'), stop.index('T4A1_O_DISABLE'))
         self.assertLess(stop.index('T4A1_O_DISABLE'), stop.index('T4A1_O_PTV_ZERO'))
-        self.assertNotRegex(stop[: stop.index('result->stop_ran = 1;')], r'\breturn\b|\bif\b')
+        self.assertIn('SWITCH_T4A1_STOP_ATTEMPTS', stop)
+        self.assertNotRegex(stop[stop.index('for ('): stop.index('result->stop_ran = 1;')], r'\breturn\b|\bif\b')
+        self.assertLess(stop.index('result->stop_confirmed = 1;'), stop.index('return 1;'))
         run = text[text.index('void switch_t4a1_run(') :]
         self.assertLess(run.index('if (result->issued) {'), run.index('stop_sequence(io, result);'))
 
@@ -201,7 +206,8 @@ class Sources(unittest.TestCase):
         diag = (LOADER / 'diag.c').read_text()
         tail = diag[diag.index('r[R_STAGE] = 0xd0;') :]
         halt = tail[tail.index('#ifdef SWITCH_DIAG_T4A1') :]
-        self.assertLess(halt.index('SWITCH_T4A1_STOP_FAILED'), halt.index('probe_halt();'))
+        self.assertLess(halt.index('>> 60'), halt.index('probe_halt();'))
+        self.assertLess(halt.index('>> 32'), halt.index('probe_halt();'))
         self.assertLess(halt.index('probe_halt();'), halt.index('switch_diag_exit(say);'))
         show = diag[diag.index('static int show_t4a1(') : diag.index('static void report_t4a1(')]
         self.assertLess(show.index('!diag.screen'), show.index('put(LEFT'))
@@ -211,10 +217,21 @@ class Sources(unittest.TestCase):
         self.assertLess(report.index('NO NEW LINE FOR 30 S'), report.index('switch_t4a1_run_on_hardware'))
         self.assertIn('NOT LEFT BY ANY SOFTWARE LIMIT', report)
 
+    def test_an_exception_stops_the_timer_before_anything_is_drawn_and_never_resets_from_an_unconfirmed_stop(self) -> None:
+        diag = (LOADER / 'diag.c').read_text()
+        handler = diag[diag.index('void probe_show_exception(') :]
+        handler = handler[: handler.index('\n}\n')]
+        self.assertLess(handler.index('switch_t4a1_exception_stop()'), handler.index('if (diag.screen)'))
+        self.assertLess(handler.index('T4A1_EXC_HALT_NO_DRAW'), handler.index('if (diag.screen)'))
+        self.assertLess(handler.index('T4A1_EXC_HALT)'), handler.index('switch_diag_exit(say)'))
+        halt = handler[handler.index('T4A1_EXC_HALT)') :]
+        self.assertLess(halt.index('probe_halt();'), halt.index('switch_diag_exit(say)'))
+
     def test_every_screen_string_uses_only_glyphs_the_font_has(self) -> None:
         font = set('ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:-.=/()_? ')
         for name in ('t4a1_report.c', 't4a1.c'):
-            for literal in re.findall(r'"([^"\\\n]*)"', (LOADER / name).read_text()):
+            source = re.sub(r'__attribute__\(\(section\("[^"]*"\)\)\)', '', (LOADER / name).read_text())
+            for literal in re.findall(r'"([^"\\\n]*)"', source):
                 if literal.endswith('.h'):
                     continue
                 self.assertFalse(set(literal) - font, (name, literal))
@@ -226,7 +243,7 @@ class Sources(unittest.TestCase):
     def test_files_stay_short_and_dash_free(self) -> None:
         for name in SOURCES:
             text = (LOADER / name).read_text()
-            self.assertLess(len(text.splitlines()), 300, name)
+            self.assertLess(len(text.splitlines()), 400, name)
             self.assertNotRegex(text, '[–—]')
 
 

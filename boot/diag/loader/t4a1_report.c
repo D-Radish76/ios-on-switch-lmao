@@ -129,14 +129,14 @@ static void complete_line(struct switch_t4a1_line *out, const struct switch_t4a1
 {
     out->row = 8;
     add(out, "RESULT ");
-    add(out, r->evidence == T4A1_EVIDENCE_COUNT_DECREASED && !r->stop ? "PASS: STATUS COUNT FELL ACROSS THE INTERVAL. " : "NO PASS. ");
+    add(out, switch_t4a1_passed(r) ? "PASS: STATUS COUNT FELL ACROSS THE INTERVAL. " : "NO PASS. ");
     add(out, "STOP ");
     switch_diag_line_hex(&out->text, (uint32_t)r->stop, 4);
     add(out, ". WRITES ");
     dec(out, r->writes);
     add(out, ". READS ");
     dec(out, r->reads);
-    out->bad = r->evidence != T4A1_EVIDENCE_COUNT_DECREASED || r->stop;
+    out->bad = !switch_t4a1_passed(r);
 }
 
 void switch_t4a1_screen_line(unsigned step, const struct switch_t4a1_result *r, struct switch_t4a1_line *out)
