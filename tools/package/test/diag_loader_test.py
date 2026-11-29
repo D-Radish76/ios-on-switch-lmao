@@ -8,6 +8,7 @@ AArch64 and ld.lld are on PATH (Bazel's build action inspects every link regardl
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from argparse import Namespace
@@ -478,6 +479,38 @@ class RealLink(unittest.TestCase):
             )
             self.assertEqual([], inspect_map(Path(linkmap).read_text()))
             self.assertEqual([], inspect_disassembly(dis.stdout))
+
+
+class BazelFlags(unittest.TestCase):
+    """Every flag loader.bzl passes to the link step is one diag_loader.py accepts and hands on to the inspection."""
+
+    FLAGS = sorted(set(re.findall(r'args\.add\("--([a-z0-9]+)"\)', (ROOT / 'boot/diag/loader.bzl').read_text())) - {'sd'} | {'sd'})
+    LOADER_PY = (ROOT / 'tools/package/diag_loader.py').read_text()
+
+    def test_every_stage_flag_is_a_known_option_of_the_link_step(self) -> None:
+        self.assertIn('t4a1', self.FLAGS)
+        for flag in self.FLAGS:
+            done = subprocess.run(
+                [sys.executable, str(ROOT / 'tools/package/diag_loader.py'), 'link', f'--{flag}'],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotIn('unrecognized', done.stderr, flag)
+
+    def test_every_stage_flag_reaches_the_inspection(self) -> None:
+        for flag in self.FLAGS:
+            if flag in ('sd',):
+                continue
+            self.assertIn(f"'{flag}': args.{flag}", self.LOADER_PY, flag)
+            if flag in ('t1v3', 't1t', 't2', 's2', 't4r', 't3r', 't3', 't4a1'):
+                call = self.LOADER_PY[self.LOADER_PY.index('inspect_image(flat.read_bytes()') :].splitlines()[0]
+                self.assertIn(f'{flag}=args.{flag}', call, flag)
+
+    def test_every_stage_attribute_of_the_rule_adds_its_flag(self) -> None:
+        bzl = (ROOT / 'boot/diag/loader.bzl').read_text()
+        for attr in re.findall(r'"([a-z0-9]+)": attr\.bool\(default = False', bzl):
+            self.assertIn(f'if ctx.attr.{attr}:\n        args.add("--{attr}")', bzl, attr)
 
 
 if __name__ == '__main__':
