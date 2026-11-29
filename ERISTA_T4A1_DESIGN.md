@@ -64,7 +64,7 @@ No park and no wait for a reset in A1.
 
 ## The wait, and a stopped TMRUS
 
-Step 7 reads TMRUS (`0x60005010`) and STS, waits, then reads TMRUS and STS again. The wait reads TMRUS until the interval reaches two PTV ticks (0.5 s for the mainline profile). The device image does not use the model's 64 read cap. It measures TMRUS against CNTPCT for 10 ms before any write, refuses to continue if they disagree by more than a quarter, and sizes the read cap as twice the reads that fit in 2 s. CNTPCT also holds a 2 s deadline, and a 5 s armed limit is checked after every drawn line. The model's 64 stays a model value.
+Step 7 reads TMRUS (`0x60005010`) and STS, waits, then reads TMRUS and STS again. The wait reads TMRUS until the interval reaches two PTV ticks (0.5 s for the mainline profile). The device image does not use the model's 64 read cap. It measures TMRUS against CNTPCT for 10 ms before any write, refuses to continue if they disagree by more than 50 permille (at most 200,000 reads), and sizes the wait read cap as the reads that fit in 2 s. CNTPCT also holds a 2 s deadline, and a 5 s armed limit is checked after every drawn line. The model's 64 stays a model value.
 
 - A frozen TMRUS ends at the CNTPCT deadline and the stop runs.
 - A TMRUS that runs backwards ends the wait as a clock fault.

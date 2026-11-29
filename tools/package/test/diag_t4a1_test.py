@@ -106,8 +106,8 @@ class Model(unittest.TestCase):
             self.assertEqual(0, self.lib.switch_t4a1_read_cap(1000, 192000, frequency), frequency)
 
     def test_the_read_cap_comes_from_the_reads_per_second_and_is_not_64(self) -> None:
-        self.assertEqual(768000, self.lib.switch_t4a1_read_cap(1920, 192000, 19_200_000))
-        self.assertEqual(768, self.lib.switch_t4a1_read_cap(2, 200000, 19_200_000))
+        self.assertEqual(384000, self.lib.switch_t4a1_read_cap(1920, 192000, 19_200_000))
+        self.assertEqual(384, self.lib.switch_t4a1_read_cap(2, 200000, 19_200_000))
 
 
 class Sources(unittest.TestCase):

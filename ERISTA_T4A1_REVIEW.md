@@ -13,7 +13,7 @@ Mac record of `8faf0ae58` (owner, 2026-11-29 17:17 JST): before the fix Bazel re
 | F3 | START sent twice | Fixed offline with a run time guard: `switch_t4a1_arm_refused` refuses any arming write whose `issued` bit is set, and any arming write while the stop runs. The single call site and the precheck stay. |
 | F4 | Bits 12 to 15 | Held at four points: the allowlist has one CONFIG value, a compile time assertion checks it, PTV and CONFIG are read back after their writes, and both are read again after START. The stop writes touch UNLOCK, COMMAND and PTV only. Not held: whether a block with those bits clear can still reset the console. That is unknown. |
 | F5 | Allowlist against every access | Every device load and store is in `switch_t4a1_read32` and `switch_t4a1_write32`, called only by `switch_t4a1_access`, which asks the allowlist first. The image holds the seven register words once each (audit and Mac audit). The logic layer asks the allowlist too, so a refusal is a stop code and not a silent zero. |
-| F6 | Time limits | Current implementation, `8a751e3f2` and later. Calibration: 10 ms of CNTPCT, bounded by 5,000,000 reads, before any write (a CNTPCT that does not advance is refused with nothing written). Wait: 0.5 s of TMRUS with a 2 s CNTPCT deadline checked first after every read, then the armed limit, then a backwards TMRUS, with a read cap taken from the calibration. Armed limit 5 s, judged after every drawn line and after every read inside the wait. Armed time in the worst case: the wait's 2 s plus the lines drawn while armed (about 0.1 s each), near 2.4 s. A hang is outside all of it. All values provisional and not a safety guarantee. |
+| F6 | Time limits | Current implementation. Calibration: 10 ms of CNTPCT, bounded by 200,000 reads, before any write (a CNTPCT that does not advance is refused with nothing written); the clocks must agree within 50 permille. Wait: 0.5 s of TMRUS with a 2 s CNTPCT deadline checked first after every read, then the armed limit, then a backwards TMRUS, with a read cap equal to the reads that fit in 2 s in the calibration. Armed limit 5 s, judged after every drawn line and after every read inside the wait. Armed time in the worst case: the wait's 2 s plus the lines drawn while armed (about 0.1 s each), near 2.4 s. A hang is outside all of it. All values are estimates from one read only run and not a safety guarantee. |
 | F7 | Every abnormal path stops the timer | Yes for every stop code returned by the run: the stop sequence runs whenever any write was sent, after any code, including NOT_SHOWN and ARMED_TIME. F1 is covered by the exception hook. Not covered: a hung access, and the person holding POWER mid run. |
 | F8 | Screen failure | A line that is not drawn and settled sets `NOT_SHOWN`, and no later step begins. Before the first write nothing is sent. After a write the stop sequence still runs, including when the failed line is the one announcing the stop. With no screen at all (`diag.screen` false) the first line fails and nothing is touched, with nothing on screen to say so. A failure on the last line sets `NOT_SHOWN` after the stop, so that run does not pass. |
 | F9 | STOP_FAILED | Red line, halt, no reset, no dwell. The timer may still count; its first expiry is at most 30 s after START and has no action enabled. The person holds POWER. The stop was tried three times first (F2). |
@@ -127,7 +127,7 @@ The offline and read side conditions are met, and the reads that T4-A1 depends o
 Required before a T4-A1 run:
 
 1. The owner's written approval of the run that names the four open items as accepted.
-2. A choice, before the run, between the recorded image (Mac flat hash `aad54cb105fd1434d945fa59019f589ccc1b56f96d3a28530b4af0e6baa62118`) and a rebuilt one with the tighter limits. A rebuilt image needs the Mac build, regression, audit and a new card hash check first.
+2. The adjusted image of the section below, after the Mac build, regression, audit and a recorded Mac flat hash. The earlier recorded image (Mac flat hash `aad54cb1...`) is superseded.
 3. The card procedure of `ERISTA_T4A1_RUN.md`, with the new files hash checked on the card and the stash and restore done as for T4-A1-R.
 4. A charged console, the POWER hold plan open, one attempt, and a photograph at each step. Any line that is not PASS, any reset, and any 30 s with no new line ends the session, with no second run until the result is reviewed.
 5. Nothing else on the card writes to the console that boot.
@@ -140,6 +140,19 @@ None is needed to take the decision, because none can answer what is left:
 - Reading `USEC_CFG` or other timers adds nothing: TMRUS already agrees with CNTPCT.
 - A write test with no arm (a PTV or CONFIG write alone) would test write acceptance, but it is the same exposure as T4-A1's steps 3 and 4, which write before START and stop on a readback mismatch. A separate image would repeat the same risk and add a review cycle for what T4-A1 reports anyway.
 - The expiry behaviour and the POWER hold with an armed timer need an expiry or an armed timer. That is T4-A2 and T4-P, or the run itself, and both stay on hold.
+
+## Limit adjustment (2026-11-30, owner approved, offline)
+
+Done as recommended above, nothing else changed: calibration read cap 5,000,000 to 200,000, wait read cap factor 2 to 1, clock tolerance 250 to 50 permille (`SWITCH_T4A1_AGREE_PERMILLE`, the test is `difference * 1000 <= interval * 50`). Kept as they were: 0.5 s target, 2 s deadline, 5 s armed limit, three stop attempts, bits 12 to 15 clear, TMR5 only, the allowlist, the exception stop and the one time START.
+
+Effects, from T4-A1-R's rate of about 7 us a loop pass (about 143 per ms):
+
+- Calibration: about 1,430 reads for 10 ms against a cap of 200,000, 140 times. A CNTPCT that does not advance is polled for about 1.4 s and then refused with nothing written.
+- Wait: about 71,000 reads for 0.5 s against a cap of about 286,000, 4 times, and a cap that is about 2 s of reads. If CNTPCT freezes mid wait the cap is the only bound, about 2 s armed instead of about 4 s.
+- A read rate after START more than about 4 times faster than in the calibration ends the wait early as WAIT and stops the timer. The host test passes at 3 times faster and stops at 5 times. A slower rate meets the 2 s deadline first.
+- Tolerance: a 5 percent difference passes, 5.01 percent stops, in calibration and after START. The measured deviation was under 1 permille, 50 times inside. TMRUS and CNTPCT come from the same 19.2 MHz source, so this does not catch a fault in that source.
+
+These times are estimates from one run on one console. They do not recover a hung MMIO access, and a POWER hold with an armed timer is still unrehearsed. `diag_t4a1` Linux hash is now `90627fb4...`; the thirteen other hashes, including the executed `diag_t4a1r` (`01060d54...`), are unchanged. T4-A1 stays on hold and needs the written approval and conditions above, with the new Mac flat hash recorded first.
 
 ## T4-A1 source files
 

@@ -14,7 +14,7 @@ Mac record of `8a751e3f2` (owner, 2026-11-29 19:49 JST): Bazel regression 8 of 8
 
 | Step | Access | Stops the run if |
 | --- | --- | --- |
-| 1 Clocks | TMRUS reads for 10 ms against CNTPCT | CNTFRQ is not 19.2 MHz, TMRUS runs backwards, TMRUS and CNTPCT differ by more than a quarter |
+| 1 Clocks | TMRUS reads for 10 ms against CNTPCT | CNTFRQ is not 19.2 MHz, TMRUS runs backwards, TMRUS and CNTPCT differ by more than 50 permille |
 | 2 Before | reads TMR7 PTV, TMR5 PTV, CONFIG, STATUS | any word is nonzero or reads all ones |
 | 3 PTV | writes `0xc003d090` to TMR5 PTV, reads it back | the readback differs |
 | 4 CONFIG | writes `0x00000785` to WDT0 CONFIG, reads it back | the readback differs |
@@ -36,10 +36,11 @@ All of these are provisional and not a safety guarantee.
 
 | Limit | Value | Clock |
 | --- | --- | --- |
-| Calibration window | 10 ms | CNTPCT |
+| Calibration window | 10 ms, at most 200,000 reads | CNTPCT, read count |
+| Clock tolerance | 50 permille of the CNTPCT interval | CNTPCT |
 | Wait target | 500000 us of TMRUS (two PTV ticks of 0.25 s) | TMRUS |
 | Wait deadline | 2 s | CNTPCT |
-| Wait read cap | 2 times the reads that fit in 2 s, from the calibration, 100 to 50,000,000 | read count |
+| Wait read cap | the reads that fit in 2 s, from the calibration, 100 to 50,000,000 | read count |
 | Armed limit | 5 s from START, checked after every drawn line | CNTPCT |
 
 The model's 64 read cap is not used. On the console a read takes an unknown time, so the cap is derived from the calibration at run time, and CNTPCT bounds the wait separately. A frozen TMRUS ends at the deadline, a TMRUS that runs backwards ends as a clock fault, a slow TMRUS ends at the deadline, and a CNTPCT that never advances ends at the cap.
@@ -49,6 +50,8 @@ The model's 64 read cap is not used. On the console a read takes an unknown time
 The wait is a poll. It is a departure from the project's interrupt rule, limited to 0.5 s of TMRUS and 2 s by CNTPCT, and needs the same review as T3's tach window.
 
 An MMIO access that hangs cannot be recovered by software. Neither the cap nor the deadline can end a load that never returns, and the armed timer then keeps counting with no stop. The person holds POWER. Whether a POWER hold recovers the console in that state is not established. The screen says so.
+
+Limits adjusted on 2026-11-30 from the T4-A1-R measurements (read about 7 us a loop pass, 2.6 to 3.5 us per timed read, deviation under 1 permille): calibration cap 5,000,000 to 200,000, wait cap factor 2 to 1, tolerance 250 to 50 permille. The times these counts give (about 1.4 s for the calibration cap and about 2 s for the wait cap at 7 us a read) are estimates from that one run. They end a poll by count, they do not recover a hung MMIO access, and they say nothing about a fault that moves TMRUS and CNTPCT together, since both come from the same 19.2 MHz source. A wait whose reads run more than about 4 times faster than they did in the calibration reaches the cap before 0.5 s has passed and ends as a safe WAIT stop with the timer stopped, so a stop of that kind says the read rate changed and not that the timer misbehaved.
 
 ## What a pass shows
 
@@ -81,12 +84,12 @@ The five registers T4-A1 reads were read 37236 times on the console in the same 
 
 | Check | Result |
 | --- | --- |
-| Host test `t4a1_test.cpp` | 35 cases, 0 failures (gtest stand-in; the Bazel target is `//boot/diag/loader/test:t4a1_test`) |
-| Mutation test `diag_t4a1_mutation_test.py` | 37 removed refusals each fail the host tests; 4 CONFIG words with an action bit do not build; one removal (the zero window check in the calibration) is equivalent, the read cap refuses the same input, and is left out |
-| Image inspection | `diag_images` 13 inspections passed |
+| Host test `t4a1_test.cpp` | 56 cases, 0 failures (gtest stand-in; the Bazel target is `//boot/diag/loader/test:t4a1_test`) |
+| Mutation test `diag_t4a1_mutation_test.py` | 63 listed mutants, each rejected (a failing host test; the CONFIG word mutants fail to build on a static assertion); 4 CONFIG words with an action bit do not build; one removal (the zero window check in the calibration) is equivalent, the read cap refuses the same input, and is left out |
+| Image inspection | `diag_images` 14 inspections passed |
 | MMIO audit | `AUDIT PASSED (T4-A1)`, saved in `boot/diag/erista-t4a1-mmio-audit.txt` |
-| Twelve earlier hashes | unchanged against HEAD built with the same clang |
-| Flat hash | `diag_t4a1` b2f0c3b51ad8aa05f74fd78c2a8fe5d7e0239dadcb292b14c085603e4c20b886 |
+| Thirteen other hashes | unchanged against HEAD built with the same clang, including the executed `diag_t4a1r` |
+| Flat hash | `diag_t4a1` 90627fb40b2b2a1836392f0709957b37ce3e182144fa76ba98a40bd3da3ca8ba (after the 2026-11-30 limit adjustment; was b2f0c3b5...) |
 
 Not run: Bazel (not installed here), the image on any console. T4-A1-R, the read only pre-diagnostic that needs no timer arm, is in `ERISTA_T4A1R_RUN.md`.
 

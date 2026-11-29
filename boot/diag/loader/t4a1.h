@@ -110,12 +110,14 @@ enum switch_t4a1_evidence {
 #define SWITCH_T4A1_DEADLINE_MS        2000u
 #define SWITCH_T4A1_ARMED_LIMIT_MS     5000u
 #define SWITCH_T4A1_CALIBRATE_MS       10u
-#define SWITCH_T4A1_CALIBRATE_READS    5000000u
+#define SWITCH_T4A1_CALIBRATE_READS    200000u
 #define SWITCH_T4A1_CAP_MIN            100u
 #define SWITCH_T4A1_CAP_MAX            50000000u
 #define SWITCH_T4A1_SETTLE_MS          100u
-/* The two clocks may differ by a quarter of the CNTPCT interval over the same reads. Provisional and unmeasured. */
-#define SWITCH_T4A1_AGREE_DIVISOR      4u
+/* The two clocks may differ by 50 permille of the CNTPCT interval over the same reads. T4-A1-R measured under 1 permille once. Both
+ * clocks come from the one 19.2 MHz source, so this does not detect a fault common to them. The read caps end a wait by count, not
+ * by time: their times are estimates from T4-A1-R's rate of about 7 us a read, and a hung read is not helped by either. */
+#define SWITCH_T4A1_AGREE_PERMILLE     50u
 
 struct switch_t4a1_result;
 typedef int (*switch_t4a1_show_fn)(void *context, unsigned step, const struct switch_t4a1_result *result);

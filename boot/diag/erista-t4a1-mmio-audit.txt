@@ -1,7 +1,7 @@
 1. Instructions that form an address in the device window 0x50000000 to 0x7fffffff
    switch_diag_after_transition a0000a58: movk w0, #0x7000, lsl #16  -> 0x70000804
    switch_diag_after_transition a0000a68: movk w0, #0x7000, lsl #16  -> 0x7000f9d8
-   loader_check_fdt_memory_ranges a00046d8: mov w8, #0x7fd00000  -> 0x7fd00000
+   loader_check_fdt_memory_ranges a00046e8: mov w8, #0x7fd00000  -> 0x7fd00000
 2. Where those registers go (loads, stores, copies, calls)
    switch_diag_after_transition a0000a5c: bl 0xa000023c <switch_diag_read32>  (bl switch_diag_read32 with x0=0x70000804)
    switch_diag_after_transition a0000a6c: bl 0xa000023c <switch_diag_read32>  (bl switch_diag_read32 with x0=0x7000f9d8)

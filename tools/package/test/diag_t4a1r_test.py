@@ -189,7 +189,8 @@ class Isolation(unittest.TestCase):
         recorded = {ln[0]: ln[1] for ln in lines}
         for name, short in EARLIER.items():
             self.assertTrue(recorded[name].startswith(short), name)
-        self.assertTrue(recorded['diag_t4a1'].startswith('b2f0c3b5'))
+        self.assertTrue(recorded['diag_t4a1'].startswith('90627fb4'))
+        self.assertTrue(recorded['diag_t4a1r'].startswith('01060d54'))
 
     def test_no_t4a1r_code_is_in_the_other_images_and_t4a1_code_is_not_in_t4a1r(self) -> None:
         for name, (sources, defines, _flag) in diag_images.IMAGES.items():

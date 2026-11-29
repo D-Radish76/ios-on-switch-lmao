@@ -21,8 +21,7 @@ uint32_t switch_t4a1_read_cap(uint32_t reads, uint64_t ticks, uint64_t cntfrq)
     const uint64_t per_deadline = (uint64_t)reads * deadline / ticks;
     if (!per_deadline)
         return 0;
-    const uint64_t cap = per_deadline * 2u;
-    return cap < SWITCH_T4A1_CAP_MIN ? SWITCH_T4A1_CAP_MIN : cap > SWITCH_T4A1_CAP_MAX ? SWITCH_T4A1_CAP_MAX : (uint32_t)cap;
+    return per_deadline < SWITCH_T4A1_CAP_MIN ? SWITCH_T4A1_CAP_MIN : per_deadline > SWITCH_T4A1_CAP_MAX ? SWITCH_T4A1_CAP_MAX : (uint32_t)per_deadline;
 }
 
 int switch_t4a1_clocks_agree(uint64_t tmrus_us, uint64_t cnt_us)
@@ -30,5 +29,5 @@ int switch_t4a1_clocks_agree(uint64_t tmrus_us, uint64_t cnt_us)
     if (!tmrus_us || !cnt_us)
         return 0;
     const uint64_t difference = tmrus_us > cnt_us ? tmrus_us - cnt_us : cnt_us - tmrus_us;
-    return difference <= cnt_us / SWITCH_T4A1_AGREE_DIVISOR;
+    return difference * 1000u <= cnt_us * SWITCH_T4A1_AGREE_PERMILLE;
 }

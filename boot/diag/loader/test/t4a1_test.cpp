@@ -244,25 +244,36 @@ TEST(T4a1Time, FrequencyOtherThan19200000GivesNoTime)
 
 TEST(T4a1Time, ReadCapComesFromTheCalibrationAndIsClamped)
 {
-    EXPECT_EQ(switch_t4a1_read_cap(1920, 192000, kHz), 2u * 1920 * 200);
-    EXPECT_EQ(switch_t4a1_read_cap(2, 200000, kHz), 768u);
-    EXPECT_EQ(switch_t4a1_read_cap(1, 192000, kHz), 2u * 200);
+    EXPECT_EQ(switch_t4a1_read_cap(1920, 192000, kHz), 1920u * 200);
+    EXPECT_EQ(switch_t4a1_read_cap(2, 200000, kHz), 384u);
+    EXPECT_EQ(switch_t4a1_read_cap(1, 192000, kHz), 200u);
+    EXPECT_EQ(switch_t4a1_read_cap(1430, 192000, kHz), 286000u);
     EXPECT_EQ(switch_t4a1_read_cap(1, 192000 * 100, kHz), SWITCH_T4A1_CAP_MIN);
     EXPECT_EQ(switch_t4a1_read_cap(1, 192000 * 1000, kHz), 0u);
-    EXPECT_EQ(switch_t4a1_read_cap(5000000, 192000, kHz), SWITCH_T4A1_CAP_MAX);
+    EXPECT_EQ(switch_t4a1_read_cap(SWITCH_T4A1_CALIBRATE_READS, 19200, kHz), SWITCH_T4A1_CAP_MAX);
+    EXPECT_EQ(switch_t4a1_read_cap(SWITCH_T4A1_CALIBRATE_READS, 192000, kHz), 200000u * 200);
     EXPECT_EQ(switch_t4a1_read_cap(0, 192000, kHz), 0u);
     EXPECT_EQ(switch_t4a1_read_cap(10, 0, kHz), 0u);
     EXPECT_EQ(switch_t4a1_read_cap(10, 192000, 1), 0u);
     EXPECT_EQ(switch_t4a1_read_cap(SWITCH_T4A1_CALIBRATE_READS + 1, 192000, kHz), 0u);
 }
 
-TEST(T4a1Time, ClocksAgreeWithinAQuarter)
+TEST(T4a1Time, ClocksAgreeWithinFiftyPermille)
 {
+    EXPECT_EQ(SWITCH_T4A1_AGREE_PERMILLE, 50u);
     EXPECT_TRUE(switch_t4a1_clocks_agree(500000, 500000));
-    EXPECT_TRUE(switch_t4a1_clocks_agree(375000, 500000));
-    EXPECT_TRUE(switch_t4a1_clocks_agree(625000, 500000));
-    EXPECT_FALSE(switch_t4a1_clocks_agree(374999, 500000));
-    EXPECT_FALSE(switch_t4a1_clocks_agree(625001, 500000));
+    EXPECT_TRUE(switch_t4a1_clocks_agree(475000, 500000));
+    EXPECT_TRUE(switch_t4a1_clocks_agree(525000, 500000));
+    EXPECT_FALSE(switch_t4a1_clocks_agree(474999, 500000));
+    EXPECT_FALSE(switch_t4a1_clocks_agree(525001, 500000));
+    EXPECT_TRUE(switch_t4a1_clocks_agree(9500, 10000));
+    EXPECT_FALSE(switch_t4a1_clocks_agree(9499, 10000));
+    EXPECT_TRUE(switch_t4a1_clocks_agree(10500, 10000));
+    EXPECT_FALSE(switch_t4a1_clocks_agree(10501, 10000));
+    EXPECT_TRUE(switch_t4a1_clocks_agree(100000, 100001));
+    EXPECT_FALSE(switch_t4a1_clocks_agree(375000, 500000));
+    EXPECT_FALSE(switch_t4a1_clocks_agree(625000, 500000));
+    EXPECT_FALSE(switch_t4a1_clocks_agree(UINT64_MAX, 500000));
     EXPECT_FALSE(switch_t4a1_clocks_agree(0, 500000));
     EXPECT_FALSE(switch_t4a1_clocks_agree(500000, 0));
 }
@@ -344,9 +355,15 @@ TEST(T4a1Clocks, EveryRefusalHappensBeforeAnyWrite)
         EXPECT_EQ(r.stop, SWITCH_T4A1_TIME_MISMATCH) << percent;
         EXPECT_TRUE(f.writes.empty()) << percent;
     }
-    {
-        Fake f; f.tmrus_percent = 80;
-        EXPECT_EQ(run(f).stop, 0);
+    for (unsigned percent : {94u, 106u}) {
+        Fake f; f.tmrus_percent = percent;
+        const auto r = run(f);
+        EXPECT_EQ(r.stop, SWITCH_T4A1_TIME_MISMATCH) << percent;
+        EXPECT_TRUE(f.writes.empty()) << percent;
+    }
+    for (unsigned percent : {96u, 100u, 104u}) {
+        Fake f; f.tmrus_percent = percent;
+        EXPECT_EQ(run(f).stop, 0) << percent;
     }
 }
 
@@ -359,6 +376,7 @@ TEST(T4a1Clocks, ACounterThatNeverReachesTheWindowEndsTheCalibration)
     EXPECT_EQ(r.stop, SWITCH_T4A1_CLOCK);
     EXPECT_TRUE(f.writes.empty());
     EXPECT_LE(r.reads, SWITCH_T4A1_CALIBRATE_READS + 2);
+    EXPECT_GE(r.reads, SWITCH_T4A1_CALIBRATE_READS);
 }
 
 TEST(T4a1Precheck, AnyNonZeroWordStopsBeforeTheFirstWrite)
@@ -409,6 +427,7 @@ TEST(T4a1Wait, AFrozenTmrusEndsAtTheDeadlineAndTheStopRuns)
 {
     Fake f;
     f.tmrus_mode = Tmrus::FrozenAfterStart;
+    f.read_ticks_after_start = 120;
     const auto r = run(f);
     EXPECT_EQ(r.stop, SWITCH_T4A1_WAIT);
     EXPECT_LT(r.wait_reads, r.read_cap);
@@ -425,6 +444,35 @@ TEST(T4a1Wait, TheReadCapEndsAWaitThatTheClockCannotBound)
     EXPECT_EQ(r.stop, SWITCH_T4A1_WAIT);
     EXPECT_EQ(r.wait_reads, r.read_cap);
     expect_stopped(f, r);
+}
+
+TEST(T4a1Wait, AReadRateThatDriftsAwayFromTheCalibrationIsToleratedUpToAboutThreeTimesFaster)
+{
+    for (uint64_t ticks : {100u, 90u, 60u, 40u, 34u}) {
+        Fake f;
+        f.read_ticks_after_start = ticks;
+        const auto r = run(f);
+        EXPECT_EQ(r.stop, 0) << ticks;
+        EXPECT_LT(r.wait_reads, r.read_cap) << ticks;
+    }
+    for (uint64_t ticks : {200u, 400u}) {
+        Fake f;
+        f.read_ticks_after_start = ticks;
+        EXPECT_EQ(run(f).stop, 0) << ticks;
+    }
+}
+
+TEST(T4a1Wait, AReadRateMoreThanFourTimesFasterEndsTheWaitEarlyAndStopsTheTimer)
+{
+    for (uint64_t ticks : {20u, 10u, 5u}) {
+        Fake f;
+        f.read_ticks_after_start = ticks;
+        const auto r = run(f);
+        EXPECT_EQ(r.stop, SWITCH_T4A1_WAIT) << ticks;
+        EXPECT_EQ(r.wait_reads, r.read_cap) << ticks;
+        EXPECT_LT(r.interval_cnt_us, 2000000u) << ticks;
+        expect_stopped(f, r);
+    }
 }
 
 TEST(T4a1Wait, ATmrusThatRunsBackwardsEndsTheWaitAsAClockFault)
