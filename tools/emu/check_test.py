@@ -3,6 +3,8 @@
 import contextlib
 import io
 import re
+import shutil
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -53,6 +55,45 @@ class FilesystemImageTest(unittest.TestCase):
             ):
                 check.main()
             self.assertEqual(prepare.call_args.args[0].sd, 'none')
+
+
+class PointsRunTest(unittest.TestCase):
+    def finish(self, watch_log, panic, quiet=0, early=0, ready=False):
+        run = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, run, ignore_errors=True)
+        watch = check.Watch(run, None, lambda _: None, observe=True)
+        watch.log, watch.quiet = watch_log, quiet
+        watch.evidence.readable, watch.evidence.early_stage, watch.evidence.vm_ready = True, early, ready
+        args = mock.Mock(board='erista', compare=None)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = check.finish_points(args, run, watch, panic)
+        return code, out.getvalue(), run
+
+    def test_points_run_needs_no_filesystem_image(self):
+        with (
+            mock.patch.object(check.sys, 'argv', ['check', '--kind=ios17', '--until=points', '--board=erista', '--sd=none']),
+            mock.patch.object(check.boot, 'prepare', side_effect=RuntimeError('prepared')) as prepare,
+            self.assertRaisesRegex(RuntimeError, 'prepared'),
+        ):
+            check.main()
+        self.assertEqual(prepare.call_args.args[0].board, 'erista')
+
+    def test_the_root_wait_panic_is_the_expected_end(self):
+        code, out, run = self.finish([], 'panic(cpu 0): Failed to mount root device', early=21, ready=True)
+        self.assertEqual(code, 0)
+        self.assertIn('Failed to mount root device', out)
+        self.assertTrue((run / 'points.json').exists())
+
+    def test_any_other_panic_fails_and_names_the_missed_points(self):
+        code, out, _ = self.finish([], 'panic(cpu 0): data abort', early=21)
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r'vm-return|arm_vm_init')
+        self.assertIn('missing', out)
+
+    def test_quiet_and_timeout_are_told_apart(self):
+        self.assertEqual(self.finish([], None, quiet=check.QUIET_POLLS)[0], 3)
+        self.assertEqual(self.finish([], None)[0], 2)
 
 
 class LaunchdMilestoneTest(unittest.TestCase):

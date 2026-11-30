@@ -11,7 +11,10 @@ from tools.emu import boot
 
 OUTPUT_BASE = '/fake/output_base'
 EXECUTION_ROOT = '/fake/output_base/execroot/_main'
-FILES = {'//:boot': 'bazel-out/cfg/bin/boot/ios', '//kernel:prelinked': 'bazel-out/cfg/bin/kernel/kernel.macho'}
+FILES = {
+    '//:boot': 'bazel-out/cfg/bin/boot/ios',
+    '//boot:erista_package': 'bazel-out/cfg/bin/boot/erista-ios',
+    '//kernel:prelinked': 'bazel-out/cfg/bin/kernel/kernel.macho'}
 LABEL = re.compile(r'^//[\w/.-]*:[\w/.-]+$')
 
 
@@ -62,6 +65,29 @@ class BuildPackageTest(unittest.TestCase):
         for kind in boot.KINDS:
             boot.build_package(kind, [])
         self.assertEqual(len(self.bazel.calls), 4 * len(boot.KINDS))
+
+    def test_the_default_board_is_the_oled(self):
+        boot.build_package('ios17', [])
+        self.assertEqual(self.bazel.calls[0][1][-2:], ['//:boot', '//kernel:prelinked'])
+
+    def test_the_erista_board_builds_its_own_package_and_nothing_else_changes(self):
+        package, kernel = boot.build_package('ios17', ['--//kernel:early_trace=true'], 'erista')
+        self.assertEqual(package, Path(EXECUTION_ROOT) / FILES['//boot:erista_package'])
+        self.assertEqual(kernel, Path(EXECUTION_ROOT) / FILES['//kernel:prelinked'])
+        self.assertEqual(self.bazel.calls[0][1][-2:], ['//boot:erista_package', '//kernel:prelinked'])
+        for verb, rest in self.bazel.calls:
+            self.assertIn('--//ipsw:kind=21H461', rest, verb)
+            self.assertIn('--//kernel:early_trace=true', rest, verb)
+
+    def test_a_flag_that_boots_an_erista_console_is_refused_for_every_board(self):
+        for board in boot.BOARDS:
+            with self.subTest(board=board), self.assertRaises(SystemExit):
+                boot.build_package('ios17', ['--//boot:erista_boot_run=true'], board)
+        self.assertEqual(self.bazel.calls, [])
+
+    def test_the_boards_use_the_real_board_table_targets(self):
+        self.assertEqual(boot.BOARDS, {'oled': '//:boot', 'erista': '//boot:erista_package'})
+        self.assertNotIn('first_xnu', ' '.join(boot.BOARDS.values()))
 
 
 if __name__ == '__main__':

@@ -51,6 +51,11 @@ def _read(monitor: Monitor, cpu: int, address: int, size: int) -> bytes:
         return Path(f.name).read_bytes()
 
 
+def read_virtual(monitor: Monitor, cpu: int, address: int, size: int) -> bytes:
+    """Read kernel memory through a core's page tables (see kernel_cpu)."""
+    return _read(monitor, cpu, address, size)
+
+
 def header(fields: bytes) -> tuple[int, int, int] | None:
     """Return a msgbuf header's (size, write offset, ring address), or None when these 24 bytes are not one."""
     magic, size, write, _, ring = struct.unpack('<iiiiQ', fields)

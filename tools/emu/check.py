@@ -15,7 +15,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from tools.emu import boot, gpucheck, msgbuf, report
+from tools.emu import boot, gpucheck, msgbuf, points, report
 from tools.emu.monitor import Monitor
 
 MILESTONES = {
@@ -54,6 +54,8 @@ class Watch:
     log: list[str] = field(default_factory=list)
     ring: msgbuf.Ring | None = None
     quiet: int = 0
+    evidence: points.Evidence = field(default_factory=points.Evidence)
+    observe: bool = False
 
     def __call__(self, monitor: Monitor) -> bool:
         text = self.run / 'panic-text.raw'
@@ -67,6 +69,8 @@ class Watch:
             self.ring, self.log = ring, sorted(set(self.log).union(report.kernel_log(ring.data)))
         if not self.log and msgbuf.kernel_cpu(registers) is not None:
             self.quiet += 1
+        if self.observe:
+            self.evidence.add(self.log, self.panic, points.read_records(monitor, self.kernel, registers))
         self.reached = self.reach(self.log)
         self.failed = self.fail(self.log)
         return bool(self.panic or self.reached or self.failed or self.quiet >= QUIET_POLLS)
@@ -77,10 +81,28 @@ class Watch:
         return f'{self.ring.describe()}, no log line in them'
 
 
+def finish_points(args: argparse.Namespace, run: Path, watch: Watch, panic: str | None) -> int:
+    """Print the ten points; exit 0 when the run ended at the root wait (the expected panic) or a found root."""
+    watch.evidence.add(watch.log, panic, points.Records())
+    status = points.judge(args.board, watch.evidence)
+    points.save(run, args.board, status, panic)
+    print(points.table(args.board, status))
+    if panic:
+        print(f'panic: {panic}')
+    if args.compare:
+        print(*points.compare(points.load(args.compare), points.load(run / 'points.json')), sep='\n')
+    if points.reached(status['root']):
+        return 0
+    if panic:
+        return 1
+    return 3 if watch.quiet >= QUIET_POLLS else 2
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     boot.add_arguments(parser)
-    parser.add_argument('--until', choices=sorted([*MILESTONES, 'gpu']), default='launchd')
+    parser.add_argument('--until', choices=sorted([*MILESTONES, 'gpu', 'points']), default='launchd')
+    parser.add_argument('--compare', type=Path, help='points: the points.json of an --board oled run of the same kind')
     parser.add_argument('--timeout', type=float, default=600, help='wall seconds before giving up')
     args = parser.parse_args()
     if args.until in ('root', 'launchd', 'early-boot'):
@@ -94,6 +116,8 @@ def main() -> int:
     run, inputs = boot.prepare(args)
     if args.until == 'gpu':
         watch = Watch(run, inputs.kernel, gpucheck.reached, gpucheck.failure)
+    elif args.until == 'points':
+        watch = Watch(run, inputs.kernel, first_match(points.ROOT_LINE), observe=True)
     else:
         watch = Watch(run, inputs.kernel, first_match(re.compile(MILESTONES[args.until])))
     started = time.monotonic()
@@ -103,6 +127,8 @@ def main() -> int:
     if args.until == 'gpu' and not watch.failed:
         watch.failed = gpucheck.failure((run / 'kernel.log').read_text().splitlines())
     panic = watch.panic or report.panic_text((run / 'ramoops.raw').read_bytes())
+    if args.until == 'points':
+        return finish_points(args, run, watch, panic)
     if panic:
         print(f'PANIC after {wall:.0f} s wall ({run}):\n{panic}')
         return 1

@@ -23,6 +23,11 @@ from tools.emu.monitor import Monitor, socket_path
 from tools.install import stages
 
 KINDS = {'ios17': '21H461', 'ios27': '24B119'}
+# The package each board's mode boots. Both run on the same OLED-shaped machine; `erista` swaps in the Erista's ADT, DTB
+# and one core, and keeps the real board table, so the package is still refused by an Erista console (boot 0).
+BOARDS = {'oled': '//:boot', 'erista': '//boot:erista_package'}
+# A flag that would let an Erista console boot: never part of an emulator build.
+REFUSED_FLAGS = ('erista_boot_run',)
 WATCH_SECONDS = 3
 
 
@@ -45,15 +50,19 @@ def bazel(base: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
-def build_package(kind: str, flags: list[str]) -> tuple[Path, Path]:
-    """Build //:boot for the kind; return it and the prelinked kernel it carries (its symbols find the live log)."""
+def build_package(kind: str, flags: list[str], board: str = 'oled') -> tuple[Path, Path]:
+    """Build the board's package for the kind; return it and the prelinked kernel (its symbols find the live log)."""
+    refused = [flag for flag in flags if any(name in flag for name in REFUSED_FLAGS)]
+    if refused:
+        sys.exit(f'{refused[0]}: the emulator never builds a package an Erista console would boot')
+    target = BOARDS[board]
     base = output_base()
     options = [f'--//ipsw:kind={KINDS[kind]}', *flags]
     # The kernel is a top-level target too: Bazel takes only those out of the disk cache, so with //:boot alone a cache
     # hit leaves no kernel file at the path cquery names. A Mac on the remote host downloads nothing by default.
-    bazel(base, 'build', *options, '--remote_download_toplevel', '//:boot', '//kernel:prelinked')
+    bazel(base, 'build', *options, '--remote_download_toplevel', target, '//kernel:prelinked')
     root = Path(bazel(base, 'info', *options, 'execution_root'))
-    package, kernel = (bazel(base, 'cquery', *options, '--output=files', t) for t in ('//:boot', '//kernel:prelinked'))
+    package, kernel = (bazel(base, 'cquery', *options, '--output=files', t) for t in (target, '//kernel:prelinked'))
     return root / package, root / kernel
 
 
@@ -131,12 +140,13 @@ def run_machine(
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument('--kind', choices=sorted(KINDS), required=True)
+    parser.add_argument('--board', choices=sorted(BOARDS), default='oled', help='oled (default) or erista: its ADT')
     parser.add_argument('--sd', help="IOS27.SII.001, a raw stage image (populated.img) or none (default: //:image's)")
     parser.add_argument('--bootargs', help='switchroot/ios/bootargs.txt for this run, e.g. -v')
     parser.add_argument('--out', type=Path, help='the run directory (default out/emu/<kind>-<time>)')
     parser.add_argument('--package', type=Path, help='a //:boot output to boot instead of building one')
     parser.add_argument('--kernel', type=Path, help="--package's prelinked kernel, for the live kernel log")
-    parser.add_argument('--bazel-flag', action='append', default=[], help='a flag for the //:boot build')
+    parser.add_argument('--bazel-flag', action='append', default=[], help="a flag for the board's package build")
     parser.add_argument('--qemu', type=Path, help='this qemu-system-aarch64 instead of the cached build')
     parser.add_argument('--mttcg', action='store_true', help='one host thread per core, guest time from the clock')
 
@@ -146,10 +156,11 @@ def prepare(args: argparse.Namespace) -> tuple[Path, machine.Inputs]:
     if args.package:
         package, kernel = args.package.resolve(), args.kernel
     else:
-        package, kernel = build_package(args.kind, args.bazel_flag)
+        package, kernel = build_package(args.kind, args.bazel_flag, args.board)
     binary = args.qemu.resolve() if args.qemu else qemu.ensure()
     run = (args.out or workspace() / 'out/emu' / f'{args.kind}-{time.strftime("%Y%m%d-%H%M%S")}').resolve()
     run.mkdir(parents=True, exist_ok=True)
+    (run / 'board.txt').write_text(f'{args.board}\n')
     image = None if args.sd == 'none' else Path(args.sd) if args.sd else default_image(args.kind)
     card = sdcard.card_for_run(image, run, card_files(package, run, args.bootargs))
     inputs = machine.Inputs(

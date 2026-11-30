@@ -27,6 +27,40 @@ kills the channel for), or a run in which the GPU executed no method or the scru
 (`--sd none`) and takes about 10 s of wall time. If the kernel runs for 10 polls and no log line comes out, `check`
 stops with exit 3 and prints what the reader found: no msgbuf header, or one whose ring is still empty.
 
+### Erista ADT mode
+
+```sh
+bazel run //tools/emu:check -- --kind=ios17 --board=erista --until points --sd none \
+  --bazel-flag=--//kernel:early_trace=true
+bazel run //tools/emu:check -- --kind=ios17 --board=oled --until points --sd none --bazel-flag=--//kernel:early_trace=true
+bazel run //tools/emu:check -- --kind=ios17 --board=erista --until points --sd none --compare out/emu/<oled run>/points.json
+```
+
+`--board=erista` boots `//boot:erista_package` (the Erista's ADT and DTB, one core) on the same OLED-shaped machine. The
+board table is untouched, so the loader and the kernel still see an OLED console: the kernel finds the Erista's
+compatible string and the loader's `oled` word disagreeing and, by `SwitchBoardKernel.h`, runs as the unknown board, which
+has no features (read from the code, not yet observed). That matches the Erista's feature mask (0) but is not the Erista
+row being resolved. The row needs HIDREV major 1 in the model
+and `boot` 1, which this mode does not do; the emulator refuses `erista_boot_run`. The default board is `oled`.
+
+`--until points` does not stop at a milestone. It prints ten separate points and ends at the root wait panic
+(`Failed to mount root device`, expected without a root partition), a found root, another panic or `--timeout`. The
+panic comes after 30 s of guest time, which the instruction-counted clock makes slow, so give it a long `--timeout`.
+
+| Point | Evidence |
+| --- | --- |
+| `adt`, `entry` | the board of the run; the kernel's records or log |
+| `stage21` | `switch_early_record[1]` is 21 (a trace kernel with symbols) |
+| `vm-return` | `switch_diag_record.ready`, set right after `arm_vm_init` returns |
+| `platform`, `startup`, `iokit`, `bsd` | the last `switch_diag_stage` string, ordered by `points.STAGE_ORDER`; a later string implies the earlier points |
+| `sd` | a `SwitchSD:` log line |
+| `root` | the root wait panic or `BSD root:` |
+
+Each point is `direct`, `implied`, `unobservable` (the record could not be read) or `missing`. `--compare` takes the
+`points.json` of an `--board=oled` run with the same kind, card and flags and names each miss as the ADT's (the OLED run
+reaches it) or common (neither does: the emulator or the kernel). A run proves what the kernel does with the Erista's
+ADT. It does not show how a Cortex-A57 or the Erista's SoC behave.
+
 `--kind` builds `//:boot` with `--//ipsw:kind` in the output base `bazel run` itself uses. `--bazel-flag` passes flags
 to that build (for example `--bazel-flag=--config=agent`). `--package DIR` boots an existing `//:boot` output instead,
 and `--kernel` names its prelinked kernel, whose `_msgbufp` locates the live log. A release kernel has no `_msgbufp`, so

@@ -23,15 +23,23 @@ The three early milestones are separate. Each can fail alone, and passing one sa
 
 | Milestone | Passes when | Device state |
 | --- | --- | --- |
-| M1: stage 21 | Trace kernel marks 1 to 21 drawn, then `XNU VM INITIALIZED` | never run |
-| M2: return from `arm_vm_init` | The kernel continues past `switch_diag_vm_done` into `PE_init_platform(TRUE)` and `machine_startup` (the timed stop is removed) | never run |
+| M1: stage 21 | The trace kernel records stage 21 (`switch_early_record[1]`, marks 1 to 21 drawn). `arm_vm_init` may not have returned yet | never run |
+| M2: return from `arm_vm_init` | `arm_vm_init` returned (`switch_diag_record.ready`, text `XNU VM INITIALIZED`), then `PE_init_platform(TRUE)` and `machine_startup` ran with no planned stop | never run |
 | M3: IOKit init onward | `PE_init_iokit`, `bsd_init` and IOKit matching run; with no root partition the expected end is the 30 s root wait and a `Failed to mount root device` panic | never run |
 | M4: root mounted | `vfs_mountroot` succeeds on the SD card | never run |
 | M5: launchd alive | First user process stays up | never run |
 | M6: pixels | Anything beyond the text console is drawn by iPadOS | never run |
 | M7: SpringBoard | Home screen visible | never run |
 
-M1 is a stop by firmware call (`switch_stop_after_vm`, `PSCI SYSTEM_RESET`, built and host checked only). M2 is the first run with no planned stop. The interrupt controller is absent from the Erista ADT, so `pe_arm_map_interrupt_controller` finds nothing and `pe_arm_init_timer` is skipped (inferred harmless, `ERISTA_XNU_EARLY_INIT.md`). M3 is the first code that depends on interrupts.
+Stage 21 is set before `arm_vm_init` returns (`switch_diag_vm_stage21`), so M1 says nothing about M2. With `switch_stop_after_vm` the first run ends by firmware call (`PSCI SYSTEM_RESET`, built and host checked only) right after M2's first half; the run with no planned stop is the rest of M2. The interrupt controller is absent from the Erista ADT, so `pe_arm_map_interrupt_controller` finds nothing and `pe_arm_init_timer` is skipped (inferred harmless, `ERISTA_XNU_EARLY_INIT.md`). M3 is the first code that depends on interrupts.
+
+## Emulator check of M1 to M3 (host verified only)
+
+`tools/emu` can boot the Erista package (`--board=erista`, `//boot:erista_package`: Erista ADT, one core, real board table) on its OLED-shaped machine and report ten separate points with `--until points`: ADT given, kernel entry, stage 21, return from `arm_vm_init`, `PE_init_platform(TRUE)`, `machine_startup`, IOKit initialisation, `bsd_init`, SD driver started, root wait panic. See `tools/emu/README.md`. Status at this commit: implemented and unit tested (`points_test`, `boot_test`, `check_test`, `emu_isolation_test`, run on the session's Python); not built and not run under Bazel or the emulator.
+
+What a pass would show: the kernel's behaviour with the Erista ADT and no feature bits. What it would not show: anything about a Cortex-A57, the Erista's SoC, HIDREV major 1, MAX77621 or the panel. Because the machine reports an OLED, the kernel sees the loader's `oled` word and the ADT's Erista compatible string disagree and, by `SwitchBoardKernel.h`, runs as the unknown board (features 0). That is read from the code, not observed. Resolving the real Erista row in the emulator needs HIDREV major 1 in the model and the first-XNU board table (`erista_boot_run`), which the emulator refuses; that stays a separate, unapproved step.
+
+Feature gate to the SD driver (read from `SwitchRootBoot.c`): with feature mask 0 the board thread starts only the watchdog. The SD block driver is not in that table and publishes from `switch_root_boot_prepare` after IOBSD, so it is not blocked by the mask. It writes MAX77620 LDO2 over I2C5 itself, so it does not need `SWITCH_FEATURE_PMIC` either. Whether the card initialises on the Erista's SDMMC1 under XNU is unknown. The emulator run only shows the driver starting against the emulated controller.
 
 ## Stages
 

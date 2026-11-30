@@ -38,6 +38,7 @@ py_library(
         "machine.py",
         "monitor.py",
         "msgbuf.py",
+        "points.py",
         "qemu.py",
         "qtest.py",
         "report.py",
@@ -120,6 +121,24 @@ py_test(
     srcs = ["dc_test.py"],
     tags = ["requires-darwin"],
     deps = [":emu_lib"],
+)
+
+py_test(
+    name = "points_test",
+    srcs = ["points_test.py"],
+    deps = [":emu_lib"],
+)
+
+# The emulator's Erista mode (README.md) leaves the board table, the package rules and the Erista package as they were.
+py_test(
+    name = "emu_isolation_test",
+    srcs = ["emu_isolation_test.py"],
+    data = [
+        "boot.py",
+        "//boot:build_file",
+        "//boot:defs.bzl",
+        "//kits/SwitchBoard:SwitchBoard.h",
+    ],
 )
 
 py_test(
