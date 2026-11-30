@@ -130,7 +130,7 @@ The cause is not found. What the dump and the code establish:
 
 - The line is not lost. STATUS has the awaited bit, the controller raised it, and the distributor had INTID 46 pending, enabled, targeted at CPU 0 and first in HPPIR (`0x2e`). The GIC did not signal it to CPU 0: the CPU interface was running at `0xa0`, the same priority as every SPI (`kSpiPriority`), and GICv2 signals only a strictly higher priority than the running priority. "Pending 1 then 0" is most likely the driver masking the line after the wait ended (`SIGNAL_ENABLE` 0), since `dispatch` and `filter` stayed 0; not checked.
 - Something on CPU 0 has been acknowledged at priority `0xa0` and not ended, or the model reports a running priority nobody holds. `ArmCpu`'s acknowledge loop ends every acknowledge once with its own value (host test `EveryAcknowledgeIsEndedOnceWithItsOwnValue`), so a leak would have to come from outside that loop, or the cause is in the model.
-- `fired 0` is not "the first SD command of the run". The saved log shows the kernel initialising twice (about 0.3 s and about 21.2 s), the first boot read the SD card and recognised APFS, and the panic belongs to the second boot. `fired 0` counts that boot only. The earlier reading is withdrawn.
+- `fired 0` is not "the first SD command of the run". The saved log shows the kernel initialising twice (about 0.3 s and about 21.2 s), the first boot read the SD card and recognised APFS, and the panic belongs to the second boot. `fired 0` counts that boot only. The earlier reading is withdrawn. See the 2026-12-01 result below.
 - APR 0 with RPR `0xa0` is not a contradiction by itself: the driver reads GICC_APR (0xd0) only. In a GIC with security extensions a non-secure interrupt may be recorded in GICC_NSAPR (0xe0) instead (from memory of QEMU's `arm_gic.c`, to check in its source on the Mac), which no dump read until now.
 - The OLED run takes the same SD path on CPU 0 at the same priority and passes, so the code path works there. Differences to separate: one core in the ADT against four; the unknown board with feature mask 0 against the OLED row with its drivers (the OLED boot takes other SPIs first); the Erista ADT's interrupt nodes.
 - Board reports: the kernel has two readers. `switch_board_current` (feature gating) needs the loader word, the registers and the compatible string to agree, and on the OLED-shaped model with the Erista ADT they do not, so it is the unknown board with no features. `switch_board_by_compatible` (`cpu.c` cache idle) reads only the compatible string and gives the Erista row. Earlier reports used "unknown board" for the first and "Erista row" for the second; both hold, for different readers. Neither is a Cortex-A57 result.
@@ -180,6 +180,58 @@ grep -n "running_priority\|gic_drop_prio\|nsapr\|gic_activate_irq" ~/Library/Cac
 ```
 
 Then rebuild and rerun the Erista check (`--until userspace`); the panic line now carries the added fields.
+
+### Mac result: the second start is a WDT4 system reset (2026-12-01)
+
+Measured on the Mac, Erista ADT run, OLED-shaped model:
+
+| Time (guest s) | Event |
+| --- | --- |
+| 0.292912 | first `Darwin Kernel Version` |
+| 0.848961 | APFS boot device recognised |
+| 9.102436 | userspace watchdog off (sensors absent) |
+| 9.170037 | WDT4 heartbeat armed |
+| 21.209350 | second `Darwin Kernel Version` (two in the log) |
+| after it | `SDMMC1 interrupt lost` panic |
+
+`qemu-guest.log` line 60: `tegra.wdt: Requesting a system reset.` The OLED log has no `SwitchWatchdog` or `SwitchHeartbeat` line. So the "second initialisation" is a QEMU system reset requested by the WDT model, and `fired 0` is the second boot's count. The first boot was healthy through APFS recognition.
+
+Analysis from the repository (the QEMU model source could not be fetched here, see the commands below):
+
+1. When the model requests a reset is not known yet. The delay from arm to reset is 12.04 s, the length of WDT4's first expiry (48 ticks of 250 ms). The driver's contract is an interrupt at the first expiry and a reset at the fourth (48 s), from Linux `tegra_wdt.c`. A model that resets at the first expiry, or that has no expiry counter, disagrees with that contract. Not shown until the model is read.
+2. Why the beats did not prevent it is open. The beat thread restarts WDT4 every 4 to 6 s (4 s plus 2 s leeway). Three candidates: the thread never ran (the only core was powered down in C7 and its TMR10 wake did not arrive, a freeze that the heartbeat is meant to catch); the model ignores the START command as a restart; a beat ran and found WDT4 not programmed (that logs `SwitchHeartbeat: a beat found WDT4 not running`).
+3. Why only the Erista run shows it is the order of events, not the board. `NativeSwitchWatchdog::connectedGated` arms the heartbeat in debug kernels on watchdogd's first connect. With the SENSORS feature absent (features 0) the first open turns monitoring off at once, which is the 9.10 s line, and arms the heartbeat 0.07 s later. With SENSORS present (OLED) the first open waits up to 180 s for thermalmonitord to read every sensor, so the OLED run (about 30 s of hold) most likely never reached the arm. Prediction to test: an OLED run held long enough to pass the sensor wait arms the heartbeat too and meets the same model.
+4. Dependencies: heartbeat arm needs `DEVELOPMENT || DEBUG` and watchdogd's connect (not a feature bit, not the board). The beat needs a runnable kernel thread, hence a core that wakes from C7 (ArmCpuIdle, per-core TMR10 to 13, `wake` through the flow controller, one core in the ADT). The unknown-board and features 0 state only decides how early the arm happens. Release builds carry none of it.
+
+What this does and does not explain: it explains the restart. The SDMMC1 panic on the second boot is still unexplained. Candidates: model state that a system reset does not clear (guest RAM stays; the SD, GIC or LIC models may keep state; PMC scratch), or the second boot meeting the heartbeat's own WDT4 state. Discriminator without a kernel change: reset the OLED run once with the monitor (`system_reset`) after early boot and see whether its second boot panics on SDMMC1. If it does, the reset path is the cause and the Erista ADT is innocent.
+
+Fix design (not implemented, waiting for approval). All options stay out of kernel and driver code:
+
+- A. Patch the QEMU WDT model (`tools/emu/patches/0033-tegra-wdt-expiry-count.patch`) so that expiry 1 raises the interrupt, expiry 4 requests the reset and START clears the count. This matches the TRM contract the driver was written to. Chosen only if the model source shows it deviates.
+- B. If the model already follows the contract, the cause is the missing beats: then the fix is in the emulator's C7 wake for one core (a patch beside 0004), after the logs below name the lost wake.
+- C. Add `--reset-at SECONDS` to `tools/emu/check.py`, which sends `system_reset` to the monitor. Tooling only, used for the discriminator above.
+- Not proposed: disabling the heartbeat for the emulator run in kernel code, a longer WDT period in real code, or panic handling changes.
+
+Read the model and the saved run on the Mac (read only):
+
+```sh
+S=~/Library/Caches/switch-ios/tegra-qemu/src
+git -C $S log -1 --format=%H
+grep -rn "Requesting a system reset" $S/hw
+F=$(grep -rln "Requesting a system reset" $S/hw | head -1); wc -l $F
+grep -n "expir\|count\|SYSRESET\|PMCRESET\|INT_EN\|COMMAND\|UNLOCK\|ptimer_\|system_reset" $F
+R=$(ls -dt out/emu/ios17-erista-* | head -1)
+awk -F']' '{s=substr($1,2)+0; if (s>=9.0 && s<=21.3) print}' $R/kernel.log
+grep -n "C7 core power-down\|SwitchHeartbeat\|SwitchWatchdog" $R/kernel.log
+sed -n 50,70p $R/qemu-guest.log
+```
+
+OLED with the sensor wait passed (the check for item 3):
+
+```sh
+bazel run //tools/emu:check -- --kind=ios17 --board=oled --until userspace --hold 240 --sd <image>
+grep -n "SwitchWatchdog\|SwitchHeartbeat" $(ls -dt out/emu/ios17-oled-* | head -1)/kernel.log
+```
 
 ## Stages
 
