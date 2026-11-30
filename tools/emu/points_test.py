@@ -12,10 +12,11 @@ def judged(board='erista', *, early=0, ready=False, stages=(), log=(), panic=Non
 
 
 class PointsTest(unittest.TestCase):
-    def test_ten_points_in_the_requested_order(self):
+    def test_points_in_the_requested_order(self):
         self.assertEqual(
             [p.name for p in points.POINTS],
-            ['adt', 'entry', 'stage21', 'vm-return', 'platform', 'startup', 'iokit', 'bsd', 'sd', 'root', 'root-found', 'launchd'],
+            ['adt', 'entry', 'stage21', 'vm-return', 'platform', 'startup', 'iokit', 'bsd', 'sd', 'root', 'root-found',
+             'exec', 'launchd', 'shared-cache', 'early-boot', 'stable'],
         )
 
     def test_stage_21_is_not_the_return_from_arm_vm_init(self):
@@ -92,6 +93,59 @@ class PointsTest(unittest.TestCase):
         self.assertLess(points.STAGE_ORDER.index('PE_init_iokit'), points.IOKIT_AT)
 
 
+EARLY = '[     4.129727] [Subsystem: launchd] [Event: boot] Early boot complete. Continuing system boot.'
+SHARED = '[     2.5] shared_region: 0x1 [1(launchd)] check_np(0x1) vm_shared_region_start_address() returned 0x1'
+
+
+class UserspaceTest(unittest.TestCase):
+    def test_each_launchd_point_is_judged_on_its_own_line(self):
+        status = judged(log=[SHARED])
+        self.assertEqual(status['shared-cache'], points.DIRECT)
+        self.assertEqual(status['early-boot'], points.MISSING)
+        self.assertEqual(judged(log=[EARLY])['early-boot'], points.DIRECT)
+        self.assertEqual(judged(log=[EARLY])['shared-cache'], points.IMPLIED)
+
+    def test_exec_line_is_the_kernels_attempt_not_launchd_running(self):
+        status = judged(log=['[    28.386237] load_init_program: attempting to load /sbin/launchd'])
+        self.assertEqual(status['exec'], points.DIRECT)
+        self.assertEqual(status['launchd'], points.MISSING)
+
+    def test_stable_needs_the_hold_and_no_pid_1_exit(self):
+        def stable(held, log, panic=None):
+            evidence = points.Evidence(readable=True, held=held)
+            evidence.log, evidence.panic = log, panic
+            return points.judge('erista', evidence)['stable']
+
+        self.assertEqual(stable(True, [EARLY]), points.DIRECT)
+        self.assertEqual(stable(False, [EARLY]), points.MISSING)
+        self.assertEqual(stable(True, [EARLY, '[ 5.0] pid 1 exited -- exit reason namespace 6']), points.MISSING)
+        self.assertEqual(stable(True, [EARLY], 'panic(cpu 0): x'), points.MISSING)
+
+    def test_settled_counts_guest_seconds_from_early_boot(self):
+        log = [EARLY, '[    20.000000] x']
+        self.assertFalse(points.settled(log, 30))
+        self.assertTrue(points.settled([*log, '[    40.000000] y'], 30))
+        self.assertFalse(points.settled(['[ 99.0] y'], 1))
+        exact = '[     4.000000] [Subsystem: launchd] [Event: boot] Early boot complete.'
+        self.assertTrue(points.settled([exact, '[    34.000000] z'], 30))
+        self.assertFalse(points.settled([exact, '[    33.999999] z'], 30))
+
+    def test_userspace_lists_processes_exits_and_repeated_names(self):
+        log = [
+            SHARED,
+            '[ 3.0] apfs_log_op_with_proc:3290: disk1s2 mounting volume Data, requested by: mount_apfs (pid 34); parent: launchd (pid 1)',
+            '[ 4.0] mounting requested by: init (pid 1)',
+            '[ 5.0] pid 60 exited -- exit reason namespace 11 subcode 0x1',
+            *[f'[ 6.0] shared_region: 0x1 [{p}(notifyd)] x' for p in (70, 71, 72)],
+        ]
+        found = points.userspace(log)
+        self.assertEqual(sorted(found['processes']), ['launchd', 'mount_apfs', 'notifyd'])
+        self.assertEqual(found['restart_suspects'], ['notifyd'])
+        self.assertEqual(len(found['exits']), 1)
+        self.assertFalse(found['pid1_exit'])
+        self.assertTrue(points.userspace(['[ 1.0] pid 1 exited -- x'])['pid1_exit'])
+
+
 class CompareTest(unittest.TestCase):
     def run_of(self, board, **kw):
         return {'board': board, 'points': judged(board, **kw), 'panic': None}
@@ -115,11 +169,30 @@ class CompareTest(unittest.TestCase):
         self.assertNotIn('adt ', text)
 
 
+class ConditionsTest(unittest.TestCase):
+    def doc(self, board, **conditions):
+        return {'board': board, 'points': judged(board), 'conditions': conditions, 'userspace': {'processes': {}}}
+
+    def test_runs_with_different_cards_or_flags_are_called_out(self):
+        text = '\n'.join(points.compare(self.doc('oled', image='A', hold=30), self.doc('erista', image='B', hold=30)))
+        self.assertIn('CONDITIONS DIFFER (image)', text)
+
+    def test_matching_conditions_say_nothing(self):
+        text = '\n'.join(points.compare(self.doc('oled', image='A'), self.doc('erista', image='A')))
+        self.assertNotIn('CONDITIONS', text)
+
+    def test_processes_only_one_board_started_are_listed(self):
+        oled, erista = self.doc('oled'), self.doc('erista')
+        oled['userspace'] = {'processes': {'wifid': [40], 'launchd': [1]}}
+        erista['userspace'] = {'processes': {'launchd': [1]}}
+        self.assertIn('only in the OLED run: wifid', '\n'.join(points.compare(oled, erista)))
+
+
 class TableTest(unittest.TestCase):
     def test_table_says_the_machine_is_not_an_erista(self):
         text = points.table('erista', judged())
         self.assertIn('not an Erista, not a Cortex-A57', text)
-        self.assertEqual(len(text.splitlines()), 13)
+        self.assertEqual(len(text.splitlines()), len(points.POINTS) + 1)
 
 
 if __name__ == '__main__':

@@ -27,7 +27,7 @@ MILESTONES = {
     'launchd': points.LAUNCHD_LINE.pattern,
     # launchd's own System Event once its early boot tasks are done: it mapped the shared cache and ran them, which
     # the `launchd` line above, printed from launchd's first dyld calls, does not show.
-    'early-boot': r'\[Subsystem: launchd\] \[Event: boot\] Early boot complete',
+    'early-boot': points.EARLY_BOOT_LINE.pattern,
 }
 PANIC_TEXT = (report.RAMOOPS[0] + 0x180000, 0x80000)
 # Polls (3 s apart) with a core in the kernel and still no log line before check stops: a booting kernel logs from
@@ -56,6 +56,8 @@ class Watch:
     quiet: int = 0
     evidence: points.Evidence = field(default_factory=points.Evidence)
     observe: bool = False
+    hold: float = 0
+    held: bool = False
 
     def __call__(self, monitor: Monitor) -> bool:
         text = self.run / 'panic-text.raw'
@@ -73,6 +75,9 @@ class Watch:
             self.evidence.add(self.log, self.panic, points.read_records(monitor, self.kernel, registers))
         self.reached = self.reach(self.log)
         self.failed = self.fail(self.log)
+        if self.reached and self.hold and not (self.panic or self.failed):
+            self.held = points.settled(self.log, self.hold)
+            return self.held
         return bool(self.panic or self.reached or self.failed or self.quiet >= QUIET_POLLS)
 
     def unread(self) -> str:
@@ -84,28 +89,59 @@ class Watch:
 def finish_points(args: argparse.Namespace, run: Path, watch: Watch, panic: str | None) -> int:
     """Print the points. Without an image exit 0 at the root wait panic (expected); with one only a found root passes."""
     watch.evidence.add(watch.log, panic, points.Records())
+    watch.evidence.held = watch.held
     status = points.judge(args.board, watch.evidence)
-    points.save(run, args.board, status, panic)
+    points.save(run, args.board, status, panic, conditions(args), watch.log)
     print(points.table(args.board, status))
     if panic:
         print(f'panic: {panic}')
     if args.compare:
         print(*points.compare(points.load(args.compare), points.load(run / 'points.json')), sep='\n')
-    if points.reached(status['root-found' if args.sd != 'none' else 'root']):
+    if args.until == 'userspace' and args.sd != 'none':
+        found = userspace_summary(points.userspace(watch.log))
+        print(*found, sep='\n')
+        if points.reached(status['early-boot']) and status['stable'] == points.DIRECT:
+            return 0
+    elif points.reached(status['root-found' if args.sd != 'none' else 'root']):
         return 0
     if panic:
         return 1
     return 3 if watch.quiet >= QUIET_POLLS else 2
 
 
+def conditions(args: argparse.Namespace) -> dict:
+    """What two runs must share for --compare to isolate the ADT: kind, card image, build flags and hold."""
+    image = None if args.sd in (None, 'none') else Path(args.sd)
+    size = image.stat().st_size if image and image.exists() else None
+    return {
+        'kind': args.kind,
+        'image': image.name if image else None,
+        'image_bytes': size,
+        'bazel_flags': sorted(args.bazel_flag),
+        'hold': args.hold,
+    }
+
+
+def userspace_summary(found: dict) -> list[str]:
+    lines = [f'processes seen: {", ".join(found["processes"]) or "none"}']
+    if found['exits']:
+        lines += ['process exits (read each one):', *found['exits'][:8]]
+    if found['pid1_exit']:
+        lines.append('PID 1 EXITED')
+    if found['restart_suspects']:
+        lines.append(f'names under {points.RESTART_PIDS}+ pids (possible restart loop, a heuristic): {", ".join(found["restart_suspects"])}')
+    return lines
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     boot.add_arguments(parser)
-    parser.add_argument('--until', choices=sorted([*MILESTONES, 'gpu', 'points']), default='launchd')
+    parser.add_argument('--until', choices=sorted([*MILESTONES, 'gpu', 'points', 'userspace']), default='launchd')
     parser.add_argument('--compare', type=Path, help='points: the points.json of an --board oled run of the same kind')
+    parser.add_argument('--hold', type=float, default=30, help='userspace: guest seconds to keep running after Early boot complete')
     parser.add_argument('--timeout', type=float, default=600, help='wall seconds before giving up')
     args = parser.parse_args()
-    if args.until in ('root', 'launchd', 'early-boot'):
+    if args.until in ('root', 'launchd', 'early-boot', 'userspace'):
         image = None if args.sd == 'none' else boot.caller_path(args.sd) if args.sd else boot.default_image(args.kind)
         if image is None:
             parser.error(
@@ -113,7 +149,7 @@ def main() -> int:
                 f'or build //:image for {boot.KINDS[args.kind]}'
             )
         args.sd = str(image)
-    if args.until == 'points' and args.sd is None:
+    if args.until in ('points', 'userspace') and args.sd is None:
         default = boot.default_image(args.kind)
         args.sd = str(default) if default else 'none'
     if args.compare:
@@ -125,6 +161,8 @@ def main() -> int:
         watch = Watch(run, inputs.kernel, gpucheck.reached, gpucheck.failure)
     elif args.until == 'points':
         watch = Watch(run, inputs.kernel, first_match(points.LAUNCHD_LINE), observe=True)
+    elif args.until == 'userspace':
+        watch = Watch(run, inputs.kernel, first_match(points.EARLY_BOOT_LINE), first_match(points.PID1_EXIT_LINE), observe=True, hold=args.hold)
     else:
         watch = Watch(run, inputs.kernel, first_match(re.compile(MILESTONES[args.until])))
     started = time.monotonic()
@@ -134,7 +172,7 @@ def main() -> int:
     if args.until == 'gpu' and not watch.failed:
         watch.failed = gpucheck.failure((run / 'kernel.log').read_text().splitlines())
     panic = watch.panic or report.panic_text((run / 'ramoops.raw').read_bytes())
-    if args.until == 'points':
+    if args.until in ('points', 'userspace'):
         return finish_points(args, run, watch, panic)
     if panic:
         print(f'PANIC after {wall:.0f} s wall ({run}):\n{panic}')

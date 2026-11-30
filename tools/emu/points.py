@@ -82,6 +82,15 @@ BSD_AT = STAGE_ORDER.index('bsd_init entered')
 ROOT_WAIT_PANIC = 'Failed to mount root device'
 SD_LINE = re.compile(r'SwitchSD: ')
 ROOT_LINE = re.compile(r'BSD root: ')
+EXEC_LINE = re.compile(r'load_init_program: attempting to load /sbin/launchd')
+SHARED_REGION_LINE = re.compile(r'shared_region: .*\[1\(launchd\)\]')
+EARLY_BOOT_LINE = re.compile(r'\[Subsystem: launchd\] \[Event: boot\] Early boot complete')
+PID1_EXIT_LINE = re.compile(r'pid 1 exited')
+EXIT_LINE = re.compile(r'pid (\d+) exited -- exit reason')
+PROCESS_LINE = re.compile(r'\[(\d+)\(([^)]+)\)\]|requested by: (\S+) \(pid (\d+)\)')
+STAMP = re.compile(r'^\[\s*(\d+\.\d+)\]')
+# One name under this many different pids is reported as a possible restart loop. A heuristic: short jobs repeat too.
+RESTART_PIDS = 3
 # The first line that names a process other than init or kernel_task: launchd only runs after the root mounted.
 LAUNCHD_LINE = re.compile(r'\[\d+\((?!init\)|kernel_task\))[^)]+\)\]|requested by: (?!init |kernel_task )\S+ \(pid \d+\)')
 
@@ -108,6 +117,7 @@ class Evidence:
     early_stage: int = 0
     vm_ready: bool = False
     readable: bool = False
+    held: bool = False
 
     def add(self, log: Sequence[str], panic: str | None, records: Records) -> None:
         self.log, self.panic = log, panic or self.panic
@@ -142,7 +152,11 @@ POINTS = (
     Point('sd', 'SD driver started'),
     Point('root', 'root stage decided (root wait panic, or root found)'),
     Point('root-found', 'root device found by IOFindBSDRoot (APFS on the card matched)'),
+    Point('exec', 'kernel attempts to exec /sbin/launchd (M5)'),
     Point('launchd', 'root mounted: first process after init'),
+    Point('shared-cache', 'launchd mapped the dyld shared region'),
+    Point('early-boot', 'launchd: Early boot complete'),
+    Point('stable', 'no panic or pid 1 exit for the hold time after early boot'),
 )
 
 
@@ -164,7 +178,11 @@ def judge(board: str, evidence: Evidence) -> dict[str, str]:
         'sd': sd,
         'root': root,
         'root-found': any(ROOT_LINE.search(line) for line in log),
+        'exec': any(EXEC_LINE.search(line) for line in log),
         'launchd': any(LAUNCHD_LINE.search(line) for line in log),
+        'shared-cache': any(SHARED_REGION_LINE.search(line) for line in log),
+        'early-boot': any(EARLY_BOOT_LINE.search(line) for line in log),
+        'stable': evidence.held and not any(PID1_EXIT_LINE.search(line) for line in log) and not evidence.panic,
     }
     names = [p.name for p in POINTS]
     result = {}
@@ -173,6 +191,8 @@ def judge(board: str, evidence: Evidence) -> dict[str, str]:
             result[name] = DIRECT
         elif name in ('root', 'root-found'):  # a panic is no later point, so only launchd proves them
             result[name] = IMPLIED if direct['launchd'] else MISSING
+        elif name == 'stable':
+            result[name] = MISSING
         elif any(direct[later] for later in names[i + 1 :]) and name != 'adt':
             result[name] = IMPLIED
         elif not evidence.readable and name in ('stage21', 'vm-return'):
@@ -211,8 +231,38 @@ def table(board: str, status: dict[str, str]) -> str:
     return '\n'.join([f'board {board}, OLED-shaped machine (not an Erista, not a Cortex-A57):', *rows])
 
 
-def save(run: Path, board: str, status: dict[str, str], panic: str | None) -> None:
-    (run / 'points.json').write_text(json.dumps({'board': board, 'points': status, 'panic': panic}, indent=2) + '\n')
+def stamp(line: str) -> float | None:
+    match = STAMP.match(line)
+    return float(match.group(1)) if match else None
+
+
+def settled(log: Sequence[str], hold: float) -> bool:
+    """True when the log runs `hold` guest seconds past the early boot line (guest time: icount makes wall time useless)."""
+    start = next((stamp(line) for line in log if EARLY_BOOT_LINE.search(line)), None)
+    latest = max((t for t in map(stamp, log) if t is not None), default=None)
+    return start is not None and latest is not None and latest - start >= hold
+
+
+def userspace(log: Sequence[str]) -> dict:
+    """What the log shows of user space: processes by name, other processes' exits, and names that repeat."""
+    pids: dict[str, set[int]] = {}
+    for line in log:
+        for match in PROCESS_LINE.finditer(line):
+            pid, name = (match.group(1), match.group(2)) if match.group(2) else (match.group(4), match.group(3))
+            if name not in ('init', 'kernel_task'):
+                pids.setdefault(name, set()).add(int(pid))
+    exits = sorted({line.split('] ', 1)[-1] for line in log if EXIT_LINE.search(line)})
+    return {
+        'processes': {name: sorted(p) for name, p in sorted(pids.items())},
+        'exits': exits,
+        'pid1_exit': any(PID1_EXIT_LINE.search(line) for line in log),
+        'restart_suspects': sorted(name for name, p in pids.items() if len(p) >= RESTART_PIDS),
+    }
+
+
+def save(run: Path, board: str, status: dict[str, str], panic: str | None, conditions: dict | None = None, log: Sequence[str] = ()) -> None:
+    document = {'board': board, 'points': status, 'panic': panic, 'conditions': conditions or {}, 'userspace': userspace(log)}
+    (run / 'points.json').write_text(json.dumps(document, indent=2) + '\n')
 
 
 def reached(status: str) -> bool:
@@ -226,6 +276,10 @@ def compare(oled: dict, erista: dict) -> list[str]:
     so only these points, which do not depend on a feature, are compared.
     """
     lines = []
+    differing = sorted(k for k in set(oled.get('conditions', {})) | set(erista.get('conditions', {}))
+                       if oled.get('conditions', {}).get(k) != erista.get('conditions', {}).get(k))
+    if differing:
+        lines.append(f'CONDITIONS DIFFER ({", ".join(differing)}): the comparison below does not isolate the ADT')
     for p in POINTS:
         if p.name == 'adt':
             continue
@@ -237,6 +291,10 @@ def compare(oled: dict, erista: dict) -> list[str]:
             'common: neither run reaches it (emulator or kernel, not the ADT)'
         )
         lines.append(f'{p.name:<10} {verdict}')
+    a, b = set(oled.get('userspace', {}).get('processes', {})), set(erista.get('userspace', {}).get('processes', {}))
+    for label, names in (('only in the OLED run', a - b), ('only in the Erista run', b - a)):
+        if names:
+            lines.append(f'processes {label}: {", ".join(sorted(names))}')
     return lines
 
 

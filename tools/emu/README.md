@@ -61,6 +61,27 @@ With an install image (`--sd` or the one in `out/sd`) the exit code is 0 only wh
 panic then fails the run. With `--sd none` the root wait panic is the expected end and exits 0. A relative `--compare`
 path is taken from where `bazel run` was started, then from the workspace root.
 
+### User space (M5)
+
+```sh
+bazel run --config=ios17 //tools/emu:check -- --board=oled   --until userspace --sd out/sd/switchroot/ios/IOS17.SII.001 --bazel-flag=--//kernel:early_trace=true
+bazel run --config=ios17 //tools/emu:check -- --board=erista --until userspace --sd out/sd/switchroot/ios/IOS17.SII.001 --bazel-flag=--//kernel:early_trace=true --compare out/emu/<oled run>/points.json
+```
+
+`--until userspace` runs past `launchd` to `Early boot complete`, then `--hold` more guest seconds (default 30; guest
+time from the kernel log stamps, because wall time means nothing with `-icount shift=0`). Extra points: `exec` (the
+kernel's `load_init_program` line, which only says the exec was attempted), `launchd` (a process other than init or
+kernel_task appears, which is not launchd staying alive), `shared-cache` (launchd's dyld asked for the shared region),
+`early-boot` and `stable` (the hold passed with no panic and no `pid 1 exited`). The run ends at once on `pid 1 exited`.
+Exit 0 needs `early-boot` and `stable`. It also prints the processes seen, other processes' exits and names that
+appear under three or more pids (a restart loop heuristic, not a verdict), and `points.json` keeps them. `--compare`
+lists processes only one board started and warns `CONDITIONS DIFFER` when kind, card image, build flags or hold differ.
+
+The card never changes: QEMU opens it with `snapshot=on`, so writes go to a temporary overlay and the `IOS17.SII.*`
+files and the cached base stay as they were. Each run has its own directory (`out/emu/<kind>-<board>-<time>`) and its own
+FAT clone and overlay, so the OLED and Erista runs share only read-only inputs: the image, the cached base, and the
+kernel when the flags match.
+
 Each point is `direct`, `implied`, `unobservable` (the record could not be read) or `missing`. `--compare` takes the
 `points.json` of an `--board=oled` run with the same kind, card and flags and names each miss as the ADT's (the OLED run
 reaches it) or common (neither does: the emulator or the kernel). A run proves what the kernel does with the Erista's

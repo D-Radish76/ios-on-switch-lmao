@@ -155,7 +155,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument('--board', choices=sorted(BOARDS), default='oled', help='oled (default) or erista: its ADT')
     parser.add_argument('--sd', help="IOS27.SII.001, a raw stage image (populated.img) or none (default: //:image's)")
     parser.add_argument('--bootargs', help='switchroot/ios/bootargs.txt for this run, e.g. -v')
-    parser.add_argument('--out', type=Path, help='the run directory (default out/emu/<kind>-<time>)')
+    parser.add_argument('--out', type=Path, help='the run directory (default out/emu/<kind>-<board>-<time>)')
     parser.add_argument('--package', type=Path, help='a //:boot output to boot instead of building one')
     parser.add_argument('--kernel', type=Path, help="--package's prelinked kernel, for the live kernel log")
     parser.add_argument('--bazel-flag', action='append', default=[], help="a flag for the board's package build")
@@ -170,7 +170,7 @@ def prepare(args: argparse.Namespace) -> tuple[Path, machine.Inputs]:
     else:
         package, kernel = build_package(args.kind, args.bazel_flag, args.board)
     binary = caller_path(args.qemu).resolve() if args.qemu else qemu.ensure()
-    run = (caller_path(args.out) if args.out else workspace() / 'out/emu' / f'{args.kind}-{time.strftime("%Y%m%d-%H%M%S")}').resolve()
+    run = (caller_path(args.out) if args.out else workspace() / 'out/emu' / f'{args.kind}-{args.board}-{time.strftime("%Y%m%d-%H%M%S")}').resolve()
     run.mkdir(parents=True, exist_ok=True)
     (run / 'board.txt').write_text(f'{args.board}\n')
     image = None if args.sd == 'none' else caller_path(args.sd) if args.sd else default_image(args.kind)

@@ -58,13 +58,13 @@ class FilesystemImageTest(unittest.TestCase):
 
 
 class PointsRunTest(unittest.TestCase):
-    def finish(self, watch_log, panic, quiet=0, early=0, ready=False, sd='none'):
+    def finish(self, watch_log, panic, quiet=0, early=0, ready=False, sd='none', until='points', held=False):
         run = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, run, ignore_errors=True)
         watch = check.Watch(run, None, lambda _: None, observe=True)
-        watch.log, watch.quiet = watch_log, quiet
+        watch.log, watch.quiet, watch.held = watch_log, quiet, held
         watch.evidence.readable, watch.evidence.early_stage, watch.evidence.vm_ready = True, early, ready
-        args = mock.Mock(board='erista', compare=None, sd=sd)
+        args = mock.Mock(board='erista', compare=None, sd=sd, until=until, kind='ios17', bazel_flag=[], hold=30)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = check.finish_points(args, run, watch, panic)
@@ -99,6 +99,57 @@ class PointsRunTest(unittest.TestCase):
     def test_quiet_and_timeout_are_told_apart(self):
         self.assertEqual(self.finish([], None, quiet=check.QUIET_POLLS)[0], 3)
         self.assertEqual(self.finish([], None)[0], 2)
+
+
+class UserspaceRunTest(unittest.TestCase):
+    EARLY = '[     4.1] [Subsystem: launchd] [Event: boot] Early boot complete. Continuing system boot.'
+    def finish(self, log, held, panic=None):
+        return PointsRunTest.finish(self, log, panic, sd='IOS17.SII.001', until='userspace', held=held)  # noqa
+
+    def test_a_held_early_boot_passes_and_lists_the_processes(self):
+        code, out, run = self.finish([self.EARLY, '[ 3.0] shared_region: 0x1 [1(launchd)] x'], True)
+        self.assertEqual(code, 0)
+        self.assertIn('processes seen: launchd', out)
+
+    def test_early_boot_without_the_hold_does_not_pass(self):
+        self.assertNotEqual(self.finish([self.EARLY], False)[0], 0)
+
+    def test_a_panic_after_early_boot_fails(self):
+        self.assertEqual(self.finish([self.EARLY], False, 'panic(cpu 0): x')[0], 1)
+
+
+class WatchHoldTest(unittest.TestCase):
+    EARLY = '[     4.0] [Subsystem: launchd] [Event: boot] Early boot complete. Continuing system boot.'
+
+    def poll(self, watch, lines):
+        monitor = mock.Mock()
+        monitor.command.side_effect = lambda *a, **k: Path(k['filename']).write_bytes(b'')
+        monitor.human.return_value = ''
+        ring = mock.Mock(data=b'')
+        with (
+            mock.patch.object(check.msgbuf, 'read', return_value=ring),
+            mock.patch.object(check.report, 'kernel_log', return_value=lines),
+            mock.patch.object(check.report, 'panic_text', return_value=None),
+        ):
+            return watch(monitor)
+
+    def watch(self):
+        run = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, run, ignore_errors=True)
+        pid1 = check.first_match(check.points.PID1_EXIT_LINE)
+        return check.Watch(run, None, check.first_match(check.points.EARLY_BOOT_LINE), pid1, hold=30)
+
+    def test_the_watch_keeps_running_until_the_hold_has_passed(self):
+        watch = self.watch()
+        self.assertFalse(self.poll(watch, [self.EARLY, '[    20.0] x']))
+        self.assertFalse(watch.held)
+        self.assertTrue(self.poll(watch, [self.EARLY, '[    40.0] x']))
+        self.assertTrue(watch.held)
+
+    def test_pid_1_exiting_stops_the_watch_without_a_hold(self):
+        watch = self.watch()
+        self.assertTrue(self.poll(watch, [self.EARLY, '[ 5.0] pid 1 exited -- exit reason namespace 6']))
+        self.assertFalse(watch.held)
 
 
 class PointsImageTest(unittest.TestCase):

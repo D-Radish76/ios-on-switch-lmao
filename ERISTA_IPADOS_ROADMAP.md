@@ -83,6 +83,41 @@ bazel run --config=ios17 //tools/emu:check -- --board=erista --until points \
 
 With an image the run passes only when `BSD root:` appears (`root-found`); the next point, `launchd`, is the first process after init. A run that still ends at `Failed to mount root device` with the image means the card, the root match or the block driver differs, and `--compare` says whether the OLED run has the same problem.
 
+## M4 result (host verified, Mac, 2026-11-30, commit `b7920ada6`)
+
+Image: iPadOS 17.7.11 (21H461). `//:image_dry_run` passed; `//:image` built System, Data and Preboot, the overlay (79 files), passed `fsck_apfs`, packed 9915990016 bytes in three files (`IOS17.SII.001` to `.003`), minimum partition 17589 MiB.
+
+Both boards ran on that one image with `early_trace=true`. The OLED run reached 11 of 11 points and the Erista ADT run 12 of 12 (the `adt` point exists only for it). All 11 shared points were reached by both runs, including `sd`, `root`, `root-found` and `launchd`. `--compare` with an absolute path ended normally. M4 is recorded as passed on the OLED-shaped model with the Erista ADT.
+
+Limits: `launchd` means a process other than init appeared after the root mounted. It is evidence that user space started, not that launchd keeps running. Nothing here concerns the Erista's SDMMC1, DMA, a Cortex-A57 or the Erista board row (the kernel ran as the unknown board).
+
+## M5 preparation: user space and launchd (offline)
+
+Already in `tools/emu` and reused: `--until launchd` (first process other than init or kernel_task in the log), `--until early-boot` (launchd's `Early boot complete` System Event, after it mapped the shared cache and ran its boot tasks), the msgbuf reader, the panic record and the points table. Added: `--until userspace` (see `tools/emu/README.md`): the points `exec`, `shared-cache`, `early-boot`, `stable`; pid 1 exit as an immediate failure; the processes seen, other exits and a restart heuristic; a `--hold` in guest seconds; comparison conditions in `points.json`.
+
+What the checks cannot see: whether launchd's jobs keep running past the hold, which services are expected (no list is invented here: the OLED run's process list is the baseline, and `--compare` shows what the Erista ADT run lacks), and anything in the Apple userland that logs nothing to the kernel buffer.
+
+Effect of features 0 and the unknown board on user space, read from the code:
+
+- `AKSDeviceKey` derives the AppleKeyStore device key from the fuse chip ID and panics if it is implausible. It needs no SE2; the SE2 probe is a development build read only check. Both boards take the same path.
+- The watchdog skips the sensor wait when SENSORS is off, so thermal monitoring is off at once. `SwitchPMIC` skips thermal, wireless and the RTC mark with their bits off.
+- Features off means those drivers are absent. Daemons that wait for them (Wi-Fi, Bluetooth, sensors, buttons, GPU) may wait or fail, and the process list difference shows it. Nothing in the early boot path is known to depend on a feature.
+- The kernel resolves `nintendo,icosa` to the Erista row by compatible string, so `cpu.c`'s cache idle check sees an Erista row with no features, even though the loader word and registers say OLED.
+
+Independence of the two runs (QEMU `snapshot=on` plus per-run directories, now named `<kind>-<board>-<time>`): the image is not written, and the runs share only read-only inputs. Check it on the Mac by hashing the three `IOS17.SII.*` files before and after (`shasum -a 256 out/sd/switchroot/ios/IOS17.SII.00*`). Runs are comparable only with the same kind, image, build flags and hold; `--compare` warns when they are not.
+
+Mac commands:
+
+```sh
+shasum -a 256 out/sd/switchroot/ios/IOS17.SII.00* > /tmp/sii-before.txt
+bazel run --config=ios17 //tools/emu:check -- --board=oled --until userspace \
+  --sd out/sd/switchroot/ios/IOS17.SII.001 --bazel-flag=--//kernel:early_trace=true --timeout 1800
+bazel run --config=ios17 //tools/emu:check -- --board=erista --until userspace \
+  --sd out/sd/switchroot/ios/IOS17.SII.001 --bazel-flag=--//kernel:early_trace=true --timeout 1800 \
+  --compare out/emu/<oled run>/points.json
+shasum -a 256 out/sd/switchroot/ios/IOS17.SII.00* | diff - /tmp/sii-before.txt && echo image unchanged
+```
+
 ## Stages
 
 Order follows the owner's priority list. "Reusable" means shared with the OLED build unchanged.
