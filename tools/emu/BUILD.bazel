@@ -123,6 +123,19 @@ py_test(
     deps = [":emu_lib"],
 )
 
+# tegra.wdt and tegra.timer from the source tree of the shared emulator build (a Mac without one skips it), compiled
+# against stubs: the WDT's expiries against what the kernel's heartbeat and Linux's tegra_wdt.c program.
+py_test(
+    name = "wdtmodel_test",
+    srcs = ["wdtmodel/wdtmodel_test.py"],
+    data = glob(["wdtmodel/harness.c", "wdtmodel/stubs/**"]) + glob(["patches/0033-*.patch"]),
+    tags = [
+        "local",
+        "requires-darwin",
+    ],
+    deps = [":emu_lib"],
+)
+
 py_test(
     name = "points_test",
     srcs = ["points_test.py"],

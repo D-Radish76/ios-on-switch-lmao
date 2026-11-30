@@ -182,3 +182,9 @@ A boot that gets further here is a hint. A panic here is a lead to check on the 
 
 `patches/*.patch` change GPL-2.0-or-later QEMU files and are under that licence. The build copies QEMU's COPYING
 files next to the binary.
+
+`0033` makes a WDT expiry PERIOD periods of its source timer, counted from START, as the kernel's heartbeat and Linux's
+`tegra_wdt.c` program it. Before it every timer period was an expiry and START did not stop the next one, so a WDT
+reset came about 0.25 s after START whatever the beats. `wdtmodel/wdtmodel_test.py` compiles the model from the build's
+source tree against stubs and checks the expiry times (`TEGRA_QEMU_SRC` names another tree). A kernel panic now resets
+through WDT0 after its `seconds`, not 0.25 s later.

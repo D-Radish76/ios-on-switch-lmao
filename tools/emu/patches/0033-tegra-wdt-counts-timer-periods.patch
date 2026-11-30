@@ -1,0 +1,87 @@
+diff --git a/hw/arm/tegra2/ppsb/timer/timer.c b/hw/arm/tegra2/ppsb/timer/timer.c
+--- a/hw/arm/tegra2/ppsb/timer/timer.c
++++ b/hw/arm/tegra2/ppsb/timer/timer.c
+@@ -73,8 +73,7 @@
+     for (size_t i=0; i<ARRAY_SIZE(tegra_wdt_devs); i++) {
+         tegra_wdt *wdt = tegra_wdt_devs[i];
+         if (wdt && wdt->status.enabled && wdt->config.timer_source == s->id) {
+-            ptimer_set_limit(s->ptimer, wdt->config.period ? wdt->config.period : 0xFF, 1);
+-            tegra_wdt_alarm(wdt);
++            tegra_wdt_timer_expired(wdt);
+         }
+     }
+ }
+diff --git a/hw/arm/tegra2/ppsb/timer/wdt.c b/hw/arm/tegra2/ppsb/timer/wdt.c
+--- a/hw/arm/tegra2/ppsb/timer/wdt.c
++++ b/hw/arm/tegra2/ppsb/timer/wdt.c
+@@ -64,6 +64,7 @@
+         VMSTATE_UINT32(command.reg32, tegra_wdt),
+         VMSTATE_UINT32(unlock_pattern.reg32, tegra_wdt),
+         VMSTATE_INT32(expiration_count, tegra_wdt),
++        VMSTATE_UINT32(timer_expirations, tegra_wdt),
+         VMSTATE_END_OF_LIST()
+     }
+ };
+@@ -80,6 +81,22 @@
+     return timer;
+ }
+ 
++/*
++ * One WDT expiry is PERIOD expirations of the source timer counted from START (TRM; Linux tegra_wdt.c programs the
++ * timer at a quarter of the timeout with PERIOD 1). The timer keeps its own PTV period.
++ */
++void tegra_wdt_timer_expired(void *opaque)
++{
++    tegra_wdt *s = opaque;
++
++    if (++s->timer_expirations < (s->config.period ? s->config.period : 0xFF)) {
++        return;
++    }
++
++    s->timer_expirations = 0;
++    tegra_wdt_alarm(s);
++}
++
+ void tegra_wdt_alarm(void *opaque)
+ {
+     tegra_wdt *s = opaque;
+@@ -208,7 +225,14 @@
+         s->command.reg32 = value;
+         if (s->command.start_counter) { // enable counter
+             s->status.enabled = 1;
+-            s->expiration_count = -1;
++            s->expiration_count = 0;
++            s->timer_expirations = 0;
++            if (s->status.interrupt_status) {
++                TRACE_IRQ_LOWER(s->iomem.addr, s->irq);
++            }
++            if (s->status.fiq_status) {
++                TRACE_IRQ_LOWER(s->iomem.addr, s->fiq);
++            }
+             s->status.interrupt_status = 0;
+             s->status.fiq_status = 0;
+ 
+@@ -241,7 +265,8 @@
+     s->status.reg32 = STATUS_RESET;
+     s->command.reg32 = COMMAND_RESET;
+     s->unlock_pattern.reg32 = UNLOCK_PATTERN_RESET;
+-    s->expiration_count = -1;
++    s->expiration_count = 0;
++    s->timer_expirations = 0;
+ }
+ 
+ static const MemoryRegionOps tegra_wdt_mem_ops = {
+diff --git a/hw/arm/tegra2/ppsb/timer/wdt.h b/hw/arm/tegra2/ppsb/timer/wdt.h
+--- a/hw/arm/tegra2/ppsb/timer/wdt.h
++++ b/hw/arm/tegra2/ppsb/timer/wdt.h
+@@ -90,8 +90,10 @@
+     qemu_irq irq;
+     qemu_irq fiq;
+     int expiration_count;
++    unsigned timer_expirations;
+ } tegra_wdt;
+ 
+ void tegra_wdt_alarm(void *opaque);
++void tegra_wdt_timer_expired(void *opaque);
+ 
+ #endif // TEGRA_WDT_H

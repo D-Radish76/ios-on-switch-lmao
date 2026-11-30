@@ -233,6 +233,34 @@ bazel run //tools/emu:check -- --kind=ios17 --board=oled --until userspace --hol
 grep -n "SwitchWatchdog\|SwitchHeartbeat" $(ls -dt out/emu/ios17-oled-* | head -1)/kernel.log
 ```
 
+### WDT model source read, fix 0033 (2026-12-01, host verified only)
+
+Source: tegra_qemu `1e835d58`, `hw/arm/tegra2/ppsb/timer/{wdt,timer}.[ch]` (the Mac's copy, patches through 0032). Findings:
+
+- `tegra_timer_alarm` runs for every period of the source timer and calls `ptimer_set_limit(period, 1)` before `tegra_wdt_alarm`. The timer's own period becomes PERIOD microseconds after its first expiry, and each timer period counts as one WDT expiry.
+- START sets `expiration_count = -1` and clears the status bits, but nothing makes the next expiry wait. START neither restarts a count nor lowers the interrupt line.
+- Consequence for the heartbeat (TMR6 250 ms, PERIOD 48): the first TMR6 expiry after START, 0.25 s later, starts the four-step sequence and the system reset follows within a millisecond. Beats do not help. The model resets whatever the kernel does. The driver's contract is an interrupt at 11.75 to 12 s and a reset at 47.75 to 48 s, from Linux `tegra_wdt.c` (timer at a quarter of the timeout, PERIOD 1).
+- Linux's own use (TMR5 5 s, PERIOD 1) resets at 5 s in the model, not at 20 s.
+- Not explained by the source alone: the measured 12 s between the arm line (9.17 s) and the second banner (21.21 s). The model resets about 0.25 s after START, at about 9.42 s on that clock. Either the boot chain after a reset takes about 11.8 s of guest time before the new kernel prints its banner, or the stamp base is not the kernel's own. The last stamp of the first boot in `kernel.log` decides it: near 9.4 s means the model reset, near 21 s would mean it did not (command below).
+- The timer's reset handler does not stop its ptimer. After a system reset the source timer keeps running and raises its line in the next boot. This is recorded, not fixed here.
+
+Patch `tools/emu/patches/0033-tegra-wdt-counts-timer-periods.patch`: the WDT counts PERIOD expirations of its source timer from START (`tegra_wdt_timer_expired`), START starts the count at expiry 1 (status 1, as the reset value of the status field implies), and START lowers a raised interrupt or FIQ line. The `ptimer_set_limit` call is gone. Untouched: `pcr_read` suppression, the expiry actions, the timer's own behaviour. One assumption: expiry numbering. The model counted from -1, so the interrupt would have come at the second expiry; the driver contract and the 1-based status field say the first.
+
+Host test `tools/emu/wdtmodel/wdtmodel_test.py` (real model files against stubs and a virtual clock; the ptimer stub follows QEMU's reload rules and is not QEMU). Before: 10 contract misses (heartbeat reset 0.2502 s with and without beats, Linux-like reset at 5 s). After: interrupt 12.0 s, reset 48.0 s, no reset with 4 s beats, START lowers the line, plain timer unchanged (10 raises in 1 s). Four mutants of the patch (no count reset at START, 0-based numbering, off-by-one period compare, no line lowering) fail the test.
+
+What changes for the run: the first boot should now go past 21 s. If the beat thread still does not run, the interrupt at about 12 s reaches `switch_heartbeat_interrupt` and a `SwitchHeartbeat` panic names the class, which would be a real finding about one-core C7 wake. The SDMMC1 panic of the second boot is not shown to be related to the reset, and may disappear with it.
+
+Mac, after merging:
+
+```sh
+bazel run //tools/emu:build
+bazel test //tools/emu:wdtmodel_test
+R=$(ls -dt out/emu/ios17-erista-* | head -1)
+awk -F']' '{s=substr($1,2)+0; if (s>=9.0 && s<=21.3) print}' $R/kernel.log | tail -5
+bazel run //tools/emu:check -- --kind=ios17 --board=erista --until userspace --hold 60 --sd <image>
+bazel run //tools/emu:check -- --kind=ios17 --board=oled --until userspace --hold 240 --sd <image>
+```
+
 ## Stages
 
 Order follows the owner's priority list. "Reusable" means shared with the OLED build unchanged.
