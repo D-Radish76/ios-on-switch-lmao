@@ -130,10 +130,38 @@ The cause is not found. What the dump and the code establish:
 
 - The line is not lost. STATUS has the awaited bit, the controller raised it, and the distributor had INTID 46 pending, enabled, targeted at CPU 0 and first in HPPIR (`0x2e`). The GIC did not signal it to CPU 0: the CPU interface was running at `0xa0`, the same priority as every SPI (`kSpiPriority`), and GICv2 signals only a strictly higher priority than the running priority. "Pending 1 then 0" is most likely the driver masking the line after the wait ended (`SIGNAL_ENABLE` 0), since `dispatch` and `filter` stayed 0; not checked.
 - Something on CPU 0 has been acknowledged at priority `0xa0` and not ended, or the model reports a running priority nobody holds. `ArmCpu`'s acknowledge loop ends every acknowledge once with its own value (host test `EveryAcknowledgeIsEndedOnceWithItsOwnValue`), so a leak would have to come from outside that loop, or the cause is in the model.
-- `fired 0` says INTID 46 was never delivered in this boot. All SD commands wait on this interrupt, so this is probably the first SD command, and the stuck running priority existed before it. Not checked: the earlier log.
+- `fired 0` is not "the first SD command of the run". The saved log shows the kernel initialising twice (about 0.3 s and about 21.2 s), the first boot read the SD card and recognised APFS, and the panic belongs to the second boot. `fired 0` counts that boot only. The earlier reading is withdrawn.
 - APR 0 with RPR `0xa0` is not a contradiction by itself: the driver reads GICC_APR (0xd0) only. In a GIC with security extensions a non-secure interrupt may be recorded in GICC_NSAPR (0xe0) instead (from memory of QEMU's `arm_gic.c`, to check in its source on the Mac), which no dump read until now.
 - The OLED run takes the same SD path on CPU 0 at the same priority and passes, so the code path works there. Differences to separate: one core in the ADT against four; the unknown board with feature mask 0 against the OLED row with its drivers (the OLED boot takes other SPIs first); the Erista ADT's interrupt nodes.
 - Board reports: the kernel has two readers. `switch_board_current` (feature gating) needs the loader word, the registers and the compatible string to agree, and on the OLED-shaped model with the Erista ADT they do not, so it is the unknown board with no features. `switch_board_by_compatible` (`cpu.c` cache idle) reads only the compatible string and gives the Erista row. Earlier reports used "unknown board" for the first and "Erista row" for the second; both hold, for different readers. Neither is a Cortex-A57 result.
+
+### Two initialisations in the saved Erista log (17:23 JST)
+
+Read from source, not yet from the run directory:
+
+- A second start is a restart, not a resume. "SwitchSD: host version", "card identification skipped" and "SwitchDisplay: vsync from the DC A vblank interrupt" are printed once from the drivers' start paths (`NativeSwitchBlock.cpp`, `NativeLegacyDisplay.cpp`), and `pe_arm_map_interrupt_controller` runs at platform init. A core waking from C7 does not run them.
+- The kernel stamps keep counting (21.2 s). Whether a QEMU system reset re-bases them is not known, so the stamps alone do not separate a reset from a kernel re-entry.
+- `kernel.log` is the union of the live message buffer and the lines polled during the run, sorted by stamp and deduplicated on stamp plus text (`report.summarize`, `report.kernel_log`). Lines of the first boot survive only because they were polled. A log artifact is possible for a missing line, not for a second `host version` line at a different stamp.
+- The heartbeat arms from `NativeSwitchWatchdog::connectedGated` when watchdogd connects, in `DEVELOPMENT || DEBUG` kernels only, and not behind a feature bit, so features 0 does not stop it. A release kernel never arms it. The arming line sits in the `off_` branch, which is what a boot without monitoring prints.
+- 9.17 s plus the first WDT4 expiry (11.75 to 12 s) is 21.17 to 21.2 s, the stamp of the second `pe_arm_init_interrupts`. This agrees with the heartbeat's own contract (interrupt at the first expiry, warm reset at the fourth) only if the model resets at the first expiry or the beat thread stopped beating. Neither is shown.
+- The panic poll (`Watch`) stops the run at the first panic text it sees. A heartbeat panic in the first boot would have ended the run there, so the first boot most likely ended without a panic record.
+- WDT4 interrupt handling: `switch_heartbeat_interrupt` returns if the status has no interrupt bit, clears it with START when the core state is healthy, and panics otherwise. The filter returns false, so the action is never queued. ACK and EOI are `ArmCpu`'s, the same loop every interrupt takes.
+
+What this changes: the question is no longer why the first SD command hangs. It is why the first boot ends at about 21 s, and what state the second boot inherits. The SD controller and GIC models are reset by a QEMU system reset, so a stuck RPR in the second boot would need state that survives it (guest RAM, PMC scratch, the model's reset handler), or the second start is a re-entry without a reset. WDT is a lead, not a cause.
+
+Mac commands to settle it (read only, saved run):
+
+```sh
+R=$(ls -dt out/emu/ios17-erista-* | head -1)
+grep -n "pe_arm_init_interrupts\|Darwin Kernel\|SwitchWatchdog\|SwitchHeartbeat\|SwitchSD: host\|panic" $R/kernel.log
+grep -c "Darwin Kernel Version" $R/kernel.log
+grep -n -i "reset\|watchdog\|wdt\|guest error\|unimplemented" $R/qemu-guest.log | head -40
+O=$(ls -dt out/emu/ios17-oled-* | head -1)
+grep -n "SwitchWatchdog\|SwitchHeartbeat" $O/kernel.log
+grep -n -i "wdt\|reset" ~/Library/Caches/switch-ios/tegra-qemu/src/hw/timer/tegra*.c | head -40
+```
+
+If the Erista log has the heartbeat line and the OLED log has none, the heartbeat explains the difference between the boards. If both have it, the beat thread or the WDT4 model differs on one core. Either answer is about the emulator run first; a real Erista with a debug kernel and no heartbeat hold would hit the same arm path.
 
 Open candidates, none yet shown: (1) an interrupt on CPU 0 acknowledged and not ended before SD starts (kernel); (2) the model's running priority or the NS and secure APR bookkeeping after an EOI (emulator); (3) a state of the 1-core boot such as the self-IPI each `ArmCpu` sends at start (`signalCPU(this)`). No fix, timeout change or polling switch was made.
 
