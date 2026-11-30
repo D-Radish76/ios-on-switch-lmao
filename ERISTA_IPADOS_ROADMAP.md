@@ -41,6 +41,48 @@ What a pass would show: the kernel's behaviour with the Erista ADT and no featur
 
 Feature gate to the SD driver (read from `SwitchRootBoot.c`): with feature mask 0 the board thread starts only the watchdog. The SD block driver is not in that table and publishes from `switch_root_boot_prepare` after IOBSD, so it is not blocked by the mask. It writes MAX77620 LDO2 over I2C5 itself, so it does not need `SWITCH_FEATURE_PMIC` either. Whether the card initialises on the Erista's SDMMC1 under XNU is unknown. The emulator run only shows the driver starting against the emulated controller.
 
+## Emulator results for M1 to M3 (host verified, Mac, 2026-11-30)
+
+Run on the owner's Mac against commit `5a3454746`: iOS 17, `early_trace=true`, `--sd none`, tegra_qemu `dce9c1a8`, OLED package and Erista package. The emulator tests (5 of 5) and the board and package tests (4 of 4) passed, the 14 diagnostic hashes matched, and both packages built.
+
+| Point | OLED | Erista ADT | Milestone |
+| --- | --- | --- | --- |
+| ADT given | missing | direct | |
+| kernel entry | direct | direct | |
+| stage 21 | direct | direct | M1 (direct) |
+| return from `arm_vm_init` | implied | implied | M2 (indirect) |
+| `PE_init_platform`, `machine_startup` | implied | implied | M2 (indirect) |
+| IOKit init, `bsd_init` | implied | implied | M3 (indirect) |
+| SD driver | direct | direct | |
+| root | direct | direct | |
+
+Both boards ended on the same panic, `Failed to mount root device @IOKitBSDInit.cpp:1021`, the expected root wait. "Implied" means a later point proves it; the kernel's own record for those points was not read. Why is not known yet (the symbol may not be exported, or the sample missed it). This shows what the kernel does with the Erista ADT on an OLED-shaped model. It is not evidence about the Erista or a Cortex-A57, and it is not the Erista board row (the kernel ran as the unknown board).
+
+## M4 preparation: APFS root mount (offline)
+
+What exists, all shared by both boards:
+
+- The image: `bazel run --config=ios17 //:image` writes `out/sd/switchroot/ios/IOS17.SII.001` (macOS only: IPSW download, `hdiutil`, `fsck_apfs`; `//:image_dry_run` prints the plan). The emulator maps that file onto the card's APFS partition without copying (`tools/emu/sdcard.py`), so the Erista run needs no second image.
+- Root selection: the ADT's `/chosen/root-matching` names the System volume UUID. `adt_edit.with_root_volume` writes it from the kind's pins in the same package step for the OLED and the Erista package. The driver's `kRootUUID` is `SWITCH_OS_VOLUME_UUID` from the same pins. Both Erista and OLED ADT profiles are `storage_probe, root_boot, full_ram`.
+- Order in the kernel: `switch_boot_autoconf_done`, then `switch_root_boot_prepare` publishes `NativeSwitchBlock` after IOBSD (publishing earlier deadlocks with APFS). `switch_boot_load_apfs` loads `com.apple.filesystems.apfs`. `IOFindBSDRoot` matches the volume, `vfs_mountroot` mounts it read only, and `switch_boot_root_authorized` accepts the missing Apple personalization only for that device.
+- Features: the SD driver, APFS load and root authorisation are not in the feature table, so mask 0 does not block the mount. The board thread starts only the watchdog. This is read from the code; nothing has mounted a root with the Erista ADT yet.
+
+Differences for the Erista that remain open on a real console: HIDREV major 1 skips the UHS path, the CMD49 pair is written regardless, DMA through `TegraSMMU` on a T210 is unmeasured, and the card layout must satisfy the loader's SD reference (rows 16 and 18 of `ERISTA_NATIVE_PORT_PLAN.md`). None of these can be shown by the emulator.
+
+Mac commands (nothing here touches a device or a physical card):
+
+```sh
+bazel run --config=ios17 //:image_dry_run
+bazel run --config=ios17 //:image
+bazel run --config=ios17 //tools/emu:check -- --board=oled --until points \
+  --sd out/sd/switchroot/ios/IOS17.SII.001 --bazel-flag=--//kernel:early_trace=true
+bazel run --config=ios17 //tools/emu:check -- --board=erista --until points \
+  --sd out/sd/switchroot/ios/IOS17.SII.001 --bazel-flag=--//kernel:early_trace=true \
+  --compare out/emu/<oled run>/points.json
+```
+
+With an image the run passes only when `BSD root:` appears (`root-found`); the next point, `launchd`, is the first process after init. A run that still ends at `Failed to mount root device` with the image means the card, the root match or the block driver differs, and `--compare` says whether the OLED run has the same problem.
+
 ## Stages
 
 Order follows the owner's priority list. "Reusable" means shared with the OLED build unchanged.

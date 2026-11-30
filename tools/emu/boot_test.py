@@ -3,6 +3,8 @@
 import os
 import re
 import subprocess
+import shutil
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -88,6 +90,33 @@ class BuildPackageTest(unittest.TestCase):
     def test_the_boards_use_the_real_board_table_targets(self):
         self.assertEqual(boot.BOARDS, {'oled': '//:boot', 'erista': '//boot:erista_package'})
         self.assertNotIn('first_xnu', ' '.join(boot.BOARDS.values()))
+
+
+class CallerPathTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        (self.root / 'caller').mkdir()
+        (self.root / 'work').mkdir()
+        env = {'BUILD_WORKING_DIRECTORY': str(self.root / 'caller'), 'BUILD_WORKSPACE_DIRECTORY': str(self.root / 'work')}
+        patcher = mock.patch.dict(boot.os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_relative_path_is_taken_from_where_bazel_run_was_started(self):
+        (self.root / 'caller' / 'points.json').write_text('{}')
+        self.assertEqual(boot.caller_path('points.json'), self.root / 'caller' / 'points.json')
+
+    def test_a_path_only_under_the_workspace_root_is_found_there(self):
+        (self.root / 'work' / 'out').mkdir()
+        (self.root / 'work' / 'out' / 'points.json').write_text('{}')
+        self.assertEqual(boot.caller_path('out/points.json'), self.root / 'work' / 'out' / 'points.json')
+
+    def test_a_new_path_is_made_under_the_caller(self):
+        self.assertEqual(boot.caller_path('out/new'), self.root / 'caller' / 'out' / 'new')
+
+    def test_an_absolute_path_is_unchanged(self):
+        self.assertEqual(boot.caller_path('/x/y'), Path('/x/y'))
 
 
 if __name__ == '__main__':

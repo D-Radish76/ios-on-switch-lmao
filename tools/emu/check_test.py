@@ -58,13 +58,13 @@ class FilesystemImageTest(unittest.TestCase):
 
 
 class PointsRunTest(unittest.TestCase):
-    def finish(self, watch_log, panic, quiet=0, early=0, ready=False):
+    def finish(self, watch_log, panic, quiet=0, early=0, ready=False, sd='none'):
         run = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, run, ignore_errors=True)
         watch = check.Watch(run, None, lambda _: None, observe=True)
         watch.log, watch.quiet = watch_log, quiet
         watch.evidence.readable, watch.evidence.early_stage, watch.evidence.vm_ready = True, early, ready
-        args = mock.Mock(board='erista', compare=None)
+        args = mock.Mock(board='erista', compare=None, sd=sd)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = check.finish_points(args, run, watch, panic)
@@ -85,6 +85,11 @@ class PointsRunTest(unittest.TestCase):
         self.assertIn('Failed to mount root device', out)
         self.assertTrue((run / 'points.json').exists())
 
+    def test_with_an_image_the_root_wait_panic_is_a_failure_and_a_found_root_passes(self):
+        wait = 'panic(cpu 0): Failed to mount root device'
+        self.assertEqual(self.finish([], wait, sd='IOS17.SII.001')[0], 1)
+        self.assertEqual(self.finish(['BSD root: disk0s1, major 1, minor 2'], None, sd='IOS17.SII.001')[0], 0)
+
     def test_any_other_panic_fails_and_names_the_missed_points(self):
         code, out, _ = self.finish([], 'panic(cpu 0): data abort', early=21)
         self.assertEqual(code, 1)
@@ -94,6 +99,57 @@ class PointsRunTest(unittest.TestCase):
     def test_quiet_and_timeout_are_told_apart(self):
         self.assertEqual(self.finish([], None, quiet=check.QUIET_POLLS)[0], 3)
         self.assertEqual(self.finish([], None)[0], 2)
+
+
+class PointsImageTest(unittest.TestCase):
+    def sd_after(self, default):
+        with (
+            mock.patch.object(check.sys, 'argv', ['check', '--kind=ios17', '--until=points']),
+            mock.patch.object(check.boot, 'default_image', return_value=default),
+            mock.patch.object(check.boot, 'prepare', side_effect=RuntimeError('prepared')) as prepare,
+            self.assertRaisesRegex(RuntimeError, 'prepared'),
+        ):
+            check.main()
+        return prepare.call_args.args[0].sd
+
+    def test_points_uses_the_default_image_so_the_exit_code_judges_the_root(self):
+        self.assertEqual(self.sd_after(Path('/fixture/IOS17.SII.001')), '/fixture/IOS17.SII.001')
+
+    def test_points_without_any_image_runs_on_an_empty_card(self):
+        self.assertEqual(self.sd_after(None), 'none')
+
+
+class CompareArgumentTest(unittest.TestCase):
+    def main_with(self, compare, working, workspace):
+        env = {'BUILD_WORKING_DIRECTORY': str(working), 'BUILD_WORKSPACE_DIRECTORY': str(workspace)}
+        argv = ['check', '--kind=ios17', '--until=points', '--sd=none', f'--compare={compare}']
+        with (
+            mock.patch.dict(check.boot.os.environ, env),
+            mock.patch.object(check.sys, 'argv', argv),
+            mock.patch.object(check.boot, 'prepare', side_effect=RuntimeError('prepared')) as prepare,
+        ):
+            try:
+                check.main()
+            except RuntimeError:
+                pass
+            return prepare
+
+    def test_a_relative_compare_path_is_resolved_before_the_run(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        (root / 'ws' / 'out').mkdir(parents=True)
+        (root / 'ws' / 'out' / 'points.json').write_text('{}')
+        (root / 'runfiles').mkdir()
+        prepare = self.main_with('out/points.json', root / 'runfiles', root / 'ws')
+        self.assertEqual(prepare.call_args.args[0].compare, root / 'ws' / 'out' / 'points.json')
+
+    def test_a_missing_compare_file_stops_before_the_long_run(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        with contextlib.redirect_stderr(io.StringIO()) as error, self.assertRaises(SystemExit) as raised:
+            self.main_with('nothing.json', root, root)
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn('does not exist', error.getvalue())
 
 
 class LaunchdMilestoneTest(unittest.TestCase):

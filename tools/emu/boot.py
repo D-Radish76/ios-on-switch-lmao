@@ -35,6 +35,18 @@ def workspace() -> Path:
     return Path(os.environ.get('BUILD_WORKSPACE_DIRECTORY', os.getcwd()))
 
 
+def caller_path(path: Path | str) -> Path:
+    """Resolve a command-line path where the person typed it: `bazel run` starts in the runfiles tree, and sets
+    BUILD_WORKING_DIRECTORY to the directory it was run from. A relative path that exists only under the workspace root
+    (out/emu/... as the README writes it) is taken from there."""
+    path = Path(path)
+    if path.is_absolute():
+        return path
+    caller = Path(os.environ.get('BUILD_WORKING_DIRECTORY', os.getcwd()))
+    candidates = [caller / path, workspace() / path]
+    return next((c for c in candidates if c.exists()), candidates[0])
+
+
 def output_base() -> Path:
     runfiles = os.environ.get('RUNFILES_DIR') or os.path.abspath(sys.argv[0])
     if '/execroot/' not in runfiles:
@@ -154,14 +166,14 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 def prepare(args: argparse.Namespace) -> tuple[Path, machine.Inputs]:
     """Build or take the boot package, get the emulator, make the run directory and its card."""
     if args.package:
-        package, kernel = args.package.resolve(), args.kernel
+        package, kernel = caller_path(args.package).resolve(), caller_path(args.kernel) if args.kernel else None
     else:
         package, kernel = build_package(args.kind, args.bazel_flag, args.board)
-    binary = args.qemu.resolve() if args.qemu else qemu.ensure()
-    run = (args.out or workspace() / 'out/emu' / f'{args.kind}-{time.strftime("%Y%m%d-%H%M%S")}').resolve()
+    binary = caller_path(args.qemu).resolve() if args.qemu else qemu.ensure()
+    run = (caller_path(args.out) if args.out else workspace() / 'out/emu' / f'{args.kind}-{time.strftime("%Y%m%d-%H%M%S")}').resolve()
     run.mkdir(parents=True, exist_ok=True)
     (run / 'board.txt').write_text(f'{args.board}\n')
-    image = None if args.sd == 'none' else Path(args.sd) if args.sd else default_image(args.kind)
+    image = None if args.sd == 'none' else caller_path(args.sd) if args.sd else default_image(args.kind)
     card = sdcard.card_for_run(image, run, card_files(package, run, args.bootargs))
     inputs = machine.Inputs(
         qemu=binary,

@@ -43,7 +43,7 @@ has no features (read from the code, not yet observed). That matches the Erista'
 row being resolved. The row needs HIDREV major 1 in the model
 and `boot` 1, which this mode does not do; the emulator refuses `erista_boot_run`. The default board is `oled`.
 
-`--until points` does not stop at a milestone. It prints ten separate points and ends at the root wait panic
+`--until points` does not stop at a milestone. It prints twelve separate points (the last two only mean something with an install image) and ends at the root wait panic
 (`Failed to mount root device`, expected without a root partition), a found root, another panic or `--timeout`. The
 panic comes after 30 s of guest time, which the instruction-counted clock makes slow, so give it a long `--timeout`.
 
@@ -55,6 +55,11 @@ panic comes after 30 s of guest time, which the instruction-counted clock makes 
 | `platform`, `startup`, `iokit`, `bsd` | the last `switch_diag_stage` string, ordered by `points.STAGE_ORDER`; a later string implies the earlier points |
 | `sd` | a `SwitchSD:` log line |
 | `root` | the root wait panic or `BSD root:` |
+| `root-found`, `launchd` | with an install image: `BSD root:` and the first process after init |
+
+With an install image (`--sd` or the one in `out/sd`) the exit code is 0 only when the root was found; the root wait
+panic then fails the run. With `--sd none` the root wait panic is the expected end and exits 0. A relative `--compare`
+path is taken from where `bazel run` was started, then from the workspace root.
 
 Each point is `direct`, `implied`, `unobservable` (the record could not be read) or `missing`. `--compare` takes the
 `points.json` of an `--board=oled` run with the same kind, card and flags and names each miss as the ADT's (the OLED run

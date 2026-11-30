@@ -15,7 +15,7 @@ class PointsTest(unittest.TestCase):
     def test_ten_points_in_the_requested_order(self):
         self.assertEqual(
             [p.name for p in points.POINTS],
-            ['adt', 'entry', 'stage21', 'vm-return', 'platform', 'startup', 'iokit', 'bsd', 'sd', 'root'],
+            ['adt', 'entry', 'stage21', 'vm-return', 'platform', 'startup', 'iokit', 'bsd', 'sd', 'root', 'root-found', 'launchd'],
         )
 
     def test_stage_21_is_not_the_return_from_arm_vm_init(self):
@@ -57,6 +57,23 @@ class PointsTest(unittest.TestCase):
         self.assertEqual(status['root'], points.DIRECT)
         self.assertEqual(judged(panic='panic: something else')['root'], points.MISSING)
 
+    def test_the_root_wait_panic_is_not_a_found_root(self):
+        status = judged(panic='panic(cpu 0): Failed to mount root device')
+        self.assertEqual(status['root-found'], points.MISSING)
+        self.assertEqual(status['launchd'], points.MISSING)
+
+    def test_found_root_and_mounted_root_are_separate_points(self):
+        found = judged(log=['BSD root: disk0s1, major 1, minor 2'])
+        self.assertEqual(found['root-found'], points.DIRECT)
+        self.assertEqual(found['root'], points.DIRECT)
+        self.assertEqual(found['launchd'], points.MISSING)
+        mounted = judged(log=['[1(launchd)] something'])
+        self.assertEqual(mounted['launchd'], points.DIRECT)
+        self.assertEqual(mounted['root-found'], points.IMPLIED)
+
+    def test_kernel_lines_for_init_do_not_count_as_launchd(self):
+        self.assertEqual(judged(log=['[1(init)] x', '[0(kernel_task)] y'])['launchd'], points.MISSING)
+
     def test_adt_point_is_only_for_the_erista_board(self):
         self.assertEqual(judged('erista')['adt'], points.DIRECT)
         self.assertEqual(judged('oled')['adt'], points.MISSING)
@@ -86,6 +103,12 @@ class CompareTest(unittest.TestCase):
         self.assertIn('vm-return  ADT', text)
         self.assertIn('stage21    both reach it', text)
 
+    def test_a_run_saved_before_a_point_existed_counts_as_missing(self):
+        old = {'board': 'oled', 'points': {k: v for k, v in judged('oled', early=21, ready=True).items() if k != 'launchd'}}
+        new = self.run_of('erista', log=['[1(launchd)] x'])
+        text = '\n'.join(points.compare(old, new))
+        self.assertIn('launchd    Erista run only', text)
+
     def test_a_point_neither_run_reaches_is_common(self):
         text = '\n'.join(points.compare(self.run_of('oled'), self.run_of('erista')))
         self.assertIn('common', text)
@@ -96,7 +119,7 @@ class TableTest(unittest.TestCase):
     def test_table_says_the_machine_is_not_an_erista(self):
         text = points.table('erista', judged())
         self.assertIn('not an Erista, not a Cortex-A57', text)
-        self.assertEqual(len(text.splitlines()), 11)
+        self.assertEqual(len(text.splitlines()), 13)
 
 
 if __name__ == '__main__':

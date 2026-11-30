@@ -1,6 +1,6 @@
-"""The ten points of an Erista-ADT run, each judged on its own from what the emulated kernel left in memory and its log.
+"""The points of an Erista-ADT run, each judged on its own from what the emulated kernel left in memory and its log.
 
-`check --until points` keeps the machine running past every point and prints this table. Stage 21, the return from
+`check --until points` keeps the machine running past every point and prints this table. Ten points end at the root stage (the expected root wait panic without a root partition); with an install image two more say whether the root was found and mounted (M4). Stage 21, the return from
 arm_vm_init and IOKit initialisation are separate points: reaching one says nothing about the next. A point is
 `direct` when the kernel recorded it itself, `implied` when only a later point proves it, `unobservable` when the record
 could not be read (a kernel without symbols, or no core in the kernel yet), `missing` otherwise.
@@ -82,6 +82,8 @@ BSD_AT = STAGE_ORDER.index('bsd_init entered')
 ROOT_WAIT_PANIC = 'Failed to mount root device'
 SD_LINE = re.compile(r'SwitchSD: ')
 ROOT_LINE = re.compile(r'BSD root: ')
+# The first line that names a process other than init or kernel_task: launchd only runs after the root mounted.
+LAUNCHD_LINE = re.compile(r'\[\d+\((?!init\)|kernel_task\))[^)]+\)\]|requested by: (?!init |kernel_task )\S+ \(pid \d+\)')
 
 # struct switch_diag_state (diagnostics/switch/SwitchDiagHud.h): 12 words, then the stage string.
 DIAG_WORDS, STAGE_BYTES = 12, 104
@@ -138,7 +140,9 @@ POINTS = (
     Point('iokit', 'IOKit initialisation (PE_init_iokit returned)'),
     Point('bsd', 'bsd_init'),
     Point('sd', 'SD driver started'),
-    Point('root', 'root wait panic or root found'),
+    Point('root', 'root stage decided (root wait panic, or root found)'),
+    Point('root-found', 'root device found by IOFindBSDRoot (APFS on the card matched)'),
+    Point('launchd', 'root mounted: first process after init'),
 )
 
 
@@ -159,12 +163,16 @@ def judge(board: str, evidence: Evidence) -> dict[str, str]:
         'bsd': rank >= BSD_AT,
         'sd': sd,
         'root': root,
+        'root-found': any(ROOT_LINE.search(line) for line in log),
+        'launchd': any(LAUNCHD_LINE.search(line) for line in log),
     }
     names = [p.name for p in POINTS]
     result = {}
     for i, name in enumerate(names):
         if direct[name]:
             result[name] = DIRECT
+        elif name in ('root', 'root-found'):  # a panic is no later point, so only launchd proves them
+            result[name] = IMPLIED if direct['launchd'] else MISSING
         elif any(direct[later] for later in names[i + 1 :]) and name != 'adt':
             result[name] = IMPLIED
         elif not evidence.readable and name in ('stage21', 'vm-return'):
@@ -215,13 +223,13 @@ def compare(oled: dict, erista: dict) -> list[str]:
     """Say, per point, whether a miss belongs to the Erista's ADT or is common to both boards (the emulator or kernel).
 
     Both runs must use the same kind, card and kernel; the OLED run's later points include features the Erista has off,
-    so only these ten, which do not depend on a feature, are compared.
+    so only these points, which do not depend on a feature, are compared.
     """
     lines = []
     for p in POINTS:
-        a, b = reached(oled['points'][p.name]), reached(erista['points'][p.name])
         if p.name == 'adt':
             continue
+        a, b = reached(oled['points'].get(p.name, MISSING)), reached(erista['points'].get(p.name, MISSING))
         verdict = (
             'both reach it' if a and b else
             'ADT: the OLED run reaches it, the Erista run does not' if a else

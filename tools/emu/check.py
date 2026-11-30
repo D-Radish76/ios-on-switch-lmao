@@ -24,7 +24,7 @@ MILESTONES = {
     'sd': r'SwitchSD: ADMA2 on',
     'root': r'BSD root: ',
     # A process named after its exec: until launchd runs, pid 1 is init and its mounts are the kernel's.
-    'launchd': r'\[\d+\((?!init\)|kernel_task\))[^)]+\)\]|requested by: (?!init |kernel_task )\S+ \(pid \d+\)',
+    'launchd': points.LAUNCHD_LINE.pattern,
     # launchd's own System Event once its early boot tasks are done: it mapped the shared cache and ran them, which
     # the `launchd` line above, printed from launchd's first dyld calls, does not show.
     'early-boot': r'\[Subsystem: launchd\] \[Event: boot\] Early boot complete',
@@ -82,7 +82,7 @@ class Watch:
 
 
 def finish_points(args: argparse.Namespace, run: Path, watch: Watch, panic: str | None) -> int:
-    """Print the ten points; exit 0 when the run ended at the root wait (the expected panic) or a found root."""
+    """Print the points. Without an image exit 0 at the root wait panic (expected); with one only a found root passes."""
     watch.evidence.add(watch.log, panic, points.Records())
     status = points.judge(args.board, watch.evidence)
     points.save(run, args.board, status, panic)
@@ -91,7 +91,7 @@ def finish_points(args: argparse.Namespace, run: Path, watch: Watch, panic: str 
         print(f'panic: {panic}')
     if args.compare:
         print(*points.compare(points.load(args.compare), points.load(run / 'points.json')), sep='\n')
-    if points.reached(status['root']):
+    if points.reached(status['root-found' if args.sd != 'none' else 'root']):
         return 0
     if panic:
         return 1
@@ -106,18 +106,25 @@ def main() -> int:
     parser.add_argument('--timeout', type=float, default=600, help='wall seconds before giving up')
     args = parser.parse_args()
     if args.until in ('root', 'launchd', 'early-boot'):
-        image = None if args.sd == 'none' else Path(args.sd) if args.sd else boot.default_image(args.kind)
+        image = None if args.sd == 'none' else boot.caller_path(args.sd) if args.sd else boot.default_image(args.kind)
         if image is None:
             parser.error(
                 f'{args.kind} {args.until} requires an iOS filesystem image; supply --sd IMAGE '
                 f'or build //:image for {boot.KINDS[args.kind]}'
             )
         args.sd = str(image)
+    if args.until == 'points' and args.sd is None:
+        default = boot.default_image(args.kind)
+        args.sd = str(default) if default else 'none'
+    if args.compare:
+        args.compare = boot.caller_path(args.compare)
+        if not args.compare.is_file():
+            parser.error(f'--compare: {args.compare} does not exist (checked before the run, which takes long)')
     run, inputs = boot.prepare(args)
     if args.until == 'gpu':
         watch = Watch(run, inputs.kernel, gpucheck.reached, gpucheck.failure)
     elif args.until == 'points':
-        watch = Watch(run, inputs.kernel, first_match(points.ROOT_LINE), observe=True)
+        watch = Watch(run, inputs.kernel, first_match(points.LAUNCHD_LINE), observe=True)
     else:
         watch = Watch(run, inputs.kernel, first_match(re.compile(MILESTONES[args.until])))
     started = time.monotonic()
