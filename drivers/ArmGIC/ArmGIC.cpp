@@ -600,7 +600,7 @@ void ArmGIC::describe(uint32_t intid, char *buffer, size_t size) const
     if (used + 1 >= size) {
         return;
     }
-    char cpu[96];
+    char cpu[160];
     armcpu_gic_cpu_describe(cpu, sizeof(cpu));
     snprintf(buffer + used, size - used, ", active %d, %s", active, cpu);
 }

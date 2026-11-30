@@ -120,6 +120,32 @@ TEST(SwitchGicBarriers, SpiEndsAfterAFullDsb)
     EXPECT_EQ(run({kDisplay}), (Trace{"ack 105", "spi 105", "dsb sy", "eoi 105", "ack 1023"}));
 }
 
+// A core's running priority stays up while an interrupt is acknowledged and not ended, and an SPI at that priority is
+// then never signalled to the core. So every acknowledge must be ended exactly once, with the value the acknowledge read
+// (an SGI keeps its source CPU bits), in the order read, whatever mix arrives, and only the spurious read is not ended.
+TEST(SwitchGicBarriers, EveryAcknowledgeIsEndedOnceWithItsOwnValue)
+{
+    const std::vector<uint32_t> mixed = {kSgiFromCpu2, 27, 78, kDisplay, 0, 27, 32 + 46};
+    const Trace trace = run(mixed);
+    std::vector<std::string> acknowledged, ended;
+    for (const std::string &event : trace) {
+        if (event.rfind("eoi ", 0) == 0)
+            ended.push_back(event.substr(4));
+    }
+    for (const uint32_t value : mixed) {
+        if ((value & 0x3ff) < 1020)
+            acknowledged.push_back(std::to_string(value));
+    }
+    EXPECT_EQ(ended, acknowledged);
+    EXPECT_EQ(trace.back(), "ack 1023");
+}
+
+// 1020 to 1023 are not interrupts: the loop stops at the first and ends nothing.
+TEST(SwitchGicBarriers, ReservedIdsEndTheLoopWithoutAnEoi)
+{
+    EXPECT_EQ(run({1022, 78}), (Trace{"ack 1022"}));
+}
+
 // A display period as P.md counts it on the frame core and its neighbours: 9 SGIs, 4 timer PPIs, 2 frame SPIs, each loop
 // ended by a spurious read.
 TEST(SwitchGicBarriers, AFramesInterruptsCostOneBarrierEach)

@@ -724,7 +724,7 @@ class NativeSwitchBlock : public IOService {
         uint64_t deadline, returned, filtersBefore, filtersAfter;
         uint32_t status, signals, interruptsBefore, interruptsAfter;
         int result, cpu;
-        char controller[192];
+        char controller[288];
     } waitFailure = {};
 #endif
     SwitchSdBus bus;
@@ -1152,7 +1152,7 @@ bool NativeSwitchBlock::waitSignal(uint32_t signals, uint64_t timeoutNs)
 // A wait that ran out with an awaited bit latched in STATUS: the controller raised it, the CPU never took the interrupt.
 void NativeSwitchBlock::interruptLost(uint32_t awaited)
 {
-    char gic[192];
+    char gic[288];
     switch_interrupt_describe(kInterrupt, gic, sizeof(gic));
 #if DEVELOPMENT || DEBUG
     uint32_t mcInterrupts = 0, mcStatus = 0, mcAddress = 0;

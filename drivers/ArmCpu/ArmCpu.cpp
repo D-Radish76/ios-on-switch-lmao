@@ -73,6 +73,9 @@ volatile uint32_t armcpu_core_timer[8],
     armcpu_core_sgi[8];  // per logical core: architectural timer interrupts and SGI 0 taken
 #if DEVELOPMENT || DEBUG
 volatile uint32_t armcpu_core_spi[8];  // per logical core: SPIs taken (SwitchPowerStats' 10 s line)
+// Per logical core: the last GICC_IAR value read and the last GICC_EOIR value written. They differ while an interrupt is
+// acknowledged and not yet ended, which is what holds GICC_RPR up.
+volatile uint32_t armcpu_last_ack[8], armcpu_last_end[8];
 #endif
 // Secondary startup timer probe: bits 1/2 virtual deadline passed / PPI 27 pending, 4/8 the same for the physical
 // timer (PPI 30); diag = virtual ticks, physical ticks, (CNTV_CTL << 8 | CNTP_CTL), spins, (IGROUPR0 << 32 | ISENABLER0).
@@ -1126,13 +1129,21 @@ void ArmCpu::interrupt()
 
             uint32_t acknowledge() const
             {
-                return read32(registers, 0xc);
+                const uint32_t value = read32(registers, 0xc);
+#if DEVELOPMENT || DEBUG
+                if (value < 0x3ff)
+                    __atomic_store_n(&armcpu_last_ack[cpu->logicalId & 7], value, __ATOMIC_RELAXED);
+#endif
+                return value;
             }
 
             // The whole acknowledge: an SGI's source CPU bits [12:10] go back with its INTID.
             void end(uint32_t acknowledge) const
             {
                 write32(registers, 0x10, acknowledge);
+#if DEVELOPMENT || DEBUG
+                __atomic_store_n(&armcpu_last_end[cpu->logicalId & 7], acknowledge, __ATOMIC_RELAXED);
+#endif
             }
 
             void timer() const
@@ -1213,8 +1224,22 @@ extern "C" void armcpu_gic_cpu_describe(char *buffer, size_t size)
         snprintf(buffer, size, "cpu%d: no GICv2 CPU interface", cpu_number());
         return;
     }
-    snprintf(buffer, size, "cpu%d rpr %#x hppir %#x apr %#x pmr %#x", cpu_number(), read32(gV2CpuIf, 0x14),
-             read32(gV2CpuIf, 0x18), read32(gV2CpuIf, 0xd0), read32(gV2CpuIf, 0x4));
+    const int head = snprintf(buffer, size, "cpu%d rpr %#x hppir %#x apr %#x pmr %#x", cpu_number(),
+                              read32(gV2CpuIf, 0x14), read32(gV2CpuIf, 0x18), read32(gV2CpuIf, 0xd0),
+                              read32(gV2CpuIf, 0x4));
+#if DEVELOPMENT || DEBUG
+    // APR holds the secure view's active priorities; a non-secure interrupt shows in NSAPR. A last IAR that differs
+    // from the last EOIR names the interrupt this core never ended.
+    const unsigned core = static_cast<unsigned>(cpu_number()) & 7U;
+    if (head > 0 && static_cast<size_t>(head) + 1 < size) {
+        snprintf(buffer + head, size - static_cast<size_t>(head), " nsapr %#x ctlr %#x bpr %#x ack %#x end %#x",
+                 read32(gV2CpuIf, 0xe0), read32(gV2CpuIf, 0x0), read32(gV2CpuIf, 0x8),
+                 __atomic_load_n(&armcpu_last_ack[core], __ATOMIC_RELAXED),
+                 __atomic_load_n(&armcpu_last_end[core], __ATOMIC_RELAXED));
+    }
+#else
+    (void)head;
+#endif
 }
 
 void ArmCpu::signalCPU(IOCPU *target)

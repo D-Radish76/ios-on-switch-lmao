@@ -118,6 +118,41 @@ bazel run --config=ios17 //tools/emu:check -- --board=erista --until userspace \
 shasum -a 256 out/sd/switchroot/ios/IOS17.SII.00* | diff - /tmp/sii-before.txt && echo image unchanged
 ```
 
+## M5 result (host verified, Mac, 2026-11-30, commit `0050d3a58`)
+
+Same image, flags and hold for both boards; the three `IOS17.SII.*` hashes were identical before and after. OLED: 15 of 15 points, `--until userspace` exit 0, processes seen: `launchd`. Erista ADT: `exec`, `shared-cache` and `early-boot` direct, `stable` missing (15 of 16), exit 1, processes seen: `launchd`. M5 is recorded as passed for the OLED run and as failed at `stable` for the Erista ADT run: it reached `Early boot complete`, then panicked.
+
+The panic, `SwitchSD: SDMMC1 interrupt lost: STATUS 0x3 awaited 0x3ff0002` (`NativeSwitchBlock.cpp:1166`), was taken on CPU 0 with INTID 46: fired 0, registered 1, soft-off 0, GIC enabled, pending 1 then 0, active 0, dispatch 0 to 0, filter 0 to 0, priority `0xa0`, target `0x1`, LIC IER 1, CPU0 RPR `0xa0`, HPPIR `0x2e` then `0x3ff`, APR 0, PMR `0xfe`, MC all 0.
+
+## SDMMC1 interrupt held off (analysis, not yet a cause)
+
+The cause is not found. What the dump and the code establish:
+
+- The line is not lost. STATUS has the awaited bit, the controller raised it, and the distributor had INTID 46 pending, enabled, targeted at CPU 0 and first in HPPIR (`0x2e`). The GIC did not signal it to CPU 0: the CPU interface was running at `0xa0`, the same priority as every SPI (`kSpiPriority`), and GICv2 signals only a strictly higher priority than the running priority. "Pending 1 then 0" is most likely the driver masking the line after the wait ended (`SIGNAL_ENABLE` 0), since `dispatch` and `filter` stayed 0; not checked.
+- Something on CPU 0 has been acknowledged at priority `0xa0` and not ended, or the model reports a running priority nobody holds. `ArmCpu`'s acknowledge loop ends every acknowledge once with its own value (host test `EveryAcknowledgeIsEndedOnceWithItsOwnValue`), so a leak would have to come from outside that loop, or the cause is in the model.
+- `fired 0` says INTID 46 was never delivered in this boot. All SD commands wait on this interrupt, so this is probably the first SD command, and the stuck running priority existed before it. Not checked: the earlier log.
+- APR 0 with RPR `0xa0` is not a contradiction by itself: the driver reads GICC_APR (0xd0) only. In a GIC with security extensions a non-secure interrupt may be recorded in GICC_NSAPR (0xe0) instead (from memory of QEMU's `arm_gic.c`, to check in its source on the Mac), which no dump read until now.
+- The OLED run takes the same SD path on CPU 0 at the same priority and passes, so the code path works there. Differences to separate: one core in the ADT against four; the unknown board with feature mask 0 against the OLED row with its drivers (the OLED boot takes other SPIs first); the Erista ADT's interrupt nodes.
+- Board reports: the kernel has two readers. `switch_board_current` (feature gating) needs the loader word, the registers and the compatible string to agree, and on the OLED-shaped model with the Erista ADT they do not, so it is the unknown board with no features. `switch_board_by_compatible` (`cpu.c` cache idle) reads only the compatible string and gives the Erista row. Earlier reports used "unknown board" for the first and "Erista row" for the second; both hold, for different readers. Neither is a Cortex-A57 result.
+
+Open candidates, none yet shown: (1) an interrupt on CPU 0 acknowledged and not ended before SD starts (kernel); (2) the model's running priority or the NS and secure APR bookkeeping after an EOI (emulator); (3) a state of the 1-core boot such as the self-IPI each `ArmCpu` sends at start (`signalCPU(this)`). No fix, timeout change or polling switch was made.
+
+Diagnostics added (development builds only, nothing in release): the CPU line of the lost-interrupt panic now also prints GICC_NSAPR, GICC_CTLR, GICC_BPR and the last IAR and EOIR value written by each core. An IAR that differs from the EOIR names the interrupt that was never ended. The SD driver's buffers grew to hold it. These are built and run only on the Mac.
+
+Logs to pull from the saved Erista run (read only):
+
+```sh
+R=$(ls -dt out/emu/ios17-erista-* | head -1)
+cat $R/panic.txt
+grep -n "SwitchSD\|ArmGIC\|ArmCpu\|interrupt" $R/kernel.log | head -80
+grep -n "PSTATE\|CPU#" $R/registers.txt | head -20
+O=$(ls -dt out/emu/ios17-oled-* | head -1)
+grep -n "SwitchSD\|ArmGIC\|ArmCpu" $O/kernel.log | head -80
+grep -n "running_priority\|gic_drop_prio\|nsapr\|gic_activate_irq" ~/Library/Caches/switch-ios/tegra-qemu/src/hw/intc/arm_gic.c | head -40
+```
+
+Then rebuild and rerun the Erista check (`--until userspace`); the panic line now carries the added fields.
+
 ## Stages
 
 Order follows the owner's priority list. "Reusable" means shared with the OLED build unchanged.
