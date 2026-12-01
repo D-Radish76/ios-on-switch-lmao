@@ -569,6 +569,99 @@ How to read it:
 | Boot Complete appears | the pixels question becomes the next one (is a frame a candidate). |
 | the wait ends and SpringBoard stops again at another wait | record both, as a new chain; do not read it as progress. |
 
+## M6: the hold 240 run, and what the first wait did (Mac 2026-12-01 16:08 JST, `0d2bc4b17`)
+
+Run `out/emu/ios17-erista-20261201-154228`: `check --until gui --hold 240 --board erista --bootargs "switch-no-gpu"`, one run, existing kernel. This is one trial; it says what can happen, not how often.
+
+| point | value |
+| --- | --- |
+| SpringBoard pid 26 first seen | 12.1679 s |
+| backboardd pid 58, render-server | 22.1443 s |
+| display-active | 19.2828 s, 16327 swaps, at most 59.9/s |
+| SpringBoard.main most runs | 359 |
+| accel-registered, accel-matched | 803 ms |
+| no-restart | direct |
+| pixels, cpu-render, boot-complete | missing |
+| exit | 2 |
+
+The first long wait ended in this run. SpringBoard main entered the synchronous NSXPC wait (Foundation) at 16.7 s and came back at 191.072904 s, after 174.3 s. The pid and thread id are the same as before the wait, and `SwitchSched` shows 99 runs near 192 s. So in this trial the wait was not permanent. The 60 s runs ended before 191 s and are not contradicted.
+
+It did not end the stall. From 191.4 s the main thread waits in a different synchronous XPC call, and at 192.618610 s the chain printed `request not received, sync link 4`. Boot Complete did not appear, pixels stay missing (no saved frame was a candidate), and nothing here shows GPU submit or CPU rendering.
+
+Frames of the second wait, resolved with the cache from the 15:36 entry (three of the eight were reported):
+
+| frame | symbol |
+| --- | --- |
+| 0x19f47c498 | `-[BSXPCServiceConnectionMessage _sendSynchronously:]` +392 |
+| 0x19f4965a4 | `-[BSXPCServiceConnectionMessage sendSynchronouslyWithError:]` +176 |
+| 0x19f47ba60 | `___80+[BSXPCServiceConnectionProxy createImplementationOfProtocol:forClass:withName:]_block_invoke` +2004 |
+
+All three are in BoardServices. The service name and the request are not known: the proxy block is generic over protocol and name, and the walk is still cut at 8 frames. Nothing here says which service answers.
+
+Also seen: backboardd runnable 20.0 s and later 4.1 s (from about 195 s) and both ended; many application container operations; `LaunchServices-5028-v2.csstore` mmap lines near 198 s; a Bluetooth daemon crash (not examined; a crash in Apple code is our contract to find, so its report is the next thing to read, not noise); SD err 0; CPU copies 0.
+
+### `sync link 4` and `request not received` (XNU 10063 source)
+
+Read in `osfmk/ipc/ipc_port.c`, `ipc_right.c`, `ipc_pset.c`, `ipc_tt.c`, `mach_msg.c`, `ipc_kmsg.c`. 12377 has the same values and the same transitions.
+
+State 4 is `PORT_SYNC_LINK_NO_LINKAGE`. The header says "message sent to special reply port, do not allow any linkages till receive is complete". The code reaches it from these places only:
+
+1. The server copies out the send-once right in `ipc_right.c` with `IPC_PORT_ADJUST_SR_LINK_WORKLOOP`. If the receiving kqueue has no turnstile (a plain `mach_msg` receive), `filt_machport_stash_port` reports no linkage.
+2. A workloop knote that stashed the reply port is dropped while the port still points at it (`ipc_pset.c`, "neuter the linkage").
+3. The client thread unbinds its reply port (`ipc_tt.c`, `IPC_PORT_ADJUST_UNLINK_THREAD`).
+4. The send-once right is released unused (`ipc_port_release_sonce_and_unlock`, `IPC_PORT_ADJUST_RESET_BOOSTRAP_CHECKIN`).
+
+Nothing sets it when a reply is sent. Sending only sets `ip_srp_msg_sent`, and only in DEVELOPMENT or DEBUG kernels. The client's own receive completion (`mach_msg_receive_results_complete`) sets the state back to 0.
+
+The pid shown by "received the request" is `ip_pid`. It is written only on the transition from state 1 (port) to 4, with `pid_from_task(current_task())`, and cleared on 4 to 0. Both lines then follow:
+
+- State 4 with a pid: the transition was from state 1. In path 1 the current task is the receiver, so the pid is the receiver. In paths 3 and 4 it is whoever unbound or released, which can be the client itself.
+- State 4 without a pid (our case): the port did not come from state 1. The likely source is path 2 or a workloop stash that was dropped, which is a workloop server whose knote ended before the client finished receiving. `pid_from_task` returning 0 would give the same line and cannot be ruled out from the log.
+
+So `request not received` is a statement about our diagnostic (no pid recorded), not about the port. State 4 here is consistent with the server having taken the request through a workloop and the linkage having been closed since, and it does not say a reply was sent.
+
+What "reply sent" guarantees: nothing. Our label `4 reply sent` is wrong. It should read `4 no linkage allowed until the client receives`, and 5 (`PORT_SYNC_LINK_RCV_THREAD`, bootstrap check-in) is missing from the legend. A reply may have been sent (the client has not yet run its receive completion), or the server dropped the right, or the thread unbound. Which one cannot be read from the state. In a DEVELOPMENT kernel `ip_srp_msg_sent` and `ip_srp_lost_link` (read under the port lock we already hold) would separate "a message was sent to this port" from "the link was lost before one was". Design only; not implemented. The label fix and those two bits are the next diagnostic change, held until approved.
+
+What state 4 does not say: that the server is stuck, that a reply is missing, or that there is a fault in IPC. The client was still blocked at that moment.
+
+### LaunchServices and the 174.3 s wait
+
+What the log shows: the first wait was a Foundation NSXPC call; earlier runs named lsd (pid 100/104/106) as its peer, with lsd threads blocked or runnable; after the wait ended, application container work and a `LaunchServices-5028-v2.csstore` mmap appear at about 198 s. A LaunchServices database is built or opened by lsd.
+
+What can be said: the wait and the database work are plausibly related, because the one process SpringBoard waited on is the one that owns that database. What cannot be said: that the wait was the build, or that lsd was busy at all for 174 s. The container lines were reported without their times against 16.7 s and 191.07 s; a line before 191 s and one after are different findings. The csstore mmap at 198 s is after the return, so it is not the end of the wait.
+
+To decide, from the saved run only:
+
+1. Times of the first and last container lines and the first csstore line, against 16.7 s and 191.07 s.
+2. lsd's `SwitchSched` rows and its `SwitchStall` begin and end lines between 17 s and 191 s: runs growing (it was working, slowly) or flat (it was waiting too).
+3. Which lsd thread the second `waits for` line names, and whether lsd made progress before 191.07 s.
+
+Under the emulator, a single core and an SD that is slower than a real one would stretch such work; that makes a long first launch plausible and is not evidence.
+
+### One hold 600 run
+
+Purpose: whether the chain of waits goes on, ends, or gets to Boot Complete. Same limits as the 240 run: one trial, existing kernel, nothing rebuilt, no comparison with another configuration.
+
+Command: `bazel run //tools/emu:check -- --kind=ios17 --board=erista --until gui --hold 600 --timeout 7200 --bootargs "switch-no-gpu"`.
+
+`--hold` counts guest seconds after Early boot complete, so the guest run is about 600 s plus the boot (about 25 s here). Wall time is not recorded for the 240 run in this repository: read the `reached gui after N s wall` or `TIMEOUT` line of that run, and expect about 2.5 times its N. The 7200 s timeout is a ceiling, not a target: a run that finishes early stops early, and a timeout that is too short throws the whole run away.
+
+Read from `kernel.log` and `gui.json`:
+
+1. Every SwitchStall begin and end line of SpringBoard, in order, with times: the sequence of waits (service, symbol of the top user frames, `sync link`), not their lengths.
+2. `System Boot Complete` in a SwitchSched line, and its time.
+3. New pids (`no-restart`), `SwitchCrash` lines, and whether the Bluetooth daemon comes back.
+4. Frame kinds at display-active and at the end, from `gui.json`.
+5. First-seen times of SpringBoard and backboardd.
+
+| observed | reading |
+| --- | --- |
+| more waits end, and another begins each time | the chain goes on; record each; no progress claim |
+| a wait that does not end to the end of the hold | not bounded by 600 s here |
+| Boot Complete | the next question is whether any frame is a candidate |
+| new pids for SpringBoard or backboardd | read the `SwitchCrash` line first |
+| frames change class | record which frame, and when relative to a wait end |
+
 ## Stages
 
 Order follows the owner's priority list. "Reusable" means shared with the OLED build unchanged.
