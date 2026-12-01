@@ -62,6 +62,9 @@ struct stall_slot {
     bool report;                /* a begin line is due */
     bool ended;                 /* an end line is due */
     uint64_t ended_ns;          /* that episode's length, to the sample that saw it end */
+    struct switch_stall_idle idle;
+    bool idle_report;           /* an idle run loop line is due */
+    uint64_t idle_ns;           /* how long it has been parked, to the sample that saw it */
 };
 
 static struct stall_slot stall_slots[] = {
@@ -71,7 +74,7 @@ static struct stall_slot stall_slots[] = {
 
 static SIMPLE_LOCK_DECLARE(stall_lock, 0);
 static thread_call_t stall_call;
-static uint64_t stall_threshold, stall_check, stall_last;
+static uint64_t stall_threshold, stall_check, stall_last, stall_idle_after, stall_idle_repeat;
 
 /* The report's own (a ONCE thread call: never two at a time): the snapshot of the newest stall's first line, and whose */
 static struct switch_stall_used stall_used[STALL_USED];
@@ -100,6 +103,8 @@ void switch_stall_exec(thread_t thread)
 
             nanoseconds_to_absolutetime(SWITCH_STALL_NS, &stall_threshold);
             nanoseconds_to_absolutetime(STALL_CHECK_NS, &stall_check);
+            nanoseconds_to_absolutetime(SWITCH_STALL_IDLE_NS, &stall_idle_after);
+            nanoseconds_to_absolutetime(SWITCH_STALL_IDLE_REPEAT_NS, &stall_idle_repeat);
             if (call != NULL && !os_atomic_cmpxchg(&stall_call, NULL, call, release)) {
                 thread_call_free(call);
             }
@@ -112,7 +117,8 @@ void switch_stall_exec(thread_t thread)
         }
         slot->thread = thread;
         slot->episode = (struct switch_stall_episode){0};
-        slot->report = slot->ended = false;
+        slot->idle = (struct switch_stall_idle){0};
+        slot->report = slot->ended = slot->idle_report = false;
         simple_unlock(&stall_lock);
         break;
     }
@@ -167,6 +173,10 @@ void switch_stall_tick(uint64_t now)
             continue;
         }
         stall_sample(t, now, &sample);
+        if (switch_stall_idle_due(&slot->idle, &sample, stall_idle_after, stall_idle_repeat)) {
+            absolutetime_to_nanoseconds(now - sample.last_run, &slot->idle_ns);
+            slot->idle_report = due = true;
+        }
         switch (switch_stall_step(&slot->episode, &sample)) {
         case SWITCH_STALL_BEGAN:
             if (!slot->report) {
@@ -291,23 +301,31 @@ void switch_stall_report(__unused thread_call_param_t p0, __unused thread_call_p
         struct switch_stall_episode episode;
         struct stall_snapshot snap;
         thread_t t;
-        bool report, ended;
-        uint64_t ended_ns;
+        bool report, ended, idle;
+        uint64_t ended_ns, idle_ns;
 
         simple_lock(&stall_lock, LCK_GRP_NULL);
         t = slot->thread;
         report = slot->report;
         ended = slot->ended;
         ended_ns = slot->ended_ns;
+        idle = slot->idle_report;
+        idle_ns = slot->idle_ns;
         episode = slot->episode;
         snap = slot->snap;
-        slot->report = slot->ended = false;
-        if (t != THREAD_NULL && (report || ended)) {
+        slot->report = slot->ended = slot->idle_report = false;
+        if (t != THREAD_NULL && (report || ended || idle)) {
             thread_reference(t);
         }
         simple_unlock(&stall_lock);
-        if (t == THREAD_NULL || !(report || ended)) {
+        if (t == THREAD_NULL || !(report || ended || idle)) {
             continue;
+        }
+        if (idle) {
+            os_log(OS_LOG_DEFAULT,
+                   "SwitchStall: %s[%d] main thread 0x%llx idle in its run loop for %llu.%llu s (not a stall)",
+                   slot->name, task_pid(get_threadtask(t)), thread_tid(t), idle_ns / 1000000000ull,
+                   idle_ns / 100000000ull % 10);
         }
         if (report) {
             stall_report_one(slot->name, &snap, episode);

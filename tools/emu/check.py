@@ -136,10 +136,10 @@ def finish_points(args: argparse.Namespace, run: Path, watch: Watch, panic: str 
 
 
 def finish_gui(run: Path, watch: Watch, panic: str | None) -> int:
-    """Print the GUI points. Exit 0 when a frame with something drawn left display controller A, 5 when no frame could
+    """Print the GUI points. Exit 0 when a frame that is more than the boot logo, kernel text or one colour left display controller A, 5 when no frame could
     be saved (nothing was judged), 2 when the frames are blank or the other points are missing, 1 after a panic."""
     frame, why = gui.find_frame(run)
-    result = gui.judge(watch.log, frame, why)
+    result = gui.judge(watch.log, frame, why, list(watch.shots.values()))
     (run / 'gui.json').write_text(json.dumps(result, indent=1) + '\n')
     print(gui.table(result))
     print(f'frames saved: {", ".join(f"{n} ({p.name})" for n, p in sorted(watch.shots.items())) or "none"}; last frame: {frame.name if frame else "none"}')

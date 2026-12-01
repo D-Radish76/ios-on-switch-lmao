@@ -9,6 +9,11 @@
 #include <libkern/OSKextLib.h>
 #include <pexpert/pexpert.h>
 #include <libkern/c++/OSMetaClass.h>
+#if (defined(DEVELOPMENT) && DEVELOPMENT) || (defined(DEBUG) && DEBUG)
+#include <IOKit/IOLib.h>
+#include <libkern/c++/OSIterator.h>
+#define SWITCH_ACCEL_STUB_DIAG 1
+#endif
 
 extern "C" {
 OSReturn switch_kernel_classes(void (*initialize)());
@@ -18,13 +23,33 @@ unsigned switch_accel_stub_instance_size(void);
 void switch_accel_stub_publish(void);
 }
 
+#ifdef SWITCH_ACCEL_STUB_DIAG
+// Publishing the stub and QuartzCore taking the CPU renderer are separate facts; this line is only the first.
+static unsigned accelerators_visible(void)
+{
+    unsigned count = 0;
+    OSDictionary *match = IOService::serviceMatching("IOAcceleratorES");
+    OSIterator *found = match ? IOService::getMatchingServices(match) : nullptr;
+    while (found && found->getNextObject())
+        count++;
+    OSSafeReleaseNULL(found);
+    OSSafeReleaseNULL(match);
+    return count;
+}
+#endif
+
 void switch_accel_stub_publish(void)
 {
     // Unless switch-no-gpu, drivers/TegraGM20B publishes the real AGXAccelerator. The stub would end QuartzCore's poll
     // before that exists and Metal would cache an empty device list for backboardd's lifetime, so it stays out of the
     // way then.
     unsigned noGpu = 0;
-    if (!(PE_parse_boot_argn("switch-no-gpu", &noGpu, sizeof(noGpu)) && noGpu))
+    const bool parsed = PE_parse_boot_argn("switch-no-gpu", &noGpu, sizeof(noGpu));
+#ifdef SWITCH_ACCEL_STUB_DIAG
+    IOLog("SwitchAccelStub: switch-no-gpu %s value %u, %s\n", parsed ? "found" : "absent", noGpu,
+          parsed && noGpu ? "publishing the stub" : "not publishing the stub");
+#endif
+    if (!(parsed && noGpu))
         return;
     const kern_return_t loaded = OSKextLoadKextWithIdentifier("com.apple.iokit.IOGPUFamily");
     if (loaded)
@@ -46,4 +71,7 @@ void switch_accel_stub_publish(void)
         panic("SwitchAccelStub: attach to the platform failed");
     accelerator->registerService();
     accelerator->release();
+#ifdef SWITCH_ACCEL_STUB_DIAG
+    IOLog("SwitchAccelStub: published, %u IOAcceleratorES visible to matching\n", accelerators_visible());
+#endif
 }

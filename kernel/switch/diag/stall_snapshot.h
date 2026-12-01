@@ -49,6 +49,7 @@ struct stall_snapshot {
     struct stall_wait wait;
     uint64_t pc, lr, fp;
     bool special_reply;
+    unsigned int sync_link; /* ip_sync_link_state of that port, read with it: why its request has no known receiver */
     bool locked; /* a lock on the way was held: the owner may be missing */
     struct stall_owner owner;
     thread_t owner_thread; /* +1 between the two steps: the turnstile chain's end, when a thread */

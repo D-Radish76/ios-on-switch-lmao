@@ -38,6 +38,7 @@ py_library(
         "machine.py",
         "monitor.py",
         "gui.py",
+        "screen.py",
         "msgbuf.py",
         "points.py",
         "qemu.py",

@@ -10,14 +10,13 @@ Erista's GPU.
 import re
 import struct
 import zlib
-from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from tools.emu import points
+from tools.emu import points, screen
 
-DIRECT, UNOBSERVABLE, MISSING = points.DIRECT, points.UNOBSERVABLE, points.MISSING
+DIRECT, IMPLIED, UNOBSERVABLE, MISSING = points.DIRECT, points.IMPLIED, points.UNOBSERVABLE, points.MISSING
 
 # "label[pid] base/sched mode qos bucket: N runs ..." (kernel/switch/sched/stats.h)
 SCHED_ENTRY = re.compile(r'([\w.\-]+)\[(\d+)\] \d+/\d+ [^:;]*: (\d+) runs')
@@ -26,6 +25,11 @@ BOOT_COMPLETE = re.compile(r'System Boot Complete at (\d+)\.(\d)')
 BOOT_PENDING = re.compile(r'no System Boot Complete yet')
 # "N ms: N DC A interrupts, N swaps R.R/s," (drivers/NativeMobileDisplay/NativeLegacyDisplay.cpp)
 DISPLAY_STATS = re.compile(r'(\d+) DC A interrupts, (\d+) swaps (\d+)\.(\d)/s')
+# drivers/SwitchAccelStub/SwitchAccelStubPublish.cpp, DEVELOPMENT and DEBUG builds
+STUB_ARG = re.compile(r'SwitchAccelStub: switch-no-gpu (found|absent) value (\d+), (publishing|not publishing) the stub')
+STUB_PUBLISHED = re.compile(r'SwitchAccelStub: published, (\d+) IOAcceleratorES visible to matching')
+# kernel/switch/diag/stall.c: "SwitchStall: SpringBoard[26] main thread 0x10e blocked 2.3 s ...", "... idle in its run loop"
+STALL_LINE = re.compile(r'SwitchStall: (SpringBoard)\[(\d+)\] main thread 0x[0-9a-f]+ (.{1,70})')
 RENDER_THREADS = {
     'render-server', 'display.primary', 'raw.submit', 'raw.completion', 'raw.pool',
     'm2v.scheduler', 'm2v.queue-wait-0', 'm2v.completion', 'm2v.handlers',
@@ -33,8 +37,6 @@ RENDER_THREADS = {
 # The points whose first sighting saves a frame, and how long after System Boot Complete a run stops (guest seconds).
 SHOT_POINTS = ('display-active', 'springboard', 'boot-complete')
 AFTER_BOOT_COMPLETE = 5
-# A frame counts as drawn when this share of its pixels differs from its commonest colour.
-DRAWN_SHARE = 0.001
 
 
 def settled_after(log: Sequence[str], pattern: re.Pattern, seconds: float) -> bool:
@@ -63,6 +65,10 @@ class Seen:
     swaps: int = 0
     best_rate: float = 0.0
     first: dict[str, float] = field(default_factory=dict)
+    stub_arg: str = ''
+    stub_visible: int | None = None
+    gpu_threads: set[str] = field(default_factory=set)
+    stalls: list[tuple[float | None, str]] = field(default_factory=list)
 
 
 def read(log: Sequence[str]) -> Seen:
@@ -78,6 +84,8 @@ def read(log: Sequence[str]) -> Seen:
             seen.sched_lines += 1
             for label, pid, runs in SCHED_ENTRY.findall(line):
                 seen.labels.add(label)
+                if 'SwitchSched 2/2' in line:
+                    seen.gpu_threads.add(label)
                 first(process_of(label))
                 first(label)
                 seen.pids.setdefault(process_of(label), set()).add(int(pid))
@@ -87,6 +95,15 @@ def read(log: Sequence[str]) -> Seen:
                 seen.boot_complete = float(f'{done.group(1)}.{done.group(2)}')
                 first('boot-complete')
             seen.boot_pending |= bool(BOOT_PENDING.search(line))
+        arg = STUB_ARG.search(line)
+        if arg:
+            seen.stub_arg = f'switch-no-gpu {arg.group(1)} (value {arg.group(2)}), {arg.group(3)} the stub'
+        published = STUB_PUBLISHED.search(line)
+        if published:
+            seen.stub_visible = int(published.group(1))
+        stall = STALL_LINE.search(line)
+        if stall:
+            seen.stalls.append((at, stall.group(3)))
         for lines, swaps, whole, tenth in DISPLAY_STATS.findall(line):
             seen.display_lines += 1
             seen.swaps += int(swaps)
@@ -167,14 +184,60 @@ def find_frame(run: Path) -> tuple[Path | None, str]:
     return None, reason.read_text().strip() if reason.exists() else 'the run saved no frame'
 
 
-def frame_stats(path: Path) -> tuple[int, float]:
-    """(distinct colours, share of pixels that are not the commonest colour)."""
-    width, height, rgb = read_frame(path)
-    colours = Counter(rgb[i : i + 3] for i in range(0, len(rgb), 3))
-    return len(colours), 1 - colours.most_common(1)[0][1] / (width * height)
+def find_shots(run: Path) -> list[Path]:
+    """The frames saved at the points (shot-<point>.png or .ppm), in the order the points are listed."""
+    names = [f'shot-{name}{suffix}' for name in SHOT_POINTS for suffix in ('.png', '.ppm')]
+    return [run / name for name in names if (run / name).exists()]
 
 
-def judge(log: Sequence[str], frame: Path | None, why: str = '') -> dict[str, tuple[str, str]]:
+def judge_pixels(paths: Sequence[Path], why: str) -> tuple[str, str]:
+    """`direct` only when some frame is neither one colour, the kernel's boot logo nor kernel console text."""
+    shown = [p for p in dict.fromkeys(paths) if p.exists()]
+    if not shown:
+        return UNOBSERVABLE, f'no frame, so nothing was judged: {why or "none saved"}'
+    kinds = [(p.name, *screen.classify(*read_frame(p))) for p in shown]
+    detail = '; '.join(f'{name} {kind} ({measures})' for name, kind, measures in kinds)
+    if any(kind == screen.CANDIDATE for _, kind, _ in kinds):
+        return DIRECT, detail
+    return MISSING, f'nothing but the kernel drew: {detail}'
+
+
+def judge_stub(seen: Seen) -> tuple[str, str]:
+    """The stub being published is its own point; whether QuartzCore then renders on the CPU is `cpu-render`."""
+    if not seen.stub_arg:
+        return UNOBSERVABLE, 'no SwitchAccelStub line (a release kernel, or one built before the line existed)'
+    if seen.stub_visible is None:
+        return MISSING, seen.stub_arg
+    if seen.stub_visible == 0:
+        return MISSING, f'{seen.stub_arg}; published, but no IOAcceleratorES visible to matching'
+    return DIRECT, f'{seen.stub_arg}; {seen.stub_visible} IOAcceleratorES visible to matching'
+
+
+def judge_cpu_render(seen: Seen, result: dict[str, tuple[str, str]]) -> tuple[str, str]:
+    """Never `direct`: no line names the renderer. `implied` needs the stub, a frame user space drew and silent GPU threads."""
+    stub, pixels = result['accel-stub'][0], result['pixels'][0]
+    if UNOBSERVABLE in (stub, pixels):
+        return UNOBSERVABLE, f'accel-stub {stub}, pixels {pixels}'
+    if stub != DIRECT or pixels != DIRECT:
+        return MISSING, f'accel-stub {stub}, pixels {pixels}'
+    if seen.gpu_threads:
+        return MISSING, f'render GPU threads ran: {", ".join(sorted(seen.gpu_threads))}'
+    return IMPLIED, 'stub published, a frame user space drew, no render GPU thread ran; no line names the renderer'
+
+
+def judge_wait(seen: Seen) -> tuple[str, str]:
+    """What SwitchStall last said about SpringBoard's main thread; information, not a pass mark."""
+    if not seen.sched_lines:
+        return UNOBSERVABLE, 'no statistics lines'
+    if not seen.stalls:
+        return MISSING, 'no SwitchStall line for SpringBoard'
+    at, text = seen.stalls[-1]
+    return DIRECT, f'{len(seen.stalls)} lines, last at {at:g} s: {text}'
+
+
+def judge(
+    log: Sequence[str], frame: Path | None, why: str = '', frames: Sequence[Path] = ()
+) -> dict[str, tuple[str, str]]:
     seen = read(log)
     for name, pids in points.userspace(log)['processes'].items():
         seen.pids.setdefault(name, set()).update(pids)
@@ -206,12 +269,10 @@ def judge(log: Sequence[str], frame: Path | None, why: str = '') -> dict[str, tu
         result['boot-complete'] = (DIRECT, f'at {seen.boot_complete} s of uptime{when("boot-complete")}')
     else:
         result['boot-complete'] = (MISSING if seen.boot_pending else unseen, 'no System Boot Complete yet')
-    if frame is None or not frame.exists():
-        result['pixels'] = (UNOBSERVABLE, f'no frame, so nothing was judged: {why or "none saved"}')
-    else:
-        colours, share = frame_stats(frame)
-        drawn = colours > 1 and share >= DRAWN_SHARE
-        result['pixels'] = (DIRECT if drawn else MISSING, f'{colours} colours, {share:.2%} off the commonest')
+    result['pixels'] = judge_pixels([*frames, *([frame] if frame else [])], why)
+    result['accel-stub'] = judge_stub(seen)
+    result['cpu-render'] = judge_cpu_render(seen, result)
+    result['springboard-wait'] = judge_wait(seen)
     loops = sorted(name for name, p in seen.pids.items() if len(p) >= points.RESTART_PIDS)
     result['no-restart'] = (MISSING, f'{", ".join(loops)} under {points.RESTART_PIDS}+ pids') if loops else (DIRECT, 'none')
     return result
@@ -232,7 +293,7 @@ def main() -> int:
         log = (run / 'kernel.log').read_text(errors='replace').splitlines()
         frame, why = find_frame(run)
         print(f'{run}:')
-        print(table(judge(log, frame, why)))
+        print(table(judge(log, frame, why, find_shots(run))))
     return 0
 
 

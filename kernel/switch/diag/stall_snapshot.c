@@ -85,6 +85,7 @@ static void special_reply(ipc_port_t port, struct stall_snapshot *ss)
     }
     if (ip_active(port) && special_reply_port(port)) {
         ss->special_reply = true;
+        ss->sync_link = port->ip_sync_link_state;
         if (ipc_special_reply_get_pid_locked(port) != 0) {
             ss->owner.pid = ipc_special_reply_get_pid_locked(port);
             ss->owner.via = "received the request";
@@ -385,6 +386,9 @@ void switch_stall_put_wait(struct stall_line *l, const struct stall_snapshot *ss
         }
     } else if (ss->locked) {
         switch_stall_put(l, " owner not read (a lock on the way was held);");
+    } else if (ss->special_reply) {
+        switch_stall_put(l, " request not received, sync link %u (0 none, 1 port, 2 to 3 workloop, 4 reply sent);",
+                         ss->sync_link);
     }
 }
 

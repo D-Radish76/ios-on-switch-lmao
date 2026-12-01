@@ -27,6 +27,12 @@ int xnu_stall_step(const struct xnu_stall_sample *s, uint64_t threshold);
 uint64_t xnu_stall_since(void);
 int xnu_stall_episode_kind(void);
 
+// The idle run loop line: xnu_stall_idle_reset, then xnu_stall_idle_due per sample. 1 when a line is due.
+void xnu_stall_idle_reset(void);
+int xnu_stall_idle_due(const struct xnu_stall_sample *s, uint64_t idle_after, uint64_t repeat_every);
+uint64_t xnu_stall_idle_ns(void);
+uint64_t xnu_stall_idle_repeat_ns(void);
+
 const char *xnu_stall_wait_name(unsigned hint);
 unsigned xnu_stall_wait_names(void);
 // 0 raw, 1 dsc, 2 main.

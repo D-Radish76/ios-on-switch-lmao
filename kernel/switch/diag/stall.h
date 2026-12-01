@@ -87,6 +87,35 @@ static inline enum switch_stall_event switch_stall_step(struct switch_stall_epis
 }
 
 /*
+ * A main thread parked in its idle run loop is never a stall, which also makes a thread that stopped making progress
+ * look the same as one with nothing to do. One line after SWITCH_STALL_IDLE_NS parked, then one per SWITCH_STALL_IDLE_REPEAT_NS
+ * for as long as the same park (last_run_time) lasts, tells a reader of the log which of the two a 0 run window was.
+ */
+#define SWITCH_STALL_IDLE_NS        10000000000ull
+#define SWITCH_STALL_IDLE_REPEAT_NS 20000000000ull
+
+struct switch_stall_idle {
+    bool seen;
+    uint64_t key;      /* last_run_time of the park reported */
+    uint64_t reported; /* when the last line for it was due */
+};
+
+static inline bool switch_stall_idle_due(struct switch_stall_idle *i, const struct switch_stall_sample *s,
+                                         uint64_t idle_after, uint64_t repeat_every)
+{
+    if (!s->waiting || !s->run_loop_idle || s->now < s->last_run || s->now - s->last_run < idle_after) {
+        return false;
+    }
+    if (i->seen && i->key == s->last_run && s->now - i->reported < repeat_every) {
+        return false;
+    }
+    i->seen = true;
+    i->key = s->last_run;
+    i->reported = s->now;
+    return true;
+}
+
+/*
  * What ran while a stall lasted: every thread's time on a core (mach absolute time) when its first line is written,
  * sorted by thread id, and at its end the threads that gained the most since. A thread the snapshot never saw began
  * after it, so all its time counts, unless the snapshot was cut short (`complete` false) and may have missed it.

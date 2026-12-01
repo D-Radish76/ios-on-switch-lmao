@@ -49,6 +49,30 @@ int xnu_stall_step(const struct xnu_stall_sample *s, uint64_t threshold)
     return (int)switch_stall_step(&episode, &sample);
 }
 
+static struct switch_stall_idle idle_state;
+
+void xnu_stall_idle_reset(void)
+{
+    const struct switch_stall_idle none = {0};
+    idle_state = none;
+}
+
+int xnu_stall_idle_due(const struct xnu_stall_sample *s, uint64_t idle_after, uint64_t repeat_every)
+{
+    const struct switch_stall_sample sample = convert(s, 0);
+    return switch_stall_idle_due(&idle_state, &sample, idle_after, repeat_every);
+}
+
+uint64_t xnu_stall_idle_ns(void)
+{
+    return SWITCH_STALL_IDLE_NS;
+}
+
+uint64_t xnu_stall_idle_repeat_ns(void)
+{
+    return SWITCH_STALL_IDLE_REPEAT_NS;
+}
+
 uint64_t xnu_stall_since(void)
 {
     return episode.since;

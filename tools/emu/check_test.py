@@ -243,7 +243,7 @@ class GuiRunTest(unittest.TestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(check.finish_gui(run, watch, None), 5)
-            gui_test.png(run / 'screen.png', [(0, 0, 0)] * 4000, 40)
+            gui_test.png(run / 'screen.png', gui_test.blank(), gui_test.W)
             self.assertEqual(check.finish_gui(run, watch, None), 2)
         text = out.getvalue()
         self.assertIn('frame NOT saved at springboard: png: x; ppm: y', text)
@@ -263,9 +263,12 @@ class GuiRunTest(unittest.TestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(check.finish_gui(run, watch, None), 5)
-            gui_test.png(run / 'screen.png', [(0, 0, 0)] * 4000, 40)
+            gui_test.png(run / 'screen.png', gui_test.blank(), gui_test.W)
             self.assertEqual(check.finish_gui(run, watch, None), 2)
-            gui_test.png(run / 'screen.png', [(0, 0, 0)] * 3990 + [(255, 255, 255)] * 10, 40)
+            gui_test.png(run / 'screen.png', gui_test.gui_frame(), gui_test.W)
+            gui_test.png(run / 'screen.png', gui_test.boot_logo(), gui_test.W)
+            self.assertEqual(check.finish_gui(run, watch, None), 2)
+            gui_test.png(run / 'screen.png', gui_test.gui_frame(), gui_test.W)
             self.assertEqual(check.finish_gui(run, watch, None), 0)
             self.assertEqual(check.finish_gui(run, watch, 'panic(cpu 0): x'), 1)
         self.assertTrue((run / 'gui.json').exists())

@@ -34,6 +34,47 @@ def png(path: Path, pixels: list[tuple[int, int, int]], width: int, colour=2) ->
     )
 
 
+W, H = 400, 300
+
+
+def blank() -> list[tuple[int, int, int]]:
+    return [(0, 0, 0)] * (W * H)
+
+
+def boot_logo(width=W, height=H) -> list[tuple[int, int, int]]:
+    """Anti-aliased greys in the middle and a partly filled bar under them: what the kernel's video console draws."""
+    pixels = [(0, 0, 0)] * (width * height)
+    cx, cy = width // 2, height // 2
+    for y in range(cy - 40, cy + 40):
+        for x in range(cx - 30, cx + 30):
+            grey = (abs(x - cx) * 7 + abs(y - cy) * 3) % 256
+            pixels[y * width + x] = (grey, grey, grey)
+    for x in range(cx - 40, cx + 10):
+        pixels[(cy + 60) * width + x] = (255, 255, 255)
+    return pixels
+
+
+def console_text(tint=(0, 255, 0), second=None) -> list[tuple[int, int, int]]:
+    """Flat glyph strokes in rows over the whole frame: the XNU diagnostic screen."""
+    pixels = [(0, 0, 0)] * (W * H)
+    for line in range(20):
+        for x in range(10, 380, 9):
+            for dy in range(7):
+                for dx in range(3):
+                    colour = second if second and line % 2 else tint
+                    pixels[(10 + line * 14 + dy) * W + x + dx] = colour
+    return pixels
+
+
+def gui_frame() -> list[tuple[int, int, int]]:
+    return [((x * 3) % 256, (y * 5) % 256, (x + y) % 256) for y in range(H) for x in range(W)]
+
+
+def colour_bars() -> list[tuple[int, int, int]]:
+    bars = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0)]
+    return [bars[x * 4 // W] for _ in range(H) for x in range(W)]
+
+
 def log(boot=PENDING, sb=26, runs=4, bb=58, swaps=600, rate=59, tenth=9):
     return [
         SCHED.format(boot=boot, sb=sb, runs=runs, bb=bb),
@@ -83,17 +124,119 @@ class GuiPointsTest(unittest.TestCase):
         self.assertEqual(gui.process_of('SpringBoard.main'), 'SpringBoard')
         self.assertEqual(gui.process_of('MobileSafari.main'), 'MobileSafari')
 
+    def kind(self, pixels, width=W):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'screen.png'
+            png(path, pixels, width)
+            return gui.judge([], path)['pixels']
+
     def test_frames(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'screen.png'
             for colour in (2, 6):
-                png(path, [(0, 0, 0)] * 4000, 40, colour)
+                png(path, blank(), W, colour)
                 self.assertEqual(gui.judge([], path)['pixels'][0], 'missing')
-                png(path, [(0, 0, 0)] * 3990 + [(255, 255, 255)] * 10, 40, colour)
-                self.assertEqual(gui.judge([], path)['pixels'], ('direct', '2 colours, 0.25% off the commonest'))
+                png(path, gui_frame(), W, colour)
+                self.assertEqual(gui.judge([], path)['pixels'][0], 'direct')
             png(path, [(i % 256, (i * 7) % 256, (i * 13) % 256) for i in range(4000)], 40)
             self.assertEqual(gui.read_png(path)[2][:3], bytes((0, 0, 0)))
         self.assertEqual(gui.judge([], None)['pixels'][0], 'unobservable')
+
+    def test_the_boot_logo_and_its_bar_are_not_the_gui(self):
+        status, detail = self.kind(boot_logo())
+        self.assertEqual(status, 'missing')
+        self.assertIn('screen.png boot-logo', detail)
+        self.assertIn('nothing but the kernel drew', detail)
+
+    def test_a_rotated_boot_logo_is_still_the_boot_logo(self):
+        self.assertIn('boot-logo', self.kind(boot_logo(300, 400), 300)[1])
+
+    def test_kernel_console_text_is_not_the_gui_in_any_tint(self):
+        for tint in ((0, 255, 0), (255, 255, 255), (255, 176, 0)):
+            status, detail = self.kind(console_text(tint))
+            self.assertEqual(status, 'missing', tint)
+            self.assertIn('console-text', detail)
+        status, detail = self.kind(console_text((0, 255, 0), (255, 255, 255)))
+        self.assertEqual((status, 'console-text' in detail), ('missing', True))
+
+    def test_colour_alone_is_not_the_gui_but_a_picture_is(self):
+        self.assertIn('console-text', self.kind(console_text((255, 0, 128)))[1])
+        self.assertEqual(self.kind(gui_frame())[0], 'direct')
+        self.assertIn('gui-candidate', self.kind(gui_frame())[1])
+        self.assertEqual(self.kind(colour_bars())[0], 'direct')
+
+    def test_a_small_picture_is_the_boot_logo_only_when_grey_and_in_the_middle(self):
+        coloured = boot_logo()
+        coloured = [(g, 0, 255 - g) if g else (0, 0, 0) for g, _, _ in coloured]
+        self.assertEqual(self.kind(coloured)[0], 'direct')
+        corner = [(0, 0, 0)] * (W * H)
+        for y in range(10, 90):
+            for x in range(10, 70):
+                grey = (x * 7 + y * 3) % 256
+                corner[y * W + x] = (grey, grey, grey)
+        self.assertEqual(self.kind(corner)[0], 'direct')
+
+    def test_sparse_but_anti_aliased_text_is_a_picture(self):
+        text = [(g, g, g) if g else (0, 0, 0) for g in (((i * 37) % 255 + 1) if p != (0, 0, 0) else 0 for i, p in enumerate(console_text()))]
+        self.assertEqual(self.kind(text)[0], 'direct')
+
+    def test_one_colour_is_blank(self):
+        self.assertIn('blank', self.kind(blank())[1])
+
+    def test_a_run_is_judged_by_every_frame_it_saved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            png(run / 'screen.png', boot_logo(), W)
+            png(run / 'shot-springboard.png', console_text(), W)
+            self.assertEqual(gui.find_shots(run), [run / 'shot-springboard.png'])
+            frame, _ = gui.find_frame(run)
+            both = gui.judge([], frame, '', gui.find_shots(run))['pixels']
+            self.assertEqual(both[0], 'missing')
+            self.assertIn('shot-springboard.png console-text', both[1])
+            self.assertIn('screen.png boot-logo', both[1])
+            png(run / 'shot-display-active.png', gui_frame(), W)
+            self.assertEqual(gui.judge([], frame, '', gui.find_shots(run))['pixels'][0], 'direct')
+
+    STUB_YES = '[     3.100000] SwitchAccelStub: switch-no-gpu found value 1, publishing the stub'
+    STUB_SEEN = '[     3.200000] SwitchAccelStub: published, 1 IOAcceleratorES visible to matching'
+    STUB_NO = '[     3.100000] SwitchAccelStub: switch-no-gpu absent value 0, not publishing the stub'
+    GPU_THREAD = '[    62.000000] SwitchSched 2/2 (the render server\'s GPU threads); raw.submit[58] 47/47 a b c: 5 runs 1/2/3 us'
+
+    def test_publishing_the_stub_is_its_own_point(self):
+        self.assertEqual(gui.judge(log(), None)['accel-stub'][0], 'unobservable')
+        self.assertEqual(gui.judge([self.STUB_NO, *log()], None)['accel-stub'][0], 'missing')
+        self.assertEqual(gui.judge([self.STUB_YES, *log()], None)['accel-stub'][0], 'missing')
+        found = gui.judge([self.STUB_YES, self.STUB_SEEN, *log()], None)['accel-stub']
+        self.assertEqual(found[0], 'direct')
+        self.assertIn('1 IOAcceleratorES visible', found[1])
+        zero = self.STUB_SEEN.replace(', 1 ', ', 0 ')
+        self.assertEqual(gui.judge([self.STUB_YES, zero], None)['accel-stub'][0], 'missing')
+
+    def test_cpu_rendering_is_implied_only_by_the_stub_a_drawn_frame_and_silent_gpu_threads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            lines = [self.STUB_YES, self.STUB_SEEN, *[x for x in log() if '2/2' not in x]]
+            png(run / 'screen.png', gui_frame(), W)
+            frame = run / 'screen.png'
+            self.assertEqual(gui.judge(lines, frame)['cpu-render'][0], 'implied')
+            self.assertEqual(gui.judge([*lines, self.GPU_THREAD], frame)['cpu-render'][0], 'missing')
+            png(run / 'screen.png', boot_logo(), W)
+            self.assertEqual(gui.judge(lines, frame)['cpu-render'][0], 'missing')
+            png(run / 'screen.png', gui_frame(), W)
+            self.assertEqual(gui.judge(log(), frame)['cpu-render'][0], 'unobservable')
+            self.assertEqual(gui.judge(lines, None)['cpu-render'][0], 'unobservable')
+            self.assertNotEqual(gui.judge(lines, frame)['cpu-render'][0], 'direct')
+            self.assertEqual(gui.judge([self.STUB_NO, *lines[2:]], frame)['cpu-render'][0], 'missing')
+
+    def test_what_springboard_waits_on_is_the_last_stall_line(self):
+        idle = '[    41.000000] SwitchStall: SpringBoard[26] main thread 0x10e idle in its run loop for 10.2 s (not a stall)'
+        blocked = '[    13.000000] SwitchStall: SpringBoard[26] main thread 0x10d blocked 2.1 s (since 11.0 s of uptime, pri 47): x'
+        other = '[    14.000000] SwitchStall: backboardd[58] main thread 0x160 blocked 2.0 s: y'
+        self.assertEqual(gui.judge(log(), None)['springboard-wait'][0], 'missing')
+        self.assertEqual(gui.judge([], None)['springboard-wait'][0], 'unobservable')
+        found = gui.judge([*log(), blocked, other, idle], None)['springboard-wait']
+        self.assertEqual(found[0], 'direct')
+        self.assertIn('2 lines, last at 41 s: idle in its run loop for 10.2 s', found[1])
 
     def test_no_frame_is_not_a_blank_frame(self):
         status, detail = gui.judge([], None, 'png: GenericError: Enable PNG support with libpng for screendump')['pixels']
@@ -104,11 +247,10 @@ class GuiPointsTest(unittest.TestCase):
     def test_a_ppm_frame_is_judged_like_a_png(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'screen.ppm'
-            blank = b'P6\n40 100\n255\n' + bytes(40 * 100 * 3)
-            path.write_bytes(blank)
+            path.write_bytes(b'P6\n%d %d\n255\n' % (W, H) + bytes(W * H * 3))
             self.assertEqual(gui.judge([], path)['pixels'][0], 'missing')
-            path.write_bytes(blank[:-30] + b'\xff' * 30)
-            self.assertEqual(gui.judge([], path)['pixels'], ('direct', '2 colours, 0.25% off the commonest'))
+            path.write_bytes(b'P6\n%d %d\n255\n' % (W, H) + b''.join(bytes(p) for p in gui_frame()))
+            self.assertEqual(gui.judge([], path)['pixels'][0], 'direct')
             self.assertEqual(gui.find_frame(Path(tmp)), (path, ''))
 
     def test_find_frame_names_the_capture_failure(self):

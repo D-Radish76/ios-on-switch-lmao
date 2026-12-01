@@ -395,6 +395,45 @@ bazel run //tools/emu:gui -- $R1 $R2
 
 The first two decide what SpringBoard waits on. The `SwitchSched 2/2` and display lines compare GPU activity between the two runs.
 
+## M6: the two saved runs (Mac 2026-12-01 11:48 JST)
+
+Read from `kernel.log` of both runs (`SwitchStall` and `SwitchSched` lines). Erista ADT, hold 60, one trial each.
+
+| | R1 `ios17-erista-20261201-110006`, `switch-no-gpu` | R2 `ios17-erista-20261201-111327`, no `switch-no-gpu` |
+| --- | --- | --- |
+| SpringBoard main thread | pid 26, 0x10e | pid 26, 0x10d |
+| waits that ended | logd 8.13 s (2.3 s), xpcproxy 10.15 s (2.4 s), lsd 14.24 s (3.7 s) | logd 7.97 s (2.2 s) |
+| wait with no end line | 17.66 s: special reply port, receiver unknown | 13.16 s: backboardd pid 58 thread 0x160 in a semaphore wait (kernel continuation 0xfffffff00748a970), ended 42.43 s after 31.3 s; 44.35 s: waits on its own thread 0x14d by ulock, that thread in Mach IPC |
+| backboardd.main | 23.27 s runnable, not run, until 35.77 s (14.5 s); again 2.2 s until 38.80 s | none reported |
+| SpringBoard.main runs | 0 at about 41, 51 and 61 s | 278 at about 51 s, 0 at about 61 s |
+
+Common to both: no GPU thread in `SwitchSched 2/2`; cpu-copies, gpu copies, new maps, gpu timeouts and underflow frames 0; about 60 swaps/s; no `SwitchCrash` line for SpringBoard or backboardd; no System Boot Complete.
+
+### The 31.3 s wait and QuartzCore's 30 s accelerator poll (R2)
+
+`SwitchAccelStub.cpp` records the poll: `CAMetalContextCreate` tries `IOServiceGetMatchingServices(IOAcceleratorES)` 300 times with `usleep(100000)`, so 30 s plus call overhead, inside a `dispatch_once` block. The facts that fit: the wait ended at 42.43 s, 42.43 minus 30 is 12.4 s, and backboardd pid 58 existed before SpringBoard blocked at 13.16 s (the 21.13 s time is only when `SwitchSched` first named its threads). A `dispatch_once` waiter blocks in a semaphore wait on the thread running the block, and the blocked thread 0x160 is in a semaphore wait. The facts that do not fit or are missing: nothing shows that 0x160 is a `dispatch_once` waiter or which thread sleeps; R1 has the stub and still shows a 31.4 s display-active, so the poll alone does not explain the 15.4 s gap between the runs (a full poll would give about 30 s); SpringBoard blocks for different reasons in R1. Not concluded.
+
+What would decide it, from the saved R2 log: the begin line's `waits for` part (which backboardd thread, whether it is blocked in a sleep or on a lock, its kernel continuation unslid with `atos -o kernel.macho`), and from a new run the `SwitchAccelStub` lines (with the stub published, the 30 s wait should be absent from the same point).
+
+### backboardd.main runnable, not run for 14.5 s (R1)
+
+Read from source, no policy change made. `SwitchBootBand` (`osfmk/kern/switch_boot_band.c`) lowers only the processes named in `band_names` (daemons such as `mobileassetd`, `ReportCrash`, `analyticsd`), until System Boot Complete or 60 s of uptime. backboardd and SpringBoard are not in it, so the band does not hold backboardd.main back. The band is open at 23 to 38 s (no Boot Complete yet), and what it does to a thread it holds is to run it in the background bucket, which still gets a share of a busy core. So the candidates are other threads that ran for 14.5 s: the begin line carries the census of what each core ran and the end line the threads that ran most since the begin (`on a core since its first line`), both written by `SwitchStall`. Those two lines are in the saved R1 log and have not been read here. Whether the machine has one core in this run is not stated in the data given. No conclusion about priorities, the clutch scheduler or the band without them.
+
+### SpringBoard.main at 0 runs late in both runs
+
+R1: the wait that began at 17.66 s has no end line in the list given, and `SwitchStall` writes an end line at the first sample that finds the thread running again. A begin without an end, with 0 runs at 41, 51 and 61 s, fits one wait that never ended. It is an inference from a list that may be abridged. R2: 0 runs at 61 s after 44.35 s, with the in-process ulock wait begun at 44.35 s and no end named.
+
+Can `SwitchStall` see a long wait? Yes: one begin line at 2 s, one end line when the thread runs again, nothing between. Two gaps remain:
+
+- An idle run loop (a receive on a port set) is not a stall by design, so a main thread that is simply idle prints nothing, and cannot be told from one that is stuck. Added: `SwitchStall: SpringBoard[pid] main thread 0x.. idle in its run loop for N s (not a stall)` after 10 s parked and every 20 s while it lasts (`stall.h`, DEV/DEBUG). The scheduling policy is untouched.
+- A special reply port wait with an unknown receiver gave no reason. Added to the same line when it is the case: `request not received, sync link N` (0 none, 1 port, 2 to 3 workloop, 4 reply sent), read from the port with the lock the code already takes.
+
+### What was added (DEV/DEBUG only, host tested where it can be)
+
+- `SwitchAccelStub`: `switch-no-gpu found|absent value N, publishing|not publishing the stub` on every start, and `published, N IOAcceleratorES visible to matching` after registering. A failure still panics. Not built here.
+- `tools/emu/screen.py` and `gui.py`: frames sort into `blank`, `boot-logo`, `console-text` and `gui-candidate`; `pixels` is `direct` only for a candidate. Colour alone no longer counts: a green XNU diagnostic screen, an amber one and a coloured logo-sized splash are covered by tests (the splash is a candidate, by design). `accel-stub`, `cpu-render` (at most `implied`) and `springboard-wait` are new points. Thresholds are not measured on a home screen.
+- Tests: `xnu_stall_test` three idle cases (run here with a hand-built g++ harness; the Bazel target is not run), `gui_test`, `check_test`, with mutants checked.
+
 ## Stages
 
 Order follows the owner's priority list. "Reusable" means shared with the OLED build unchanged.

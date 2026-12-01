@@ -182,3 +182,42 @@ TEST(XnuStall, MostRunSinceTheFirstLine)
     EXPECT_EQ(xnu_stall_most(tids, cpus, 5, true, idleTids, idle, 5, 4, top, gains), 0u);
     EXPECT_EQ(top[0], 0u);
 }
+
+TEST(XnuStall, IdleRunLoopLineIsOncePerParkThenEveryRepeat)
+{
+    constexpr uint64_t kAfter = 10, kRepeat = 20;
+    xnu_stall_idle_reset();
+    EXPECT_EQ(xnu_stall_idle_ns(), 10000000000ull);
+    EXPECT_EQ(xnu_stall_idle_repeat_ns(), 20000000000ull);
+    const xnu_stall_sample early = Waiting(100, 100 + kAfter - 1, true);
+    EXPECT_EQ(xnu_stall_idle_due(&early, kAfter, kRepeat), 0);
+    const xnu_stall_sample first = Waiting(100, 100 + kAfter, true);
+    EXPECT_EQ(xnu_stall_idle_due(&first, kAfter, kRepeat), 1);
+    const xnu_stall_sample again = Waiting(100, 100 + kAfter + kRepeat - 1, true);
+    EXPECT_EQ(xnu_stall_idle_due(&again, kAfter, kRepeat), 0);
+    const xnu_stall_sample second = Waiting(100, 100 + kAfter + kRepeat, true);
+    EXPECT_EQ(xnu_stall_idle_due(&second, kAfter, kRepeat), 1);
+}
+
+TEST(XnuStall, IdleRunLoopLineStartsOverWhenTheThreadRanInBetween)
+{
+    constexpr uint64_t kAfter = 10, kRepeat = 20;
+    xnu_stall_idle_reset();
+    const xnu_stall_sample first = Waiting(100, 120, true);
+    EXPECT_EQ(xnu_stall_idle_due(&first, kAfter, kRepeat), 1);
+    // A new park (last_run moved) is a new line as soon as it is long enough, however recent the last one was.
+    const xnu_stall_sample next = Waiting(125, 136, true);
+    EXPECT_EQ(xnu_stall_idle_due(&next, kAfter, kRepeat), 1);
+}
+
+TEST(XnuStall, IdleRunLoopLineIgnoresOtherWaitsAndRunningThreads)
+{
+    constexpr uint64_t kAfter = 10, kRepeat = 20;
+    xnu_stall_idle_reset();
+    const xnu_stall_sample blocked = Waiting(100, 500, false);  // a stall, not an idle run loop
+    EXPECT_EQ(xnu_stall_idle_due(&blocked, kAfter, kRepeat), 0);
+    const xnu_stall_sample running = Running(100, 500);
+    EXPECT_EQ(xnu_stall_idle_due(&running, kAfter, kRepeat), 0);
+    const xnu_stall_sample future = Waiting(600, 500, true);  // a clock that stepped back
+    EXPECT_EQ(xnu_stall_idle_due(&future, kAfter, kRepeat), 0);
+}
