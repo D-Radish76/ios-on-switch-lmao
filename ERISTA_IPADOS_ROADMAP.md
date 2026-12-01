@@ -735,6 +735,109 @@ The pc is 0, so the faulting instruction is not a place in any image. What is kn
 
 The two crashes (iconservicesagent, bluetoothd) are not tied to the SpringBoard waits by anything in hand.
 
+## M6: the check-in, and what the reply port's bits say (Mac 2026-12-01 17:57 JST, `0fe68c98f`)
+
+The Mac regression tests passed 4 of 4. One hold 240 run on the new kernel gave the extra IPC lines and four more user frames.
+
+### The first wait, seen from the destination
+
+The Foundation NSXPC wait (about 171 s this time) printed, for the port the request is queued at: its receive right is in transit, in a message queued at a port that lsd[97] receives. `reply port: a message was sent to it no, its link was lost no`. SpringBoard resumed after 171.4 s.
+
+Read plainly: the service port the request went to was not held by any task. Its receive right sat in a message in lsd's queue, and the request waited behind that. lsd had to dequeue that message before it could serve anything on the port. That agrees with the earlier lsd chain (lsd blocked, then running again) and says what lsd had not done: take one particular message. What the message is is not shown. A reply that carries a service's receive right to its daemon is how a bootstrap check-in answers, which would fit, and nothing here shows it. Why lsd took 171 s to get to it is the open part, and the 174 s question of the 15:36 entry (timeout or work) is still open.
+
+### The second wait, and the frames above it
+
+BoardServices wait: `sync link 4 NO_LINKAGE`, `a message was sent to it no`, `its link was lost yes`; no return seen. The four frames after the first eight, resolved with the cache:
+
+| frame | symbol |
+| --- | --- |
+| 0x18f692858 | `-[BKSSystemShellService _checkIn]` +264 (BackBoardServices) |
+| 0x1a70f85c0 | `_FBSystemShellInitialize` +692 (FrontBoard) |
+| 0x1cfa38d60 | `_SBSystemAppMain` +5088 (SpringBoard) |
+| 0x1a945e228 | `start` +1520 (dyld) |
+
+Whole path: dyld `start`, `SBSystemAppMain`, `FBSystemShellInitialize`, `-[BKSSystemShellService _checkIn]`, `BSXPCServiceConnectionProxy` and `BSXPCServiceConnectionMessage`, `xpc_connection_send_message_with_reply_sync`, libdispatch, `mach_msg`. SpringBoard's main thread is inside the system shell check-in at startup, waiting for a synchronous reply. Not known: the service name, the protocol, the selector, the request, and which process answers. The first wait (the lsd one, from 15.7 s) had its callers above the 8th frame unread, so whether it was under the same startup path is not known; this one began at about 190 s.
+
+### Every route that sets `ip_srp_lost_link` (xnu-10063)
+
+The bit exists only in DEVELOPMENT and DEBUG kernels. It is written in one place: `ipc_special_reply_port_lost_link` (`ipc_port.c`), called from `ipc_port_adjust_special_reply_port_locked` when the new link state is NO_LINKAGE and the caller passed `IPC_PORT_ADJUST_SR_ENABLE_EVENT`. One caller passes that flag: `filt_machport_turnstile_complete_port` (`ipc_pset.c`), for a special reply port that still points at the knote being completed. The bit is set only if `ip_srp_msg_sent` is still 0 then. The port must be in state WORKLOOP_KNOTE (state ANY returns early) and the knote must be the one it was stashed on.
+
+`filt_machport_turnstile_complete_port` is reached from four places:
+
+| route | when |
+| --- | --- |
+| `filt_machport_touch` with `EV_ENABLE` | a receive knote is re-enabled after a delivery; the usual end of one request's handling in a libdispatch or XPC server |
+| `filt_portdetach` | the receive right's knote is detached |
+| `filt_psetdetach` | the port set's knote is detached |
+| `filt_wldetach_sync_ipc` (called from `kern_event.c`) | a workloop's sync wait knote is detached |
+
+Cleared by: `ipc_special_reply_port_bits_reset` when a thread binds a special reply port (`ipc_tt.c`), and by `mach_port_special_reply_port_reset_link`, which libsyscall's `mach_sync_ipc_link_monitoring_start` and `_stop` call (read and clear). `ip_srp_msg_sent` is set by `ipc_kmsg_send` for any message queued to a special reply port (a reply, or a send-once notification the kernel sends when the right is destroyed unused) and cleared when the client completes a receive.
+
+What `lost yes, sent no, state NO_LINKAGE` says, with these routes:
+
+- The port was linked through a workloop knote (state 2). That is the pattern of a server that received the request on a kqueue with a turnstile.
+- A knote completion happened for it, most plausibly the re-enable after the handler returned, while nothing had been queued to the reply port.
+- So the server took the request, finished that event, and as of the observation had neither replied nor dropped the reply right (destroying it would have queued a notification and set `sent`). The reply right is still held, by that server or by something it handed it to, or sits in a message.
+- This is the normal shape of a reply sent later from another queue. Alone it is not a fault. It also fits a reply that waits on something that is not ready.
+- It explains why no pid is recorded: the pid is stashed only on the transition from state 1, and this port came from state 2.
+
+What it does not say: which process the server is. The knote completion ran in the server's context, and the kernel did not keep that pid. Not shown: that backboardd is the server.
+
+### What to do about the receiver, design only
+
+Routes, from cheapest and safe to the one that needs approval:
+
+1. Static (Mac, below): the service name from `_checkIn`'s own code, then the launchd job that declares it (a `MachServices` key in a LaunchDaemons plist of the OS cryptex). That names the process by what the system says, with no run.
+2. From a saved run: backboardd's own lines when the wait began: its main thread's `SwitchStall` begin, idle or runnable lines, and the `SwitchSched` rows. A server that took the request and is idle in its run loop looks different from one stuck in a wait. Not read here.
+3. Kernel, DEV/DEBUG, small, not made: when the link is lost, write the current task's pid into `ip_pid` (what the 1 to 4 transition already does for a plain receive). The knote completion runs in the server's context, so the next run would print `its pid was recorded when the link closed: backboardd[58]`. It writes a debug field the stackshot code also reads, which is why it waits for a yes.
+
+### `_checkIn`: the disassembly procedure (Mac, nothing is changed)
+
+Addresses are cache addresses, as printed (`dsc 0x...`). Return addresses point after the call, so `_checkIn` starts at `0x18f692750` (return address minus its +264) and the call is the instruction at `0x18f692854`. The same arithmetic gives `FBSystemShellInitialize` at `0x1a70f830c` and `SBSystemAppMain` at `0x1cfa37980`.
+
+The flags below are those of the current ipsw documentation (blacktop.github.io); the installed 3.1.756 may differ, so the first command is the check. That page's examples say `ipsw dsc` where its usage says `ipsw dyld`; if one does not exist, use the other.
+
+```sh
+DSC=/tmp/switch-cryptex/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64
+A2S=~/Library/Caches/switch-ios/symbols/21H461-arm64.a2s
+ipsw dyld disass --help | head -50
+ipsw dyld a2s "$DSC" 0x18f692858 --cache "$A2S" -i          # symbol, image, segment
+ipsw dyld disass "$DSC" --cache "$A2S" -a 0x18f692750 -c 120 > checkin.s
+ipsw dyld macho "$DSC" BackBoardServices -o > bks.objc      # class, methods, protocols
+ipsw dyld macho "$DSC" BackBoardServices -s > bks.strings   # C strings
+grep -n -i "systemshell\|checkin\|check-in" bks.objc bks.strings
+```
+
+What to read in `checkin.s` and record:
+
+1. Every `bl` and `blr` with its symbol: the order is the story (`objc_msgSend`, a block call, `-[BSXPCServiceConnectionProxy ...]`, a `dispatch_*` call).
+2. The selector of each `objc_msgSend`: the register that holds it is loaded from a selector reference (`__objc_selrefs`); ipsw's annotation or `bks.objc` names it. The selector sent to the proxy is the protocol method that crosses the wire.
+3. The connection: where `x0` of that send comes from (an ivar of `self`, a property, a global) and where that object is made. That is the init or the `+sharedInstance` of `BKSSystemShellService`; take the method names from `bks.objc` and disassemble them the same way (`-a` with their addresses from `ipsw dyld a2s` of the symbol, or `-s` with the name).
+4. The service name: a string constant (an `NSString` or CFString in `__DATA_CONST`, or a C string) passed to `createImplementationOfProtocol:forClass:withName:`. `bks.strings` has it if it is a C string; for a CFString, the pointer in the disassembly is the lookup (`ipsw dyld a2s` on it).
+5. The protocol: the `Protocol` passed as the first argument (`bks.objc` lists the protocol with its methods, which gives the argument list of the check-in).
+
+Then the destination: `grep -r <service name> <cryptex>/System/Library/LaunchDaemons <cryptex>/usr/libexec` finds the job that declares it, or the binary that registers it, and `strings` on `backboardd` in the same cryptex answers whether it is backboardd.
+
+### The server side (design, nothing run)
+
+Once the name and the protocol are known:
+
+1. Find the implementer: the class in `backboardd` (or the daemon the name points to) that adopts the protocol. `strings` of the binary in the cryptex, or ipsw's Mach-O listing of its Objective-C info (its flags are not checked here), gives the class and its methods; its checkIn method is the handler of this request.
+2. Read the handler's path to its reply: what it does before replying (waits on a semaphore or a dispatch group, asks another service, needs the display, the HID system, an IOKit service), and whether it replies from another queue (which matches `lost yes, sent no`).
+3. From that list, the initialisation conditions: which of those need things this machine does not provide yet (a service not registered, an IOKit class not matched, a framebuffer or accelerator, a sysctl, a file). Each is a candidate contract, not a cause.
+4. From a saved run: whether backboardd had reached what the handler needs. backboardd first appears at about 21 s in the runs where SpringBoard starts first, and the check-in was asked at about 190 s, so if backboardd is the server, it existed for about 170 s and did not answer.
+
+### Could `switch-no-gpu`, `IOAcceleratorES` or the display driver matter
+
+Possible, not shown. For and against, from what is in hand:
+
+- The check-in is early (`SBSystemAppMain`, under `dyld start`) and has no visible graphics call before it in these frames.
+- A backboardd that runs the render server and the display would plausibly have to be up before it declares the system shell checked in; nothing read here says that, and the handler decides it.
+- Without `switch-no-gpu` (run `ios17-erista-20261201-111327`) SpringBoard's main thread waited on backboardd's semaphore from 13.158 s for 31.3 s and then on its own thread; whether that run ever reached `_checkIn` is not known. Resolving that run's stack with the cache says which call it was in. If it was `_checkIn` too, the stub is not what holds it; if it was QuartzCore, the check-in was not reached there.
+- The stub is matched and the display driver retires swaps (44176 in the 600 s run), so neither is absent. Whether either is what the handler needs is open.
+
+Held as questions: does the handler wait for the display being ready, and does it wait for a service that does not exist here. Both are answered by the handler's code, not by a run.
+
 ## Stages
 
 Order follows the owner's priority list. "Reusable" means shared with the OLED build unchanged.
