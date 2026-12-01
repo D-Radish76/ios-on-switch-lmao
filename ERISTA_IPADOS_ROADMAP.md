@@ -517,6 +517,58 @@ What would show it, as a design (not implemented, no change in this commit): for
 
 Not yet, and not as a pair. Four runs show the same shape: SpringBoard is waiting on an lsd request from 15.8 to 18.3 s and never returns in the remaining 40 s or more. A longer hold would tell whether something times out (an XPC or LaunchServices timeout can be tens of seconds), which is worth one run. As a comparison of two 240 s runs it is weak: two start orders occur (SpringBoard first in three runs, backboardd first in one) and the runs differ by 8 to 9 s in when backboardd appears, so a single pair mixes order and configuration. If it is run, it is one run, with the chain diagnostics already in, after the symbols say what the stack is, and the first-seen times of SpringBoard and backboardd must be recorded with it. The frozen items stay frozen.
 
+## M6: what the SpringBoard stack is (Mac 2026-12-01 15:36 JST)
+
+The shared cache of the 17.7.11 (21H461) OS cryptex was found at `bazel-out/darwin_arm64-fastbuild/bin/ipsw/21H461_system_cryptex/044-76034-038.dmg` under the Bazel output base (the `vendor/unixnu-qemu/.cache/...` path in the `check-dyld-cache-imports.py` docstring is not where it is now), from `~/Downloads/ioswitch-build/iPadOS17.ipsw`. `ipsw` 3.1.756 resolved all eight addresses. Its ObjC pass ended with `unexpected EOF`; the 12,961,349-symbol cache `~/Library/Caches/switch-ios/symbols/21H461-arm64.a2s` was written, and the Objective-C method names resolved.
+
+| frame | symbol |
+| --- | --- |
+| 0x1cb7841b0 | `_mach_msg_overwrite` +492 |
+| 0x1cb783fb8 | `_mach_msg` +20 |
+| 0x18f56df34 | `__dispatch_mach_send_and_wait_for_reply` +524 |
+| 0x18f56e2dc | `_dispatch_mach_send_with_result_and_wait_for_reply$VARIANT$mp` +56 |
+| 0x1dd673df0 | `_xpc_connection_send_message_with_reply_sync` +256 |
+| 0x186e80d10 | `_NSXPCCONNECTION_IS_WAITING_FOR_A_SYNCHRONOUS_REPLY` +12 |
+| 0x186e7d528 | `-[NSXPCConnection _sendInvocation:orArguments:count:methodSignature:selector:withProxy:]` +2024 |
+| 0x186eecb10 | `-[NSXPCConnection _sendSelector:withProxy:arg1:]` +112 |
+
+What this shows: the SpringBoard main thread is in a synchronous NSXPC call, inside `mach_msg` waiting for the reply, which agrees with the kernel side (a special reply port wait). `_NSXPCCONNECTION_IS_WAITING_FOR_A_SYNCHRONOUS_REPLY` is a frame NSXPC puts on the stack for exactly that state. The same eight addresses came from the 12:27, 13:51 and 15:02 runs.
+
+What it does not show: the destination service, the selector, the request, or who sends the reply. The kernel side named lsd as the owner in earlier waits of the same thread; the last wait of the 15:02 run was "request not received", so that wait's peer is not established. Nothing here says deadlock, an IPC fault or a scheduler fault.
+
+### Callers above `_sendSelector:withProxy:arg1:`
+
+`switch_stall_put_user` copies in the frame-pointer chain with a bound of `STALL_UFRAMES` (8, `stall_snapshot.h`). Exactly eight frames were printed, so the chain was cut by the bound, not ended; the frames above, which name the caller (the SpringBoard code that makes the request), were not read. The existing source gives two ways, both a change to the diagnostics and so not made now:
+
+1. Raise the bound. The line is capped at `STALL_LINE` 900 characters (under the 1 KiB `os_log` record) and already carries the wait, the owner, the chain and the kernel frames, so the extra frames do not fit in it; they would go in a second line of the same stall (`SwitchStall: SpringBoard[pid] user frames continued: ...`) with the same address form (`dsc <unslid>`, `main+<offset>`).
+2. `threads.c` and `frames.c` only walk kernel frames, and the real-device wake stackshot (`tools/deploy/pull_logs.py`) is a real-device path, excluded.
+
+With the cache now resolvable, a second line of 16 more frames per stall would be enough to name the SpringBoard caller.
+
+### A hold 240 run to see whether the wait ends
+
+Purpose: whether the wait ends by itself (a timeout or a slow peer), and what changes if it does. Not a performance comparison; one run, one configuration; no pairing with another configuration.
+
+Run (existing kernel, nothing rebuilt): `bazel run //tools/emu:check -- --kind=ios17 --board=erista --until gui --hold 240 --bootargs "switch-no-gpu"`. `--hold` is guest seconds. The Erista heartbeat arms at about 9.8 s and a 240 s hold has passed on the OLED board, so the watchdog is not the limit.
+
+Observe, from `kernel.log`, `gui.json` and the frames:
+
+1. The SpringBoard wait: the begin line of the last wait (its time T0), whether an end line follows (`ran again ... after N s`), and any `idle in its run loop` line after it. The `springboard-wait` point prints the last SwitchStall line.
+2. `System Boot Complete at N s` in a `SwitchSched 1/2` line.
+3. Restarts: the `no-restart` point (a new pid for SpringBoard, backboardd or lsd), and any `SwitchCrash` line.
+4. Screen: `shot-display-active` against `screen.png` and their kinds (`kernel-diagnostics`, `boot-logo`, `gui-candidate`).
+5. With it, the first-seen times of SpringBoard and backboardd (the start order), so the run is not read against another order.
+
+How to read it:
+
+| observed | reading |
+| --- | --- |
+| end line for the lsd wait at T1 | a delayed reply; T1 - T0 is its length. Next: what ran in lsd meanwhile (its `SwitchStall` chain). |
+| no end line, the same stack, no restart, no Boot Complete | the wait is not bounded by 240 s here. Next: the in-transit chain and the deeper user frames above. |
+| a new pid for SpringBoard or lsd | something killed it; read its `SwitchCrash` line and the reason before anything else. |
+| Boot Complete appears | the pixels question becomes the next one (is a frame a candidate). |
+| the wait ends and SpringBoard stops again at another wait | record both, as a new chain; do not read it as progress. |
+
 ## Stages
 
 Order follows the owner's priority list. "Reusable" means shared with the OLED build unchanged.
