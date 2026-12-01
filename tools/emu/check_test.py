@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tools.emu import check
+from tools.emu import check, gui, gui_test
 
 LAUNCHD = re.compile(check.MILESTONES['launchd'])
 EARLY_BOOT = re.compile(check.MILESTONES['early-boot'])
@@ -150,6 +150,57 @@ class WatchHoldTest(unittest.TestCase):
         watch = self.watch()
         self.assertTrue(self.poll(watch, [self.EARLY, '[ 5.0] pid 1 exited -- exit reason namespace 6']))
         self.assertFalse(watch.held)
+
+
+class GuiRunTest(unittest.TestCase):
+    EARLY = '[    60.0] [Subsystem: launchd] [Event: boot] Early boot complete. Continuing system boot.'
+    poll = WatchHoldTest.poll
+    DISPLAY = '[    63.0] SwitchDisplay: 10000 ms: 600 DC A interrupts, 600 swaps 59.9/s, interval 1/2'
+    DONE = '[    70.0] SwitchSched 1/2 (10000 ms; x): System Boot Complete at 41.5 s'
+
+    def watch(self):
+        run = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, run, ignore_errors=True)
+        early = lambda log: gui.settled_after(log, gui.BOOT_COMPLETE, gui.AFTER_BOOT_COMPLETE)  # noqa: E731
+        return check.Watch(run, None, check.first_match(check.points.EARLY_BOOT_LINE), shoot=True, hold=60, early=early)
+
+    def test_each_gui_point_saves_one_frame_the_first_time_it_is_seen(self):
+        watch = self.watch()
+        frames = []
+        monitor = mock.Mock()
+
+        def command(name, **k):
+            (frames.append(Path(k['filename']).name) if name == 'screendump' else Path(k['filename']).write_bytes(b''))
+
+        monitor.command.side_effect = command
+        monitor.human.return_value = ''
+        with (
+            mock.patch.object(check.msgbuf, 'read', return_value=mock.Mock(data=b'')),
+            mock.patch.object(check.report, 'kernel_log', return_value=[self.EARLY, self.DISPLAY]),
+            mock.patch.object(check.report, 'panic_text', return_value=None),
+        ):
+            watch(monitor)
+            watch(monitor)
+        self.assertEqual(frames, ['shot-display-active.png'])
+
+    def test_the_watch_stops_five_seconds_after_system_boot_complete_before_the_hold(self):
+        watch = self.watch()
+        self.assertFalse(self.poll(watch, [self.EARLY, self.DONE, '[    74.0] x']))
+        self.assertTrue(self.poll(watch, [self.EARLY, self.DONE, '[    75.5] x']))
+
+    def test_the_exit_code_is_the_last_frame(self):
+        run = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, run, ignore_errors=True)
+        watch = check.Watch(run, None, lambda _: None)
+        watch.log = gui_test.log()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(check.finish_gui(run, watch, None), 2)
+            gui_test.png(run / 'screen.png', [(0, 0, 0)] * 3990 + [(255, 255, 255)] * 10, 40)
+            self.assertEqual(check.finish_gui(run, watch, None), 0)
+            self.assertEqual(check.finish_gui(run, watch, 'panic(cpu 0): x'), 1)
+        self.assertTrue((run / 'gui.json').exists())
+        self.assertIn('boot-complete', out.getvalue())
 
 
 class PointsImageTest(unittest.TestCase):

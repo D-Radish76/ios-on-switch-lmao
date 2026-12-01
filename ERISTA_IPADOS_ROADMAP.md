@@ -261,6 +261,51 @@ bazel run //tools/emu:check -- --kind=ios17 --board=erista --until userspace --h
 bazel run //tools/emu:check -- --kind=ios17 --board=oled --until userspace --hold 240 --sd <image>
 ```
 
+### M5 final result (Mac, 2026-12-01, patch 0033 build a3901b57)
+
+Both boards pass M5 on the OLED-shaped emulator, host and Mac verified, nothing device verified.
+
+| | Erista ADT (`--hold 60`) | OLED (`--hold 240`) |
+| --- | --- | --- |
+| Points | 16 of 16 | 15 of 15 |
+| Exit, panic, pid 1 exit | 0, none, no | 0, none, no |
+| `Darwin Kernel Version` in the log | 1 | 1 |
+| Heartbeat armed | 9.83 s | 190.40 s (userspace watchdog off at 188.04 s, the sensor wait) |
+| WDT reset request | none | none |
+| SII files before and after | 3 of 3 identical | 3 of 3 identical |
+
+Effect of 0033: the restart at 21 s and the SDMMC1 panic of the second boot are gone. The OLED arm at 190 s confirms the reading that the board decided only the order: the sensor wait ends the OLED's first connect 180 s later than the Erista's immediate "off". The SDMMC1 panic was a consequence of the WDT model reset, not an SD or GIC fault of the Erista ADT. `bazel test` needs `--strategy=TestRunner=local` for `wdtmodel_test` (2 of 2 pass).
+
+### M6 investigation (code and saved results, 2026-12-01)
+
+Observed on the Mac (`kernel.log` lines, not re-read here): Erista ADT 60 s: SpringBoard pid 26, backboardd pid 58, render-server and display.primary threads running, 59.9 swaps/s, 0 GPU timeouts, 0 underflow frames, 0 cpu-copies, no System Boot Complete. OLED 240 s: backboardd pids 323, 343, 363, 373, 378 and a wait on ReportCrash, SpringBoard pid 27 main thread 0 runs in the window, no System Boot Complete at 242 s.
+
+What the code says:
+
+- Screen capture exists. `report.capture` runs once at the end of every run that is still alive: `screendump` writes `screen.png` (what display controller A sends, windows blended), `pmemsave` writes `framebuffer.raw` of hekate's address 0xF5A00000 (not iOS's). Before `check --until gui` there was one frame per run, taken at the end, and `screen.txt` replaces it when QEMU has no screen. `framebuffer.png` is hekate's and says nothing about iOS.
+- "Only launchd" is a detection limit. `points.userspace` reads `[pid(name)]` and `requested by:` lines only. SpringBoard, backboardd and the render server appear in the kernel's SwitchSched lines as `label[pid] ... N runs`, a form it does not match. They exist in the log, not in its summary. `gui.py` reads them.
+- Those lines are DEVELOPMENT and DEBUG only. `SpringBoard.main` is watched only after RunningBoard sets it foreground (`switch_sched_role`), so a missing label is not a missing process. `render-server`, `display.primary` and the GPU pools are watched when backboardd names the thread.
+- System Boot Complete is set by backboardd through IOPMrootDomain about 3 s after SpringBoard dismissed the boot logo (`switch_sched_boot_complete`, logged by SwitchSched as `System Boot Complete at N s`). "No System Boot Complete yet" with 59.9 swaps/s means the display is driven and SpringBoard has not got as far as dismissing the logo, or its main thread is blocked. Swaps say frames are submitted, not what they show.
+- The two boards take different GPU paths. `SWITCH_FEATURE_GPU` gates `tegra_gm20b_probe` (`SwitchRootBoot.c`); the Erista row has no features, so no real accelerator is published. `SwitchAccelStub` publishes only with the boot-arg `switch-no-gpu`. The Erista run therefore has no `IOAcceleratorES`: QuartzCore's `CAMetalContextCreate` polls 300 times 100 ms (30 s) before it goes on, per the comment in `SwitchAccelStub.cpp`. A 60 s hold with Boot Complete not yet set agrees with that, but nothing in the log shown here proves the wait. The OLED run has the GM20B and Metal path on the emulator's GPU model, which executes methods and draws nothing, and backboardd crash-loops there.
+- Separation: the OLED crash loop is the GPU model's and the OLED-shaped machine's, until an OLED run with `switch-no-gpu` says otherwise. It is no Erista finding. The Erista question is what happens on the path an Erista with `features=0` really takes: a 30 s accelerator wait and then the CPU renderer, or the stub with `switch-no-gpu`.
+- Not proven: that Core Animation's CPU renderer produces SpringBoard's pixels at all (roadmap stage 9 lists it as a candidate). The emulator can show whether anything is drawn; it cannot show what the Erista's GM20B would do.
+
+Verification design (`tools/emu/gui.py`, `check --until gui`, host tests only so far): eight points, each alone: `backboardd`, `render-server`, `display-active` (swaps), `springboard`, `springboard-ran` (main thread runs above 0), `boot-complete`, `pixels` (frame with a colour other than the commonest on at least 0.1% of pixels), `no-restart`. System Boot Complete and pixels are independent: a frame can be drawn long before Boot Complete, and Boot Complete can come with a black frame. Pixels does not mean the home screen; the saved `shot-<point>.png` frames are for a person to read. Without SwitchSched or display lines the points read `unobservable`, never `missing`. No 240 s runs: `--hold 60` or less, and the run stops 5 s after System Boot Complete.
+
+Not changed: kernel, GUI drivers, `SwitchAccelStub` gating. A candidate for after the comparison below: publish the stub when the GPU feature is off, not only with `switch-no-gpu`. That is a driver change that needs a decision, and it touches OLED-shaped runs not at all (the GPU feature is on there).
+
+Saved-run questions for the Mac (read only):
+
+```sh
+R=$(ls -dt out/emu/ios17-erista-* | head -1); O=$(ls -dt out/emu/ios17-oled-* | head -1)
+ls -l $R/screen.png $R/screen.txt $R/framebuffer.png $O/screen.png $O/screen.txt 2>&1
+grep -n "SwitchSched 1/2" $R/kernel.log | tail -3 | cut -c1-600
+grep -n "exited -- exit reason" $O/kernel.log | head -12
+grep -n "ReportCrash\|backboardd\|crash\|Abort\|EXC_" $O/kernel.log | head -20
+grep -n "AGXAccelerator\|IOAcceleratorES\|Metal\|QuartzCore\|switch-no-gpu" $R/kernel.log | head
+grep -n "DC A interrupts" $R/kernel.log | tail -2 | cut -c1-300
+```
+
 ## Stages
 
 Order follows the owner's priority list. "Reusable" means shared with the OLED build unchanged.

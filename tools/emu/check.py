@@ -5,9 +5,14 @@
 Exits 0 once the kernel log shows the milestone, 1 on a panic (its line printed), 2 when the time runs out first (the
 last kernel lines printed), 3 when the kernel runs but no log line comes out of it (what the reader found printed),
 4 when the `gpu` milestone's checks fail (gpucheck.py). The run directory is kept as boot.py writes it.
+
+`--until gui` runs past Early boot complete for --hold guest seconds (or until System Boot Complete is 5 s old), saves
+`shot-<point>.png` when each GUI point first appears, prints gui.py's points and exits 0 when the last frame has
+something drawn.
 """
 
 import argparse
+import json
 import re
 import sys
 import time
@@ -15,7 +20,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from tools.emu import boot, gpucheck, msgbuf, points, report
+from tools.emu import boot, gpucheck, gui, msgbuf, points, report
 from tools.emu.monitor import Monitor
 
 MILESTONES = {
@@ -58,6 +63,9 @@ class Watch:
     observe: bool = False
     hold: float = 0
     held: bool = False
+    early: Finder = lambda _: None
+    shots: set[str] = field(default_factory=set)
+    shoot: bool = False
 
     def __call__(self, monitor: Monitor) -> bool:
         text = self.run / 'panic-text.raw'
@@ -75,10 +83,25 @@ class Watch:
             self.evidence.add(self.log, self.panic, points.read_records(monitor, self.kernel, registers))
         self.reached = self.reach(self.log)
         self.failed = self.fail(self.log)
+        if self.shoot:
+            self.shot(monitor)
+        if self.early(self.log) and not (self.panic or self.failed):
+            self.held = True
+            return True
         if self.reached and self.hold and not (self.panic or self.failed):
             self.held = points.settled(self.log, self.hold)
             return self.held
         return bool(self.panic or self.reached or self.failed or self.quiet >= QUIET_POLLS)
+
+    def shot(self, monitor: Monitor) -> None:
+        """The frame the display controller sends, the first time each of these points is seen (it runs on)."""
+        for name, (status, _) in gui.judge(self.log, None).items():
+            if name in gui.SHOT_POINTS and status == gui.DIRECT and name not in self.shots:
+                self.shots.add(name)
+                try:
+                    monitor.command('screendump', filename=str(self.run / f'shot-{name}.png'), format='png')
+                except RuntimeError as error:
+                    (self.run / f'shot-{name}.txt').write_text(f'no screen: {error}\n')
 
     def unread(self) -> str:
         if self.ring is None:
@@ -109,6 +132,18 @@ def finish_points(args: argparse.Namespace, run: Path, watch: Watch, panic: str 
     return 3 if watch.quiet >= QUIET_POLLS else 2
 
 
+def finish_gui(run: Path, watch: Watch, panic: str | None) -> int:
+    """Print the GUI points. Exit 0 when a frame with something drawn left display controller A."""
+    result = gui.judge(watch.log, run / 'screen.png')
+    (run / 'gui.json').write_text(json.dumps(result, indent=1) + '\n')
+    print(gui.table(result))
+    print(f'shots: {", ".join(sorted(watch.shots)) or "none"} (shot-<point>.png; screen.png is the last frame)')
+    if panic:
+        print(f'panic: {panic}')
+        return 1
+    return 0 if result['pixels'][0] == gui.DIRECT else 2
+
+
 def conditions(args: argparse.Namespace) -> dict:
     """What two runs must share for --compare to isolate the ADT: kind, card image, build flags and hold."""
     image = None if args.sd in (None, 'none') else Path(args.sd)
@@ -136,12 +171,12 @@ def userspace_summary(found: dict) -> list[str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     boot.add_arguments(parser)
-    parser.add_argument('--until', choices=sorted([*MILESTONES, 'gpu', 'points', 'userspace']), default='launchd')
+    parser.add_argument('--until', choices=sorted([*MILESTONES, 'gpu', 'gui', 'points', 'userspace']), default='launchd')
     parser.add_argument('--compare', type=Path, help='points: the points.json of an --board oled run of the same kind')
     parser.add_argument('--hold', type=float, default=30, help='userspace: guest seconds to keep running after Early boot complete')
     parser.add_argument('--timeout', type=float, default=600, help='wall seconds before giving up')
     args = parser.parse_args()
-    if args.until in ('root', 'launchd', 'early-boot', 'userspace'):
+    if args.until in ('root', 'launchd', 'early-boot', 'userspace', 'gui'):
         image = None if args.sd == 'none' else boot.caller_path(args.sd) if args.sd else boot.default_image(args.kind)
         if image is None:
             parser.error(
@@ -161,6 +196,17 @@ def main() -> int:
         watch = Watch(run, inputs.kernel, gpucheck.reached, gpucheck.failure)
     elif args.until == 'points':
         watch = Watch(run, inputs.kernel, first_match(points.LAUNCHD_LINE), observe=True)
+    elif args.until == 'gui':
+        watch = Watch(
+            run,
+            inputs.kernel,
+            first_match(points.EARLY_BOOT_LINE),
+            first_match(points.PID1_EXIT_LINE),
+            observe=True,
+            hold=args.hold,
+            shoot=True,
+            early=lambda log: gui.settled_after(log, gui.BOOT_COMPLETE, gui.AFTER_BOOT_COMPLETE),
+        )
     elif args.until == 'userspace':
         watch = Watch(run, inputs.kernel, first_match(points.EARLY_BOOT_LINE), first_match(points.PID1_EXIT_LINE), observe=True, hold=args.hold)
     else:
@@ -172,6 +218,8 @@ def main() -> int:
     if args.until == 'gpu' and not watch.failed:
         watch.failed = gpucheck.failure((run / 'kernel.log').read_text().splitlines())
     panic = watch.panic or report.panic_text((run / 'ramoops.raw').read_bytes())
+    if args.until == 'gui':
+        return finish_gui(run, watch, panic)
     if args.until in ('points', 'userspace'):
         return finish_points(args, run, watch, panic)
     if panic:

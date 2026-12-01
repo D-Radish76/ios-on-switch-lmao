@@ -178,6 +178,21 @@ Different from the hardware:
 
 A boot that gets further here is a hint. A panic here is a lead to check on the device.
 
+### GUI points (M6)
+
+```sh
+bazel run //tools/emu:check -- --kind=ios17 --board=erista --until gui --hold 60
+```
+
+Runs on past Early boot complete for `--hold` guest seconds, or until System Boot Complete is 5 s old, and saves
+`shot-display-active.png`, `shot-springboard.png` and `shot-boot-complete.png` when each point first appears (`screen.png` is
+the last frame). `gui.py` judges eight points from the kernel's SwitchSched and display statistics lines and from the
+frame: backboardd and its render server, display swaps, SpringBoard seen and its main thread run, System Boot Complete,
+pixels, and no name under three pids. System Boot Complete and pixels are separate: Boot Complete comes about 3 s after
+SpringBoard dismissed the boot logo. Statistics lines exist in DEVELOPMENT kernels only; without them the points read
+`unobservable`. Exit 0 means the last frame has something drawn, not that it shows the home screen: read the shots.
+`switch-no-gpu` goes in with `--bootargs`.
+
 ## Patches
 
 `patches/*.patch` change GPL-2.0-or-later QEMU files and are under that licence. The build copies QEMU's COPYING

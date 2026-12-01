@@ -37,6 +37,7 @@ py_library(
         "hekate.py",
         "machine.py",
         "monitor.py",
+        "gui.py",
         "msgbuf.py",
         "points.py",
         "qemu.py",
@@ -110,6 +111,7 @@ py_test(
     srcs = [
         "check.py",
         "check_test.py",
+        "gui_test.py",
     ],
     deps = [":boot_lib"],
 )
@@ -133,6 +135,12 @@ py_test(
         "local",
         "requires-darwin",
     ],
+    deps = [":emu_lib"],
+)
+
+py_test(
+    name = "gui_test",
+    srcs = ["gui_test.py"],
     deps = [":emu_lib"],
 )
 
