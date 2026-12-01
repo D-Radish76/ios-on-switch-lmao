@@ -492,6 +492,31 @@ Run `ios17-erista-20261201-124159`, Erista ADT, `switch-no-gpu`, hold 60, one tr
 
 `dsc 0x...` is the unslid address in the shared cache (`pc - slide`, `stall.h`), so it needs the IPSW's cache. Neither the IPSW nor the cache is here, so nothing is resolved. On the Mac the repo already has `drivers/TegraGM20BMetal/corpus/tools/dsc_owner.py <dsc dir> <hexaddr>...` (the image whose segment covers each address; not run here). A symbol inside the image needs a tool that reads the cache's symbols; `ipsw dyld a2s` from blacktop/ipsw does it if installed (not checked here). The kernel continuation `0xfffffff00791a6dc` is unslid: `atos -o <kernel.macho of this build> -arch arm64e 0xfffffff00791a6dc`.
 
+## M6: the fourth Mac run, the chain at work, and where the receive right can be (Mac 2026-12-01 15:02 JST, `36e1200a5`)
+
+Run `ios17-erista-20261201-141444`, Erista ADT, `switch-no-gpu`, hold 60. Host tests 4/4 PASS (`gui_test`, `check_test`, `points_test`, `xnu_stall_test`), kernel and Erista package built.
+
+- backboardd, render-server and SpringBoard first named at 10.3415 s; display-active 24.2938 s (2099 swaps, 59.9/s); `SpringBoard.main` at most 504 runs; `accel-registered` and `accel-matched` direct at 804 ms; pixels missing; cpu-render missing; boot-complete missing; no-restart direct. The three frames classed `kernel-diagnostics`, `boot-logo`, `boot-logo`: the screen classifier fix is confirmed on a real run.
+- The wait chain ran on a real run. 9.14 s: SpringBoard pid 26 thread 0x10e, then xpcproxy pid 91 thread 0x184, then containermanager pid 65 thread 0x15e in a `mach_msg` receive on a port set, `chain ends: the wait names no owner thread`; SpringBoard back at 9.65 s (2.7 s). 13.20 s: lsd pid 104 thread 0x218 on a run queue at pri 47; back at 15.96 s (4.8 s). 18.04 s: a special reply port wait since 15.8 s, `request not received, sync link 1`, `its receive right is in transit or not held by a task`; no return. Same eight `dsc` frames as in the earlier runs. backboardd.main runnable, not run, from 21.50 s until 31.28 s (11.8 s).
+- What this confirms: the walk crosses processes (SpringBoard, xpcproxy, containermanager), ends on a named reason, and the new `receiver_note` prints. It does not show what the last wait is. IPC, lsd or scheduler faults are not established.
+- The GPU thread fix is not measured on a real run: with pixels missing, `cpu-render` returns before it looks at GPU threads. Host tests only.
+
+### Where a special reply port's request can sit
+
+`port_receiver` named nobody for the destination port. In this tree (`ipc_port.h`) a port is in one of four states: dead (`!ip_active`), in a space (`ip_receiver_name != 0`, `ip_receiver` is that space), in transit (enqueued in a message, `ip_destination` is the port the message is queued at, and holds a reference to it) or in limbo (`ip_destination == NULL`, the receive right is between a send and an enqueue inside the kernel). `ip_get_receiver` returns the space only for the first. A space has no task (`is_task == NULL`) only for the two special spaces: `ipc_space_kernel` (kernel object ports) and `ipc_space_reply`. So the note "in transit or not held by a task" covers, as the code stands, three different things: in transit, in limbo, or a kernel or reply space. They are separable from the same fields by `ip_in_transit`, `ip_in_limbo` and `ip_receiver == ipc_space_kernel` under the port lock the code already try-locks.
+
+Which one matters: a kernel object port answers inside `mach_msg` and a synchronous requester does not sit in a special reply wait on it, so that case is unlikely; limbo is a window inside one kernel call. In transit is a state that can last: the receive right of a service's port is in a message nobody has received. That is how a launchd-style check-in leaves it until the service receives the reply. So one reading is that the service has not yet received its own check-in reply and the requests queue at a port that has no receiver yet. It is a reading from the state names, not an observation: nothing here shows which service, or that lsd is it.
+
+What would show it, as a design (not implemented, no change in this commit): for the in-transit case follow `ip_destination` (the port the message carrying the receive right is queued at; the header says it holds a reference) with the same try-lock and depth limit, and print that port's receiver (`the receive right is in a message queued at <process>[pid]`). That names who has to dequeue it. It belongs in `stall_chain.c` since `stall_snapshot.c` is at 475 lines.
+
+### Symbols for the eight addresses
+
+`dsc 0x...` is `pc - sr_slide` (`switch_stall_user_where`), the address in the cache's own address space, which is what the cache's mappings and image segments are written in. The OS cryptex that holds the cache is, per `drivers/TegraGM20BMetal/check-dyld-cache-imports.py`, `vendor/unixnu-qemu/.cache/firmware/target-volumes/044-76034-038.dmg`, cache directory `System/Library/Caches/com.apple.dyld`. `drivers/TegraGM20BMetal/corpus/tools/dsc_owner.py <dir> <hexaddr>...` prints the image and `segment,section` that cover each address. A symbol name inside the image needs more than that script gives; `ipsw dyld a2s` (blacktop/ipsw) does it when installed and is not run here. The image alone already says which library the stack is in. The commands are in the task below.
+
+### Is hold 240 a fair next comparison?
+
+Not yet, and not as a pair. Four runs show the same shape: SpringBoard is waiting on an lsd request from 15.8 to 18.3 s and never returns in the remaining 40 s or more. A longer hold would tell whether something times out (an XPC or LaunchServices timeout can be tens of seconds), which is worth one run. As a comparison of two 240 s runs it is weak: two start orders occur (SpringBoard first in three runs, backboardd first in one) and the runs differ by 8 to 9 s in when backboardd appears, so a single pair mixes order and configuration. If it is run, it is one run, with the chain diagnostics already in, after the symbols say what the stack is, and the first-seen times of SpringBoard and backboardd must be recorded with it. The frozen items stay frozen.
+
 ## Stages
 
 Order follows the owner's priority list. "Reusable" means shared with the OLED build unchanged.
