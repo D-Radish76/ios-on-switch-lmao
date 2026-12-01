@@ -318,6 +318,83 @@ Did `switch-no-gpu` reach XNU? Read from source, not shown by a run: the file is
 
 Open: whether Core Animation's CPU renderer drew anything. 389 runs of SpringBoard's main thread and 59.9 swaps/s say the display is driven and SpringBoard works; they do not say what the frames hold. The frames decide that.
 
+## M6 second half: the logo, Boot Complete and the wait (Mac 2026-12-01, source read)
+
+Mac result for `57d6e8141` (QEMU `866010d7e5e16364b3a2e54f`, libpng; qemu_test, gui_test, check_test 3/3 PASS; PNG capture works). Erista ADT, hold 60, one run each:
+
+| | `switch-no-gpu` | no `switch-no-gpu` |
+| --- | --- | --- |
+| backboardd and render server | pid 58, 21.1255 s | 21.1295 s |
+| display-active first seen | 31.4376 s, 1476 swaps, 59.9/s | 46.8076 s, 1139 swaps, 59.9/s |
+| SpringBoard | pid 26 at 11.18 s, `SpringBoard.main` max 383 runs | pid 26 at 11.2856 s, max 278 runs |
+| colours, off the commonest | 228, 1.29% | 227, 1.29% |
+| System Boot Complete | missing | missing |
+
+`shot-springboard.png` shows XNU text (`VM INITIALIZED`, `ARM_VM_INIT RETURNED AFTER STAGE 21`). `shot-display-active.png` and `screen.png` show the Apple logo with a partly filled white progress bar, rotated 90 degrees. No setup or home screen. Display-active came 15.37 s earlier with `switch-no-gpu`; one trial each, so this is not shown to be the cause.
+
+### The logo is not evidence of user-space drawing
+
+The logo and bar are drawn by the kernel's video console (`osfmk/console/video_console.c`, set up in `pexpert/arm/pe_init.c`). Nothing in this tree sets the bar. Its value comes from the sysctls `kern.progressmeter` and `kern.progressmeterenable`, which a user-space process writes (`IOPMrootDomain.cpp`, around lines 1251 to 1288). So a partly filled bar says some user-space process ran and wrote a value. It does not say backboardd or SpringBoard drew a frame.
+
+The saved frame passes the current `pixels` check (more than one colour, 1.29% off the commonest) with the boot logo alone. The anti-aliased logo has hundreds of grey levels. So `pixels direct` today means "something other than one colour". It must not be read as M6 passed.
+
+What the swap counter means: `stSwaps` is incremented in `retireSwap` (`NativeLegacyDisplay.cpp`), after the family's `completeCurrentSwap`. It counts swap requests that user space submitted and the driver retired. A blank swap solid-fills the framebuffer. So 59.9/s says a client submits swaps at the panel rate. It does not say they carry content. `cpu-copies 0` (first run) says no CPU copy into scanout happened, so the swaps were blank fills, direct scanout, or both; the saved lines do not separate these.
+
+### System Boot Complete
+
+Set when `IOPMrootDomain::setProperties` receives the key `System Boot Complete` (`IOPMrootDomain.cpp:1886`, `1937`), which queues `kPowerEventSystemBootCompleted` (`8017`). The handler runs `switch_boot_band_lift`, `switch_perf_hint` and `switch_sched_boot_complete`, which records the time that `SwitchSched` prints. The sender is user space (backboardd, about 3 s after SpringBoard dismissed the boot logo; from the earlier reading of the Apple side, not from a binary here). Nothing in the tree sends it, and it must stay that way: forcing it would hide whether SpringBoard finished.
+
+So the missing line says: SpringBoard did not get as far as dismissing the boot logo, or backboardd did not get the request out. Which of the two is not in the saved logs.
+
+### What SpringBoard.main waits on
+
+The kernel already has the tool: `SwitchStall` (`kernel/switch/diag/stall.c`, `stall_frame.c`). One `os_log` line when SpringBoard's or backboardd's main thread is off core for `SWITCH_STALL_NS`: `SwitchStall: SpringBoard[pid] main thread 0x.. blocked N s ... ` with wait type, event, kernel continuation, user PC and LR (`dsc <unslid>` or `main+<offset>`), and the process that holds the special reply port or turnstile. The frame form is `SwitchStall frame: no present for N ms: ...`. The saved Mac runs have not been searched for these lines (the pasted summary did not include them). `SpringBoard.main` shows 278 to 383 runs in 60 s, so the thread does run, which is not the same as making progress.
+
+`SwitchSched` prints the thread's runs only after RunningBoard sets it foreground (`switch_sched_role`), so the run count says RunningBoard was up.
+
+### Init order (Apple side, general knowledge, not read from a binary here)
+
+launchd, then daemons from the plists; backboardd (display, render server; QuartzCore creates its contexts); RunningBoard (process lifecycle, foreground roles); SpringBoard, which asks backboardd for a display and, when the first frame is ready, dismisses the boot logo. The observed order fits it: SpringBoard pid 26 at 11 s, backboardd pid 58 at 21 s. SpringBoard started before backboardd and so waits for it. That is the first thing the `SwitchStall` lines should confirm or refute: a SpringBoard main thread blocked on a Mach port whose receiver is backboardd.
+
+### Did the CPU render switch happen?
+
+Not shown. Indirect signs that exist without a driver change:
+
+1. `SwitchSched 2/2` lists the render server's GPU threads. With no accelerator these threads are absent or idle.
+2. The display statistics `gpu`, `gpu-copy`, `gpu timeouts` and `new maps`: with GPU composition these move, with CPU rendering plus direct scanout they stay near zero.
+3. QuartzCore's accelerator search: without any accelerator it polls 300 times at 100 ms (30 s). With the stub the wait disappears. The saved times are consistent with that (display-active 15.37 s earlier), not proof.
+
+What would prove it is a one-line development-only log in `SwitchAccelStub` start that prints when it publishes the accelerator. That is a driver change and needs approval.
+
+### Splitting `pixels`
+
+Design only, nothing implemented. Three classes, decided from the frame alone:
+
+- `console`: every pixel is grey (R = G = B) and every non-background pixel lies inside the bounding box of the logo and bar (the middle of the screen, small). Includes the XNU text screen.
+- `gui`: any non-grey pixel, or non-background pixels outside the logo box.
+- `blank`: one colour.
+
+A second, stronger signal is change: two frames some seconds apart that differ outside the bar's rectangle. The bar alone growing is `console`.
+
+`pixels` becomes `direct` only for `gui`. `console` is reported as `console only` and keeps M6 open. This replaces the 0.1% share, which the logo already passes.
+
+### Mac commands for the two saved runs
+
+```
+cd <repo>
+ls out/emu | grep ios17-erista
+R1=out/emu/<switch-no-gpu run>; R2=out/emu/<other run>
+grep -h "SwitchStall" $R1/kernel.log | head -40
+grep -h "SwitchStall" $R2/kernel.log | head -40
+grep -h "SwitchSched 2/2" $R1/kernel.log | tail -2
+grep -h " DC A interrupts" $R1/kernel.log | tail -2
+grep -hi "accelerator\|Metal\|CAMetal\|AccelStub" $R1/kernel.log $R2/kernel.log | head -20
+grep -h "System Boot Complete\|progressmeter" $R1/kernel.log | head
+bazel run //tools/emu:gui -- $R1 $R2
+```
+
+The first two decide what SpringBoard waits on. The `SwitchSched 2/2` and display lines compare GPU activity between the two runs.
+
 ## Stages
 
 Order follows the owner's priority list. "Reusable" means shared with the OLED build unchanged.
