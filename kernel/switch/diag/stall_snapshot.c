@@ -6,9 +6,11 @@
  * wait queue, port and turnstile lock is only try-locked; a lock that is held is reported as such. The objects
  * followed are alive while the thread lock is held: the thread stays enqueued on its wait queue (its wakeup needs the
  * thread lock), so its own turnstile and the port it belongs to cannot be torn down; inheritors and a special reply
- * port's sync inheritor port carry references while their holder is locked. Ports further up a chain carry none and
- * are never dereferenced. A thread at the end of the chain is referenced under its turnstile's lock (the turnstile
- * holds one on its inheritor) and looked at only after the waiter's lock is dropped: two thread locks never nest.
+ * port's sync inheritor port carry references while their holder is locked, and so does the destination of a port in
+ * transit (ip_destination, while the port stays in transit under its lock), read one level deep with a try-lock. Ports
+ * further up a chain carry none and are never dereferenced. A thread at the end of the chain is referenced under its
+ * turnstile's lock (the turnstile holds one on its inheritor) and looked at only after the waiter's lock is dropped:
+ * two thread locks never nest.
  */
 
 #include <switch/xnu.h>
@@ -59,6 +61,51 @@ static bool special_reply_port(ipc_port_t port)
 #endif
 }
 
+/* Where a port's receive right is; `*space` is its space when a task holds it. Port locked. */
+static enum switch_stall_receiver port_kind(ipc_port_t port, ipc_space_t *space)
+{
+    struct switch_stall_port_facts f = {.active = ip_active(port)};
+
+    *space = IS_NULL;
+    if (f.active) {
+        f.in_space = ip_in_a_space(port);
+        f.in_transit = ip_in_transit(port);
+        f.in_limbo = ip_in_limbo(port);
+    }
+    if (f.in_space) {
+        *space = ip_get_receiver(port);
+        f.kernel_space = *space == ipc_space_kernel;
+        f.reply_space = *space == ipc_space_reply;
+        f.has_task = *space != IS_NULL && (*space)->is_task != TASK_NULL;
+    }
+    return switch_stall_receiver_kind(&f);
+}
+
+/*
+ * A port in transit: the message carrying its receive right is queued at ip_destination, which holds a reference
+ * while the port stays in transit, and the caller holds the port's lock. That port's lock is only try-locked, one
+ * level deep: its own receive right may be in transit too, and that is all that is said of it.
+ */
+static void transit_receiver(ipc_port_t port, struct stall_snapshot *ss)
+{
+    ipc_port_t dest = ip_get_destination(port);
+    ipc_space_t space;
+
+    if (dest == IP_NULL) {
+        return;
+    }
+    if (!ip_mq_lock_try(dest)) {
+        ss->transit_locked = true;
+        return;
+    }
+    ss->transit = port_kind(dest, &space);
+    ss->transit_seen = true;
+    if (ss->transit == SWITCH_STALL_RECV_TASK) {
+        ss->transit_pid = task_pid(space->is_task);
+    }
+    ip_mq_unlock(dest);
+}
+
 static void port_receiver(ipc_port_t port, const char *via, struct stall_snapshot *ss)
 {
     ipc_space_t space;
@@ -67,16 +114,23 @@ static void port_receiver(ipc_port_t port, const char *via, struct stall_snapsho
         ss->locked = true;
         return;
     }
-    if (!ip_active(port)) {
-        ss->receiver_note = "the port is dead";
-    } else if ((space = ip_get_receiver(port)) == IS_NULL || space->is_task == TASK_NULL) {
-        ss->receiver_note = "its receive right is in transit or not held by a task";
-    } else {
+    ss->receiver = port_kind(port, &space);
+    ss->receiver_seen = true;
+    if (ss->receiver == SWITCH_STALL_RECV_TASK) {
         ss->owner.pid = task_pid(space->is_task);
         ss->owner.via = via;
+    } else if (ss->receiver == SWITCH_STALL_RECV_TRANSIT) {
+        transit_receiver(port, ss);
     }
     ip_mq_unlock(port);
 }
+
+_Static_assert(PORT_SYNC_LINK_ANY == SWITCH_STALL_LINK_ANY && PORT_SYNC_LINK_PORT == SWITCH_STALL_LINK_PORT &&
+                   PORT_SYNC_LINK_WORKLOOP_KNOTE == SWITCH_STALL_LINK_WORKLOOP_KNOTE &&
+                   PORT_SYNC_LINK_WORKLOOP_STASH == SWITCH_STALL_LINK_WORKLOOP_STASH &&
+                   PORT_SYNC_LINK_NO_LINKAGE == SWITCH_STALL_LINK_NO_LINKAGE &&
+                   PORT_SYNC_LINK_RCV_THREAD == SWITCH_STALL_LINK_RCV_THREAD,
+               "stall.h names ip_sync_link_state by ipc_port.h's values");
 
 /* The special reply port a sync request waits on: who received the request, else where it is queued. */
 static void special_reply(ipc_port_t port, struct stall_snapshot *ss)
@@ -90,9 +144,12 @@ static void special_reply(ipc_port_t port, struct stall_snapshot *ss)
     if (ip_active(port) && special_reply_port(port)) {
         ss->special_reply = true;
         ss->sync_link = port->ip_sync_link_state;
+        ss->srp_seen = true;
+        ss->srp_msg_sent = port->ip_srp_msg_sent != 0;
+        ss->srp_lost_link = port->ip_srp_lost_link != 0;
         if (ipc_special_reply_get_pid_locked(port) != 0) {
             ss->owner.pid = ipc_special_reply_get_pid_locked(port);
-            ss->owner.via = "received the request";
+            ss->owner.via = "the pid recorded when the link closed, the receiver in the usual case";
         } else if (port->ip_sync_link_state == PORT_SYNC_LINK_PORT) {
             dest = port->ip_sync_inheritor_port;
         }
@@ -369,6 +426,27 @@ void switch_stall_put_blocked(struct stall_line *l, const struct stall_wait *w, 
                      special ? " (special reply port)" : "", wq_name(w->wq_type), w->wq_object, w->event);
 }
 
+/* A special reply port's wait that names no receiver: why, from the port's own state. */
+static void put_unowned_request(struct stall_line *l, const struct stall_snapshot *ss)
+{
+    char name[32] = "";
+
+    switch_stall_put(l, " no receiver pid recorded for the request, sync link %u %s", ss->sync_link,
+                     switch_stall_sync_link_name(ss->sync_link));
+    if (ss->receiver_seen) {
+        switch_stall_put(l, ": %s", switch_stall_receiver_name(ss->receiver));
+    }
+    if (ss->transit_pid != 0) {
+        proc_name(ss->transit_pid, name, sizeof(name));
+        switch_stall_put(l, "; the message carrying it is queued at a port received by %s[%d]", name, ss->transit_pid);
+    } else if (ss->transit_seen) {
+        switch_stall_put(l, "; the port that message is queued at: %s", switch_stall_receiver_name(ss->transit));
+    } else if (ss->transit_locked) {
+        switch_stall_put(l, "; the port that message is queued at was locked");
+    }
+    switch_stall_put(l, ";");
+}
+
 void switch_stall_put_wait(struct stall_line *l, const struct stall_snapshot *ss)
 {
     char owner[32] = "";
@@ -398,60 +476,12 @@ void switch_stall_put_wait(struct stall_line *l, const struct stall_snapshot *ss
     } else if (ss->locked) {
         switch_stall_put(l, " owner not read (a lock on the way was held);");
     } else if (ss->special_reply) {
-        switch_stall_put(l, " request not received, sync link %u (0 none, 1 port, 2 to 3 workloop, 4 reply sent)%s%s;",
-                         ss->sync_link, ss->receiver_note ? ": " : "", ss->receiver_note ? ss->receiver_note : "");
+        put_unowned_request(l, ss);
     }
-}
-
-void switch_stall_put_address(struct stall_line *l, task_t task, const char *label, uint64_t pc)
-{
-    const struct vm_shared_region *sr = task->shared_region;
-    uint64_t value;
-
-    pc = (uint64_t)ptrauth_strip((void *)pc, ptrauth_key_return_address);
-    switch (switch_stall_user_where(pc, sr ? sr->sr_base_address : 0, sr ? sr->sr_size : 0, sr ? sr->sr_slide : 0,
-                                    task->mach_header_vm_address, &value)) {
-    case SWITCH_STALL_DSC:
-        switch_stall_put(l, "%sdsc 0x%llx", label, value);
-        break;
-    case SWITCH_STALL_MAIN:
-        switch_stall_put(l, "%smain+0x%llx", label, value);
-        break;
-    case SWITCH_STALL_RAW:
-    default:
-        switch_stall_put(l, "%s0x%llx", label, value);
-        break;
+    if (ss->special_reply && ss->srp_seen) {
+        switch_stall_put(l, " reply port: a message was sent to it %s, its link was lost %s;",
+                         ss->srp_msg_sent ? "yes" : "no", ss->srp_lost_link ? "yes" : "no");
     }
-}
-
-void switch_stall_put_user(struct stall_line *l, const struct stall_snapshot *ss)
-{
-    vm_map_t map;
-    uint64_t fp = ss->fp;
-
-    if (ss->pc == 0) {
-        return;
-    }
-    switch_stall_put_address(l, ss->task, " user pc ", ss->pc);
-    switch_stall_put_address(l, ss->task, " lr ", ss->lr);
-    map = get_task_map_reference(ss->task);
-    if (map == VM_MAP_NULL) {
-        return;
-    }
-    switch_stall_put(l, ", frames");
-    for (unsigned int i = 0; i < STALL_UFRAMES && fp != 0 && (fp & 7) == 0; i++) {
-        uint64_t frame[2];
-
-        if (copyinmap(map, fp, frame, sizeof(frame)) != KERN_SUCCESS || frame[1] == 0) {
-            break;
-        }
-        switch_stall_put_address(l, ss->task, " ", frame[1]);
-        if (frame[0] <= fp) {
-            break;
-        }
-        fp = frame[0];
-    }
-    vm_map_deallocate(map);
 }
 
 void switch_stall_put_census(struct stall_line *l, const struct stall_cpu cpus[STALL_CPUS])

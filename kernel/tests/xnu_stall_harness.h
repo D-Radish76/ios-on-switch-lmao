@@ -43,6 +43,26 @@ unsigned xnu_stall_wait_names(void);
 int xnu_stall_user_where(uint64_t pc, uint64_t sr_base, uint64_t sr_size, uint64_t sr_slide, uint64_t header,
                          uint64_t *value);
 
+// The user frame walk over a model of memory: records {addr, next fp, return address}, anything else unreadable.
+struct xnu_stall_record {
+    uint64_t addr, next, ret;
+};
+// Steps at most `max` times from `fp`; the return addresses in `rets`, the count returned, why it stopped in `*end`
+// (switch_stall_walk_end by value).
+unsigned xnu_stall_walk(const struct xnu_stall_record *memory, unsigned n, uint64_t fp, unsigned max, uint64_t *rets,
+                        int *end);
+// The same steps as the loop the first line used before the walk was shared: the reference for its output.
+unsigned xnu_stall_walk_reference(const struct xnu_stall_record *memory, unsigned n, uint64_t fp, unsigned max,
+                                  uint64_t *rets);
+const char *xnu_stall_walk_end_name(int end);
+bool xnu_stall_walk_odd(int end);
+
+const char *xnu_stall_sync_link_name(unsigned state);
+// 0 task, 1 dead, 2 transit, 3 limbo, 4 kernel space, 5 reply space, 6 no task, 7 unknown.
+int xnu_stall_receiver_kind(bool active, bool in_space, bool in_transit, bool in_limbo, bool kernel_space,
+                            bool reply_space, bool has_task);
+const char *xnu_stall_receiver_name(int kind);
+
 // What ran while a stall lasted: a snapshot of `n` threads' times (`tids`, `cpus`), sorted as stall.c sorts it, then
 // the `k` (at most 8) threads that gained the most when the threads now run `now_cpus`; their ids, most first, in
 // `top_tids` and gains in `top_gains`, 0 past the last. Returns how many entered.

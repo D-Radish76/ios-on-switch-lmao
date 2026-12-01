@@ -54,10 +54,22 @@ static void put_frames(struct stall_line *line, task_t task, const arm_saved_sta
     switch_stall_put_user(line, &frames);
 }
 
+/* A crash at pc 0 is a call through a null pointer: its lr and frames are what name the caller. */
+static void put_crash_frames(struct stall_line *line, struct stall_line *rest, bool *more, task_t task,
+                             const arm_saved_state64_t *regs)
+{
+    struct stall_snapshot frames = {
+        .pc = regs->pc, .lr = regs->lr, .fp = regs->fp, .task = task, .user_regs = true};
+
+    switch_stall_put_user(line, &frames);
+    *more = switch_stall_put_user_more(rest, &frames);
+}
+
 void switch_diag_user_crash(task_t task, const char *name, int pid, int signal, int exception, int64_t code,
                             int64_t subcode)
 {
-    struct stall_line line = {.at = 0};
+    struct stall_line line = {.at = 0}, rest = {.at = 0};
+    bool more = false;
 
     printf("SwitchCrash: %s[%d] signal %d exception %d code 0x%llx subcode 0x%llx\n", name, pid, signal, exception,
            (uint64_t)code, (uint64_t)subcode);
@@ -66,9 +78,12 @@ void switch_diag_user_crash(task_t task, const char *name, int pid, int signal, 
         return;
     }
     put_registers("SwitchCrash:", task, regs);
-    put_frames(&line, task, regs);
+    put_crash_frames(&line, &rest, &more, task, regs);
     switch_stall_put_address(&line, task, "; far ", regs->far);
     printf("SwitchCrash:%s\n", line.text);
+    if (more) {
+        printf("SwitchCrash: %s[%d] more user frames:%s\n", name, pid, rest.text);
+    }
 }
 
 void switch_diag_cpu_hog(task_t task, const char *name, int pid)

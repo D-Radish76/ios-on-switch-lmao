@@ -21,7 +21,8 @@
 #include "stall.h"
 
 #define STALL_KFRAMES 6
-#define STALL_UFRAMES 8
+#define STALL_UFRAMES      8  /* in the first line, which older tools read */
+#define STALL_UFRAMES_MORE 16 /* then in a second line */
 #define STALL_LINE    900 /* under the 1 KiB os_log record */
 #define STALL_CPUS    4
 #define STALL_NAME    17
@@ -58,9 +59,16 @@ struct stall_snapshot {
     uint64_t tid;
     struct stall_wait wait;
     uint64_t pc, lr, fp;
+    bool user_regs; /* pc, lr and fp are a thread's registers even when pc is 0 (a crash); else pc 0 means none */
     bool special_reply;
-    const char *receiver_note; /* why a port the request is queued at has no receiver we can name, else NULL */
-    unsigned int sync_link; /* ip_sync_link_state of that port, read with it: why its request has no known receiver */
+    unsigned int sync_link; /* ip_sync_link_state of that port, read with it */
+    bool receiver_seen;     /* receiver says where the receive right of the port the request is queued at is */
+    enum switch_stall_receiver receiver;
+    int transit_pid;        /* receiver == in transit: who receives the port the message carrying it is queued at, 0 unknown */
+    bool transit_seen, transit_locked;
+    enum switch_stall_receiver transit; /* ... and where that port's receive right is when no task holds it */
+    bool srp_seen;                      /* DEVELOPMENT or DEBUG: the special reply port's own bits */
+    bool srp_msg_sent, srp_lost_link;
     bool locked; /* a lock on the way was held: the owner may be missing */
     struct stall_owner owner;
     thread_t owner_thread; /* +1 between the two steps: the turnstile chain's end, when a thread */
@@ -118,6 +126,8 @@ void switch_stall_put_kernel(struct stall_line *l, const char *label, const stru
 /* " user pc ... lr ..., frames ..." (copyin: thread context) */
 void switch_stall_put_address(struct stall_line *l, task_t task, const char *label, uint64_t pc);
 void switch_stall_put_user(struct stall_line *l, const struct stall_snapshot *ss);
+/* The frames after those, up to STALL_UFRAMES_MORE, into an empty line; false (the line is not worth writing) when the chain ended within the first STALL_UFRAMES in the ordinary way. */
+bool switch_stall_put_user_more(struct stall_line *l, const struct stall_snapshot *ss);
 void switch_stall_put_census(struct stall_line *l, const struct stall_cpu cpus[STALL_CPUS]);
 /* "RT", "FX", "TS" or "-" for a thread's sched_mode */
 const char *switch_stall_mode_name(int mode);

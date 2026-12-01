@@ -336,6 +336,27 @@ class GuiPointsTest(unittest.TestCase):
         self.assertEqual(found[0], 'direct')
         self.assertIn('2 lines, last at 41 s: idle in its run loop for 10.2 s', found[1])
 
+    def test_the_frames_line_after_a_stall_line_is_not_a_stall_line(self):
+        blocked = '[    13.000000] SwitchStall: SpringBoard[26] main thread 0x10d blocked 2.1 s (since 11.0 s of uptime, pri 47): x'
+        more = '[    13.000100] SwitchStall: SpringBoard[26] thread 0x10d more user frames: frames after the first 8: dsc 0x1 dsc 0x2'
+        old_wait = (
+            '[    14.000000] SwitchStall: SpringBoard[26] main thread 0x10d blocked 3.1 s (since 11.0 s of uptime, pri 47): '
+            'mach_msg receive (special reply port) on port 0x1, event 0x2; request not received, sync link 4 (0 none, 1 '
+            'port, 2 to 3 workloop, 4 reply sent): its receive right is in transit or not held by a task;'
+        )
+        new_wait = (
+            '[    15.000000] SwitchStall: SpringBoard[26] main thread 0x10d blocked 4.1 s (since 11.0 s of uptime, pri 47): '
+            'mach_msg receive (special reply port) on port 0x1, event 0x2; no receiver pid recorded for the request, '
+            'sync link 4 NO_LINKAGE; reply port: a message was sent to it no, its link was lost no;'
+        )
+        found = gui.judge([*log(), blocked, more], None)['springboard-wait']
+        self.assertIn('1 lines, last at 13 s: blocked 2.1 s', found[1])
+        for wait in (old_wait, new_wait):
+            found = gui.judge([*log(), blocked, more, wait, more], None)['springboard-wait']
+            self.assertEqual(found[0], 'direct')
+            self.assertIn('2 lines', found[1])
+            self.assertIn('blocked', found[1])
+
     def test_no_frame_is_not_a_blank_frame(self):
         status, detail = gui.judge([], None, 'png: GenericError: Enable PNG support with libpng for screendump')['pixels']
         self.assertEqual(status, 'unobservable')

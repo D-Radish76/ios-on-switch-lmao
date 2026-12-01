@@ -69,6 +69,17 @@ class Dispatch(unittest.TestCase):
         self.assertEqual(got['dispatch.locationd-starts'].verdict, PASS)
         self.assertEqual(got['dispatch.shared-cache-fault'].verdict, PASS)
 
+    def test_the_frames_line_after_a_crash_line_changes_no_verdict(self):
+        more = (
+            'SwitchCrash: locationd[73] more user frames: frames after the first 8: dsc 0x1af3d49c8 dsc 0x1af3d5470; '
+            'the walk ends at the outermost frame after 10 frames'
+        )
+        base = results(record('locationd', SETUP, 1), record('kernel', FAULT, 2))
+        got = results(record('locationd', SETUP, 1), record('kernel', FAULT, 2), record('kernel', more, 2))
+        for name, result in base.items():
+            self.assertEqual(got[name].verdict, result.verdict, name)
+        self.assertEqual(got['dispatch.shared-cache-fault'].observed, base['dispatch.shared-cache-fault'].observed)
+
     def test_a_thread_over_its_cpu_limit_fails_with_where_it_loops(self):
         got = results(record('locationd', SETUP, 1), record('kernel', HOG, 2))
         self.assertEqual(got['dispatch.cpu-hog'].verdict, FAIL)

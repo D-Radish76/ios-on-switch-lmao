@@ -138,3 +138,85 @@ int xnu_stall_user_where(uint64_t pc, uint64_t sr_base, uint64_t sr_size, uint64
 {
     return (int)switch_stall_user_where(pc, sr_base, sr_size, sr_slide, header, value);
 }
+
+struct memory {
+    const struct xnu_stall_record *records;
+    unsigned n;
+};
+
+static bool read_model(void *ctx, uint64_t addr, uint64_t record[2])
+{
+    const struct memory *m = ctx;
+
+    for (unsigned i = 0; i < m->n; i++) {
+        if (m->records[i].addr == addr) {
+            record[0] = m->records[i].next;
+            record[1] = m->records[i].ret;
+            return true;
+        }
+    }
+    return false;
+}
+
+unsigned xnu_stall_walk(const struct xnu_stall_record *memory, unsigned n, uint64_t fp, unsigned max, uint64_t *rets,
+                        int *end)
+{
+    struct memory m = {memory, n};
+    struct switch_stall_walk w = {.fp = fp};
+    unsigned count = 0;
+
+    while (count < max && switch_stall_walk_step(&w, read_model, &m, &rets[count])) {
+        count++;
+    }
+    *end = (int)w.end;
+    return count;
+}
+
+unsigned xnu_stall_walk_reference(const struct xnu_stall_record *memory, unsigned n, uint64_t fp, unsigned max,
+                                  uint64_t *rets)
+{
+    struct memory m = {memory, n};
+    unsigned count = 0;
+
+    for (unsigned i = 0; i < max && fp != 0 && (fp & 7) == 0; i++) {
+        uint64_t frame[2];
+
+        if (!read_model(&m, fp, frame) || frame[1] == 0) {
+            break;
+        }
+        rets[count++] = frame[1];
+        if (frame[0] <= fp) {
+            break;
+        }
+        fp = frame[0];
+    }
+    return count;
+}
+
+const char *xnu_stall_walk_end_name(int end)
+{
+    return switch_stall_walk_end_name((enum switch_stall_walk_end)end);
+}
+
+bool xnu_stall_walk_odd(int end)
+{
+    return switch_stall_walk_odd((enum switch_stall_walk_end)end);
+}
+
+const char *xnu_stall_sync_link_name(unsigned state)
+{
+    return switch_stall_sync_link_name(state);
+}
+
+int xnu_stall_receiver_kind(bool active, bool in_space, bool in_transit, bool in_limbo, bool kernel_space,
+                            bool reply_space, bool has_task)
+{
+    struct switch_stall_port_facts f = {active, in_space, in_transit, in_limbo, kernel_space, reply_space, has_task};
+
+    return (int)switch_stall_receiver_kind(&f);
+}
+
+const char *xnu_stall_receiver_name(int kind)
+{
+    return switch_stall_receiver_name((enum switch_stall_receiver)kind);
+}

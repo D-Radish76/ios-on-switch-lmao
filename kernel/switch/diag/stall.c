@@ -208,7 +208,7 @@ void switch_stall_tick(uint64_t now)
 /* Releases the snapshot's references. */
 static void stall_report_one(const char *name, struct stall_snapshot *ss, struct switch_stall_episode episode)
 {
-    struct stall_line l = {.at = 0};
+    struct stall_line l = {.at = 0}, rest = {.at = 0};
     uint64_t off_ns = 0, since_ns = 0;
 
     absolutetime_to_nanoseconds(ss->taken - episode.since, &off_ns);
@@ -226,8 +226,13 @@ static void stall_report_one(const char *name, struct stall_snapshot *ss, struct
         switch_stall_census(cpus);
         switch_stall_put_census(&l, cpus);
     }
+    const bool more = switch_stall_put_user_more(&rest, ss);
+    const int pid = task_pid(ss->task);
     switch_stall_release(ss);
     os_log(OS_LOG_DEFAULT, "SwitchStall: %s", l.text);
+    if (more) {
+        os_log(OS_LOG_DEFAULT, "SwitchStall: %s[%d] thread 0x%llx more user frames:%s", name, pid, ss->tid, rest.text);
+    }
 }
 
 static void stall_used_take(int slot)

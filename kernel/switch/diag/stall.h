@@ -249,4 +249,186 @@ static inline enum switch_stall_where switch_stall_user_where(uint64_t pc, uint6
     return SWITCH_STALL_RAW;
 }
 
+/*
+ * A user stack as a frame-pointer chain: each record is {next fp, return address}. A step reads one record and says
+ * why the chain stopped when it does. Nothing in the chain is trusted: a pointer that is not aligned, not in user
+ * space, not above the last, or far above it ends the walk, so a loop or a stack that is not a chain cannot run it
+ * on (the caller bounds the number of steps too).
+ */
+#define SWITCH_STALL_USER_VA_LIMIT (1ull << 48)
+#define SWITCH_STALL_FRAME_STEP_MAX (16ull << 20)
+
+enum switch_stall_walk_end {
+    SWITCH_STALL_WALK_MORE = 0,
+    SWITCH_STALL_WALK_TOP,       /* the outermost frame: its next pointer is 0 */
+    SWITCH_STALL_WALK_NO_RETURN, /* a record whose return address is 0 */
+    SWITCH_STALL_WALK_UNALIGNED,
+    SWITCH_STALL_WALK_OUTSIDE,
+    SWITCH_STALL_WALK_UNREADABLE,
+    SWITCH_STALL_WALK_BACKWARDS, /* the next record is not above this one: a loop */
+    SWITCH_STALL_WALK_FAR,       /* more than SWITCH_STALL_FRAME_STEP_MAX above this one */
+};
+
+struct switch_stall_walk {
+    uint64_t fp;
+    enum switch_stall_walk_end end;
+};
+
+typedef bool (*switch_stall_read_fn)(void *ctx, uint64_t addr, uint64_t record[2]);
+
+/*
+ * True with *ret the next return address; false when the walk has ended (w->end). A step that returns true can set
+ * w->end for the one after it.
+ */
+static inline bool switch_stall_walk_step(struct switch_stall_walk *w, switch_stall_read_fn read, void *ctx,
+                                          uint64_t *ret)
+{
+    uint64_t record[2];
+
+    if (w->end != SWITCH_STALL_WALK_MORE) {
+        return false;
+    }
+    if (w->fp == 0) {
+        w->end = SWITCH_STALL_WALK_TOP;
+    } else if ((w->fp & 7) != 0) {
+        w->end = SWITCH_STALL_WALK_UNALIGNED;
+    } else if (w->fp >= SWITCH_STALL_USER_VA_LIMIT) {
+        w->end = SWITCH_STALL_WALK_OUTSIDE;
+    } else if (!read(ctx, w->fp, record)) {
+        w->end = SWITCH_STALL_WALK_UNREADABLE;
+    } else if (record[1] == 0) {
+        w->end = SWITCH_STALL_WALK_NO_RETURN;
+    } else {
+        *ret = record[1];
+        if (record[0] == 0) {
+            w->end = SWITCH_STALL_WALK_TOP;
+        } else if (record[0] <= w->fp) {
+            w->end = SWITCH_STALL_WALK_BACKWARDS;
+        } else if (record[0] - w->fp > SWITCH_STALL_FRAME_STEP_MAX) {
+            w->end = SWITCH_STALL_WALK_FAR;
+        } else {
+            w->fp = record[0];
+        }
+        return true;
+    }
+    return false;
+}
+
+static inline const char *switch_stall_walk_end_name(enum switch_stall_walk_end end)
+{
+    switch (end) {
+    case SWITCH_STALL_WALK_MORE:
+        return "the bound";
+    case SWITCH_STALL_WALK_TOP:
+        return "the outermost frame";
+    case SWITCH_STALL_WALK_NO_RETURN:
+        return "a return address of 0";
+    case SWITCH_STALL_WALK_UNALIGNED:
+        return "an unaligned frame pointer";
+    case SWITCH_STALL_WALK_OUTSIDE:
+        return "a frame pointer outside user space";
+    case SWITCH_STALL_WALK_UNREADABLE:
+        return "an unreadable frame";
+    case SWITCH_STALL_WALK_BACKWARDS:
+        return "a frame pointer not above the last (a loop)";
+    case SWITCH_STALL_WALK_FAR:
+        return "a frame pointer too far above the last";
+    }
+    return "an unknown end";
+}
+
+/* Ends that say the stack is not an ordinary chain; the others are how a chain normally stops. */
+static inline bool switch_stall_walk_odd(enum switch_stall_walk_end end)
+{
+    return end != SWITCH_STALL_WALK_MORE && end != SWITCH_STALL_WALK_TOP && end != SWITCH_STALL_WALK_NO_RETURN;
+}
+
+/* ip_sync_link_state, by ipc_port.h's PORT_SYNC_LINK_* value (a 3-bit field). */
+enum {
+    SWITCH_STALL_LINK_ANY = 0,
+    SWITCH_STALL_LINK_PORT = 1,
+    SWITCH_STALL_LINK_WORKLOOP_KNOTE = 2,
+    SWITCH_STALL_LINK_WORKLOOP_STASH = 3,
+    SWITCH_STALL_LINK_NO_LINKAGE = 4,
+    SWITCH_STALL_LINK_RCV_THREAD = 5,
+};
+
+static inline const char *switch_stall_sync_link_name(unsigned int state)
+{
+    switch (state) {
+    case SWITCH_STALL_LINK_ANY:
+        return "ANY";
+    case SWITCH_STALL_LINK_PORT:
+        return "PORT";
+    case SWITCH_STALL_LINK_WORKLOOP_KNOTE:
+        return "WORKLOOP_KNOTE";
+    case SWITCH_STALL_LINK_WORKLOOP_STASH:
+        return "WORKLOOP_STASH";
+    case SWITCH_STALL_LINK_NO_LINKAGE:
+        return "NO_LINKAGE";
+    case SWITCH_STALL_LINK_RCV_THREAD:
+        return "RCV_THREAD";
+    }
+    return "unknown";
+}
+
+/* Where a port's receive right is, as far as the port itself says. */
+enum switch_stall_receiver {
+    SWITCH_STALL_RECV_TASK = 0,
+    SWITCH_STALL_RECV_DEAD,
+    SWITCH_STALL_RECV_TRANSIT,
+    SWITCH_STALL_RECV_LIMBO,
+    SWITCH_STALL_RECV_KERNEL_SPACE,
+    SWITCH_STALL_RECV_REPLY_SPACE,
+    SWITCH_STALL_RECV_NO_TASK,
+    SWITCH_STALL_RECV_UNKNOWN,
+};
+
+struct switch_stall_port_facts {
+    bool active, in_space, in_transit, in_limbo, kernel_space, reply_space, has_task;
+};
+
+static inline enum switch_stall_receiver switch_stall_receiver_kind(const struct switch_stall_port_facts *f)
+{
+    if (!f->active) {
+        return SWITCH_STALL_RECV_DEAD;
+    }
+    if (f->in_space) {
+        if (f->kernel_space) {
+            return SWITCH_STALL_RECV_KERNEL_SPACE;
+        }
+        if (f->reply_space) {
+            return SWITCH_STALL_RECV_REPLY_SPACE;
+        }
+        return f->has_task ? SWITCH_STALL_RECV_TASK : SWITCH_STALL_RECV_NO_TASK;
+    }
+    if (f->in_transit) {
+        return SWITCH_STALL_RECV_TRANSIT;
+    }
+    return f->in_limbo ? SWITCH_STALL_RECV_LIMBO : SWITCH_STALL_RECV_UNKNOWN;
+}
+
+static inline const char *switch_stall_receiver_name(enum switch_stall_receiver kind)
+{
+    switch (kind) {
+    case SWITCH_STALL_RECV_TASK:
+        return "its receive right is held by a task";
+    case SWITCH_STALL_RECV_DEAD:
+        return "the port is dead";
+    case SWITCH_STALL_RECV_TRANSIT:
+        return "its receive right is in transit (in a message queued at another port)";
+    case SWITCH_STALL_RECV_LIMBO:
+        return "its receive right is in limbo (held by no space and no message)";
+    case SWITCH_STALL_RECV_KERNEL_SPACE:
+        return "its receive right is in the kernel's space";
+    case SWITCH_STALL_RECV_REPLY_SPACE:
+        return "its receive right is in the reply space";
+    case SWITCH_STALL_RECV_NO_TASK:
+        return "its receive right is in a space with no task";
+    case SWITCH_STALL_RECV_UNKNOWN:
+        break;
+    }
+    return "its receive right is in no state the port names";
+}
+
 #endif /* SWITCH_DIAG_STALL_H */

@@ -620,7 +620,7 @@ The pid shown by "received the request" is `ip_pid`. It is written only on the t
 
 So `request not received` is a statement about our diagnostic (no pid recorded), not about the port. State 4 here is consistent with the server having taken the request through a workloop and the linkage having been closed since, and it does not say a reply was sent.
 
-What "reply sent" guarantees: nothing. Our label `4 reply sent` is wrong. It should read `4 no linkage allowed until the client receives`, and 5 (`PORT_SYNC_LINK_RCV_THREAD`, bootstrap check-in) is missing from the legend. A reply may have been sent (the client has not yet run its receive completion), or the server dropped the right, or the thread unbound. Which one cannot be read from the state. In a DEVELOPMENT kernel `ip_srp_msg_sent` and `ip_srp_lost_link` (read under the port lock we already hold) would separate "a message was sent to this port" from "the link was lost before one was". Design only; not implemented. The label fix and those two bits are the next diagnostic change, held until approved.
+What "reply sent" guarantees: nothing. Our label `4 reply sent` is wrong. It should read `4 no linkage allowed until the client receives`, and 5 (`PORT_SYNC_LINK_RCV_THREAD`, bootstrap check-in) is missing from the legend. A reply may have been sent (the client has not yet run its receive completion), or the server dropped the right, or the thread unbound. Which one cannot be read from the state. In a DEVELOPMENT kernel `ip_srp_msg_sent` and `ip_srp_lost_link` (read under the port lock we already hold) would separate "a message was sent to this port" from "the link was lost before one was". Design only at that point; the label, the two bits and the receive right states were approved and are in the 17:09 entry.
 
 What state 4 does not say: that the server is stuck, that a reply is missing, or that there is a fault in IPC. The client was still blocked at that moment.
 
@@ -661,6 +661,79 @@ Read from `kernel.log` and `gui.json`:
 | Boot Complete | the next question is whether any frame is a candidate |
 | new pids for SpringBoard or backboardd | read the `SwitchCrash` line first |
 | frames change class | record which frame, and when relative to a wait end |
+
+## M6: the hold 600 run and the diagnostics that follow (Mac 2026-12-01 17:09 JST, `893dcad45`)
+
+Run `out/emu/ios17-erista-20261201-163113`: `check --until gui --hold 600 --timeout 7200`, one run, existing kernel, 27 min 25.11 s of wall time (about 2.6 wall seconds per guest second, so the 7200 s timeout was far above need). One trial.
+
+| point | value |
+| --- | --- |
+| SpringBoard pid 26, backboardd pid 58 and render-server | 11.4038 s, 21.4336 s |
+| display-active | 25.1615 s, 44176 swaps, at most 59.9/s |
+| SpringBoard.main most runs | 377 |
+| accel-registered, accel-matched | 801 ms |
+| pixels, cpu-render, boot-complete | missing |
+| no-restart | direct |
+| exit | 2 |
+
+### The two waits, against the 240 s run
+
+| | hold 240 | hold 600 |
+| --- | --- | --- |
+| first wait (Foundation NSXPC) starts | 16.7 s | 15.7 s |
+| first wait ends | 191.072904 s | 189.903735 s |
+| length | 174.3 s | 174.1 s |
+| second wait (BoardServices) starts | 191.4 s | 190.0 s (seen 191.411733 s) |
+| second wait ends | not seen | not seen: SpringBoard.main 0 runs at 605.123982 s |
+
+The second wait has the same eight frames in both runs and `sync link 4` with no pid. In the 600 s run it had lasted at least 415 s when the run ended. That is longer than the first wait ended up lasting, so whatever freed the first wait did not free this one. Observation only.
+
+The 174 s repeating is not evidence of a timeout. The emulator runs with `-icount shift=0`, so guest time follows instructions executed (`tools/emu/README.md`): the same CPU work takes the same guest time on every run. Two readings fit equally well and the log has not separated them:
+
+1. a timeout or retry interval of about that length in some daemon or in the XPC stack (the start moved by 1.0 s and the end by 1.17 s, which fits a fixed length from the start);
+2. a fixed amount of work in the peer, such as LaunchServices registering the applications and building its database, which costs the same instructions each time.
+
+What separates them, from the saved log: the peer's CPU between 16 s and 190 s. If lsd (or whichever process the first wait named) was running, the work reading is the one to follow; if every thread of the system was idle for most of it, a timer is. The other cores' census lines in `SwitchStall` (runnable cases) and the `SwitchSched` rows for that process give it. Not read here: the run directory is on the Mac.
+
+### New in this run
+
+| time | line |
+| --- | --- |
+| 354.288361 s | iconservicesagent[102] exit reason namespace 2 code 0xb |
+| 354.736208 s | signal 11, exception 1, code 1, subcode 0, pc 0x0, lr 0x19892eac4, far 0x0, esr 0x82000005, slide 0x1234000 |
+
+Namespace 2 is `OS_REASON_SIGNAL` (`bsd/sys/reason.h`) and 0xb is SIGSEGV, so the first line is the same crash as the second. `esr 0x82000005` decodes as EC 0x20 (instruction abort from a lower exception level) with IFSC 5 (translation fault, level 1), which fits an instruction fetch from address 0. That says what the CPU did and not why a call went to 0.
+
+bluetoothd also crashes repeatedly with reason 1201. It is a separate problem, recorded as reported: the namespace, the signal (if any), the count and the interval are not in hand, and 1201 is not a value this tree names, so nothing is read into it. Next for it: the `SwitchCrash: bluetoothd` lines of this run (namespace, code, payload), how many, and whether launchd's respawn throttle is visible.
+
+### Diagnostics added (DEV/DEBUG, no change to IPC, scheduling, GPU or user space)
+
+1. **More user frames.** The first `SwitchStall` line keeps its 8 frames and its text. A second line follows when the chain goes on: `SwitchStall: <name>[pid] thread 0x.. more user frames: frames after the first 8: <up to 16 more>; the walk ends at <why> after N frames`. It is written only when there are frames to show or the walk stopped in an abnormal way. The same line follows a `SwitchCrash` line (`SwitchCrash: <name>[pid] more user frames: ...`). The walk is `switch_stall_walk_step` in `stall.h`, so its rules are the ones the tests run:
+   - a frame pointer that is 0 ends it (the outermost frame), as does a return address of 0;
+   - an unaligned pointer, one at or above 2^48, an unreadable record, a next pointer not above the last (a loop of any length) and one more than 16 MiB above the last each end it, with that reason printed;
+   - the 8 frames of the first line are what the old loop printed on every chain that is not abnormal (tested against a copy of the old loop).
+   The reads are the same `copyinmap` of 16 bytes on a thread call or in the crashing thread's own context.
+2. **Sync link legend.** `sync link 4 NO_LINKAGE`, by `ipc_port.h`'s names for all six values and `unknown` otherwise. A `_Static_assert` ties the values to `PORT_SYNC_LINK_*`, and a host test reads both trees' `ipc_port.h` for the names and the count.
+3. **No pid, said as such.** `no receiver pid recorded for the request, sync link N NAME: <where the receive right is>;`. The owner line, when a pid is recorded, now reads `(the pid recorded when the link closed, the receiver in the usual case)` instead of `received the request`, since `ip_pid` is the task that closed the link and that is the receiver only on the copyout path (see the 16:08 entry).
+4. **The reply port's own bits (DEVELOPMENT or DEBUG kernels).** `reply port: a message was sent to it yes|no, its link was lost yes|no;` from `ip_srp_msg_sent` and `ip_srp_lost_link`, read in the same try-lock the sync link state is. `msg sent` is set when anything is queued to the port and cleared when the client finishes a receive, so yes while the client is still blocked says a reply (or a message) is queued and not yet taken.
+5. **Where the receive right is.** Dead, held by a task, in transit, in limbo, in the kernel's space, in the reply space, in a space with no task, and none of these, from the port's own state (`ip_in_transit`, `ip_in_limbo`, `ipc_space_kernel`, `ipc_space_reply`, `is_task`). For a port in transit one more level is read: `ip_destination`, try-locked, which says who receives the port the carrying message is queued at, or where that port's right is.
+
+A crash at pc 0 used to print no user frames at all (`pc == 0` meant "no user state"). A crash line now sets `user_regs`, so `user pc 0x0 lr dsc 0x.. , frames ...` is printed and the second line follows.
+
+Lock order and lifetimes: the thread lock is held first (at splsched); every port lock after it is try-locked, the special reply port, then its sync inheritor port, then (in transit) that port's destination, released in reverse order. The destination holds a reference while the port stays in transit and the port stays so while its lock is held. A held lock sets `locked` or `transit_locked` and the line says so. Nothing is retained after the locks drop except the strings and numbers copied out. The line cap (900 characters, under the 1 KiB `os_log` record) now holds more text; a line that does not fit is cut at the end and the second line carries the frames.
+
+Checks run here: `xnu_stall_test` built by hand (the Bazel target was not run): 20 tests, and 14 mutants of the new rules (each comparison of the walk, the end names, the odd test, the receiver order, a state's value and name) all killed. `stall_user.c` compiled against stub headers only (syntax); `stall.c`, `stall_snapshot.c`, `crash.c` were read, not compiled, and no kernel was built. The emulator python tests (109) pass, with new cases that a frames line is not a stall line for `springboard-wait` and changes no `dispatch` verdict. `stall_snapshot.c` is 504 lines after moving the user-address code into `stall_user.c`.
+
+### Reading the iconservicesagent crash (design; nothing run)
+
+The pc is 0, so the faulting instruction is not a place in any image. What is known is the caller: `lr` 0x19892eac4 minus the slide 0x1234000 is cache address `0x1976faac4`, and the call is the instruction before it, `0x1976faac0`.
+
+1. Which image and symbol: `dsc_owner.py <cache dir> 0x1976faac4` for the image, and `ipsw dyld a2s` with the options used for the eight stack addresses, for `0x1976faac4` and `0x1976faac0`.
+2. What the call was: disassemble at `0x1976faac0` (`ipsw dyld disass`; its address option is not checked here). A `blr xN` (or `blraa`/`blrab`) names the register; its value at the crash is the `x` line of the `SwitchCrash: iconservicesagent` register dump, which must be 0. The instructions before it show where xN was loaded from: a vtable or struct field (`ldr x8, [x0, #off]` makes x0 the object and `off` the member), a stub or GOT slot, or a block's invoke pointer. A dyld-bound GOT slot that is 0 is a weak import the cache does not have on this system; a vtable or block field that is 0 is a callback never set.
+3. Who called that: the second frames line this change adds (needs a rebuilt kernel and one more run). With `lr` and the first frames the call chain is two or three deep already; the extra 16 give the rest.
+4. Which contract it might be: the function around `0x1976faac0` and its caller say what it was doing (icon rendering, a service lookup, a plist). Per the project rule, a crash in Apple code is a contract we do not meet (a service, a sysctl, an entitlement, a file, a framework symbol), so the target is that contract and not the crash.
+
+The two crashes (iconservicesagent, bluetoothd) are not tied to the SpringBoard waits by anything in hand.
 
 ## Stages
 
