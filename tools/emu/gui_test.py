@@ -48,17 +48,17 @@ class GuiPointsTest(unittest.TestCase):
 
     def test_every_point_reads_the_lines_that_name_it(self):
         found = gui.judge(log(), None)
-        self.assertEqual(found['backboardd'], ('direct', 'pids [58]'))
+        self.assertEqual(found['backboardd'], ('direct', 'pids [58], first at 61 s'))
         self.assertEqual(found['render-server'][0], 'direct')
-        self.assertEqual(found['display-active'], ('direct', '600 swaps, best 59.9/s'))
-        self.assertEqual(found['springboard'], ('direct', 'pids [26]'))
+        self.assertEqual(found['display-active'], ('direct', '600 swaps, best 59.9/s, first at 63 s'))
+        self.assertEqual(found['springboard'], ('direct', 'pids [26], first at 61 s'))
         self.assertEqual(found['springboard-ran'][0], 'direct')
         self.assertEqual(found['no-restart'][0], 'direct')
 
     def test_boot_complete_is_its_own_point(self):
         self.assertEqual(self.status(log(), 'boot-complete'), 'missing')
         done = log(boot='System Boot Complete at 41.5 s')
-        self.assertEqual(gui.judge(done, None)['boot-complete'], ('direct', 'at 41.5 s of uptime'))
+        self.assertEqual(gui.judge(done, None)['boot-complete'], ('direct', 'at 41.5 s of uptime, first at 61 s'))
 
     def test_a_main_thread_with_no_runs_is_missing_not_unobservable(self):
         self.assertEqual(self.status(log(runs=0), 'springboard-ran'), 'missing')
@@ -75,7 +75,7 @@ class GuiPointsTest(unittest.TestCase):
     def test_a_name_under_three_pids_is_a_restart_loop(self):
         lines = [SCHED.format(boot=PENDING, sb=26, runs=1, bb=pid).replace('61.0', f'{pid}.0') for pid in (323, 343, 363)]
         result = gui.judge(lines, None)
-        self.assertEqual(result['backboardd'][1], 'pids [323, 343, 363]')
+        self.assertIn('pids [323, 343, 363]', result['backboardd'][1])
         self.assertEqual(result['no-restart'][0], 'missing')
 
     def test_the_process_label_rules(self):
@@ -94,6 +94,29 @@ class GuiPointsTest(unittest.TestCase):
             png(path, [(i % 256, (i * 7) % 256, (i * 13) % 256) for i in range(4000)], 40)
             self.assertEqual(gui.read_png(path)[2][:3], bytes((0, 0, 0)))
         self.assertEqual(gui.judge([], None)['pixels'][0], 'unobservable')
+
+    def test_no_frame_is_not_a_blank_frame(self):
+        status, detail = gui.judge([], None, 'png: GenericError: Enable PNG support with libpng for screendump')['pixels']
+        self.assertEqual(status, 'unobservable')
+        self.assertIn('Enable PNG support', detail)
+        self.assertIn('nothing was judged', detail)
+
+    def test_a_ppm_frame_is_judged_like_a_png(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'screen.ppm'
+            blank = b'P6\n40 100\n255\n' + bytes(40 * 100 * 3)
+            path.write_bytes(blank)
+            self.assertEqual(gui.judge([], path)['pixels'][0], 'missing')
+            path.write_bytes(blank[:-30] + b'\xff' * 30)
+            self.assertEqual(gui.judge([], path)['pixels'], ('direct', '2 colours, 0.25% off the commonest'))
+            self.assertEqual(gui.find_frame(Path(tmp)), (path, ''))
+
+    def test_find_frame_names_the_capture_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            self.assertEqual(gui.find_frame(run), (None, 'the run saved no frame'))
+            (run / 'screen.txt').write_text('no screen: png: x; ppm: y\n')
+            self.assertEqual(gui.find_frame(run), (None, 'no screen: png: x; ppm: y'))
 
     def test_png_filters(self):
         width, height = 5, 6

@@ -185,8 +185,12 @@ bazel run //tools/emu:check -- --kind=ios17 --board=erista --until gui --hold 60
 ```
 
 Runs on past Early boot complete for `--hold` guest seconds, or until System Boot Complete is 5 s old, and saves
-`shot-display-active.png`, `shot-springboard.png` and `shot-boot-complete.png` when each point first appears (`screen.png` is
-the last frame). `gui.py` judges eight points from the kernel's SwitchSched and display statistics lines and from the
+`shot-display-active`, `shot-springboard` and `shot-boot-complete` when each point first appears (`screen` is the last
+frame). A frame is a PNG, or a PPM when QEMU has no libpng; the build asks for libpng, so a PPM means an old binary. A
+frame that could not be saved is listed as not saved, with QEMU's reason in `screen.txt` or `shot-<point>.txt`, and the
+exit code is 5, not the 2 of a blank frame. `bazel run //tools/emu:gui -- out/emu/<run>...` prints the points of saved
+runs; each line says when the point was first seen, which tells a run that waited 30 s for an accelerator from one that
+did not. `gui.py` judges eight points from the kernel's SwitchSched and display statistics lines and from the
 frame: backboardd and its render server, display swaps, SpringBoard seen and its main thread run, System Boot Complete,
 pixels, and no name under three pids. System Boot Complete and pixels are separate: Boot Complete comes about 3 s after
 SpringBoard dismissed the boot logo. Statistics lines exist in DEVELOPMENT kernels only; without them the points read

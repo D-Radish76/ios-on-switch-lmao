@@ -24,10 +24,28 @@ def capture(monitor: Monitor, run: Path, kernel: Path | None) -> None:
         (run / 'msgbuf.raw').write_bytes(ring.data)
     monitor.command('pmemsave', val=RAMOOPS[0], size=RAMOOPS[1], filename=str(run / 'ramoops.raw'))
     monitor.command('pmemsave', val=FRAMEBUFFER[0], size=FRAMEBUFFER[1], filename=str(run / 'framebuffer.raw'))
-    try:
-        monitor.command('screendump', filename=str(run / 'screen.png'), format='png')
-    except RuntimeError as error:
-        (run / 'screen.txt').write_text(f'no screen: {error}\n')
+    saved, reason = screendump(monitor, run / 'screen')
+    if not saved:
+        (run / 'screen.txt').write_text(f'no screen: {reason}\n')
+
+
+def screendump(monitor: Monitor, stem: Path) -> tuple[Path | None, str]:
+    """Save the frame display controller A sends as `stem`.png, or `stem`.ppm when QEMU was built without libpng.
+
+    Returns the file and '' or None and why. A file counts only when it exists and is not empty."""
+    reasons = []
+    for kind in ('png', 'ppm'):
+        out = stem.with_suffix(f'.{kind}')
+        out.unlink(missing_ok=True)
+        try:
+            monitor.command('screendump', filename=str(out), format=kind)
+        except RuntimeError as error:
+            reasons.append(f'{kind}: {error}')
+            continue
+        if out.exists() and out.stat().st_size:
+            return out, ''
+        reasons.append(f'{kind}: QEMU wrote no file')
+    return None, '; '.join(reasons)
 
 
 def kernel_log(ramoops: bytes) -> list[str]:

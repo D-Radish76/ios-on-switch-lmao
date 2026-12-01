@@ -8,7 +8,7 @@ last kernel lines printed), 3 when the kernel runs but no log line comes out of 
 
 `--until gui` runs past Early boot complete for --hold guest seconds (or until System Boot Complete is 5 s old), saves
 `shot-<point>.png` when each GUI point first appears, prints gui.py's points and exits 0 when the last frame has
-something drawn.
+something drawn, 5 when no frame could be saved (PNG, then PPM; screen.txt says why) so the pixels were not judged.
 """
 
 import argparse
@@ -64,7 +64,8 @@ class Watch:
     hold: float = 0
     held: bool = False
     early: Finder = lambda _: None
-    shots: set[str] = field(default_factory=set)
+    shots: dict[str, Path] = field(default_factory=dict)
+    failed_shots: dict[str, str] = field(default_factory=dict)
     shoot: bool = False
 
     def __call__(self, monitor: Monitor) -> bool:
@@ -94,14 +95,16 @@ class Watch:
         return bool(self.panic or self.reached or self.failed or self.quiet >= QUIET_POLLS)
 
     def shot(self, monitor: Monitor) -> None:
-        """The frame the display controller sends, the first time each of these points is seen (it runs on)."""
+        """The frame display controller A sends, the first time each of these points is seen (the machine runs on)."""
         for name, (status, _) in gui.judge(self.log, None).items():
-            if name in gui.SHOT_POINTS and status == gui.DIRECT and name not in self.shots:
-                self.shots.add(name)
-                try:
-                    monitor.command('screendump', filename=str(self.run / f'shot-{name}.png'), format='png')
-                except RuntimeError as error:
-                    (self.run / f'shot-{name}.txt').write_text(f'no screen: {error}\n')
+            if name not in gui.SHOT_POINTS or status != gui.DIRECT or name in self.shots or name in self.failed_shots:
+                continue
+            saved, reason = report.screendump(monitor, self.run / f'shot-{name}')
+            if saved:
+                self.shots[name] = saved
+            else:
+                self.failed_shots[name] = reason
+                (self.run / f'shot-{name}.txt').write_text(f'no frame: {reason}\n')
 
     def unread(self) -> str:
         if self.ring is None:
@@ -133,14 +136,20 @@ def finish_points(args: argparse.Namespace, run: Path, watch: Watch, panic: str 
 
 
 def finish_gui(run: Path, watch: Watch, panic: str | None) -> int:
-    """Print the GUI points. Exit 0 when a frame with something drawn left display controller A."""
-    result = gui.judge(watch.log, run / 'screen.png')
+    """Print the GUI points. Exit 0 when a frame with something drawn left display controller A, 5 when no frame could
+    be saved (nothing was judged), 2 when the frames are blank or the other points are missing, 1 after a panic."""
+    frame, why = gui.find_frame(run)
+    result = gui.judge(watch.log, frame, why)
     (run / 'gui.json').write_text(json.dumps(result, indent=1) + '\n')
     print(gui.table(result))
-    print(f'shots: {", ".join(sorted(watch.shots)) or "none"} (shot-<point>.png; screen.png is the last frame)')
+    print(f'frames saved: {", ".join(f"{n} ({p.name})" for n, p in sorted(watch.shots.items())) or "none"}; last frame: {frame.name if frame else "none"}')
+    for name, reason in sorted(watch.failed_shots.items()):
+        print(f'frame NOT saved at {name}: {reason}')
     if panic:
         print(f'panic: {panic}')
         return 1
+    if frame is None:
+        return 5
     return 0 if result['pixels'][0] == gui.DIRECT else 2
 
 

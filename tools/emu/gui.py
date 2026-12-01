@@ -62,24 +62,36 @@ class Seen:
     display_lines: int = 0
     swaps: int = 0
     best_rate: float = 0.0
+    first: dict[str, float] = field(default_factory=dict)
 
 
 def read(log: Sequence[str]) -> Seen:
     seen = Seen()
     for line in log:
+        at = points.stamp(line)
+
+        def first(name: str) -> None:
+            if at is not None:
+                seen.first.setdefault(name, at)
+
         if SCHED_LINE.search(line):
             seen.sched_lines += 1
             for label, pid, runs in SCHED_ENTRY.findall(line):
                 seen.labels.add(label)
+                first(process_of(label))
+                first(label)
                 seen.pids.setdefault(process_of(label), set()).add(int(pid))
                 seen.runs[label] = max(seen.runs.get(label, 0), int(runs))
             done = BOOT_COMPLETE.search(line)
             if done:
                 seen.boot_complete = float(f'{done.group(1)}.{done.group(2)}')
+                first('boot-complete')
             seen.boot_pending |= bool(BOOT_PENDING.search(line))
         for lines, swaps, whole, tenth in DISPLAY_STATS.findall(line):
             seen.display_lines += 1
             seen.swaps += int(swaps)
+            if int(swaps):
+                first('display-active')
             seen.best_rate = max(seen.best_rate, float(f'{whole}.{tenth}'))
     return seen
 
@@ -123,14 +135,46 @@ def read_png(path: Path) -> tuple[int, int, bytes]:
     return width, height, bytes(out)
 
 
+def read_ppm(path: Path) -> tuple[int, int, bytes]:
+    """Width, height and RGB bytes of a binary 8-bit PPM (QEMU's screendump without libpng)."""
+    data = path.read_bytes()
+    fields, at = [], 0
+    while len(fields) < 4:
+        while data[at : at + 1].isspace():
+            at += 1
+        end = at
+        while end < len(data) and not data[end : end + 1].isspace():
+            end += 1
+        fields.append(data[at:end])
+        at = end
+    at += 1
+    if fields[0] != b'P6' or fields[3] != b'255':
+        raise ValueError(f'{path}: only binary 8-bit PPM')
+    width, height = int(fields[1]), int(fields[2])
+    return width, height, data[at : at + width * height * 3]
+
+
+def read_frame(path: Path) -> tuple[int, int, bytes]:
+    return read_ppm(path) if path.suffix == '.ppm' else read_png(path)
+
+
+def find_frame(run: Path) -> tuple[Path | None, str]:
+    """The frame the run saved, or why there is none (screen.txt, written when the capture failed)."""
+    for name in ('screen.png', 'screen.ppm'):
+        if (run / name).exists():
+            return run / name, ''
+    reason = run / 'screen.txt'
+    return None, reason.read_text().strip() if reason.exists() else 'the run saved no frame'
+
+
 def frame_stats(path: Path) -> tuple[int, float]:
     """(distinct colours, share of pixels that are not the commonest colour)."""
-    width, height, rgb = read_png(path)
+    width, height, rgb = read_frame(path)
     colours = Counter(rgb[i : i + 3] for i in range(0, len(rgb), 3))
     return len(colours), 1 - colours.most_common(1)[0][1] / (width * height)
 
 
-def judge(log: Sequence[str], frame: Path | None) -> dict[str, tuple[str, str]]:
+def judge(log: Sequence[str], frame: Path | None, why: str = '') -> dict[str, tuple[str, str]]:
     seen = read(log)
     for name, pids in points.userspace(log)['processes'].items():
         seen.pids.setdefault(name, set()).update(pids)
@@ -139,14 +183,19 @@ def judge(log: Sequence[str], frame: Path | None) -> dict[str, tuple[str, str]]:
 
     def process(name: str) -> tuple[str, str]:
         pids = sorted(seen.pids.get(name, ()))
-        return (DIRECT, f'pids {pids}') if pids else (unseen, 'not named by any statistics line')
+        return (DIRECT, f'pids {pids}{when(name)}') if pids else (unseen, 'not named by any statistics line')
+
+    def when(name: str) -> str:
+        return f', first at {seen.first[name]:g} s' if name in seen.first else ''
 
     result['backboardd'] = process('backboardd')
-    result['render-server'] = (DIRECT, 'thread seen') if 'render-server' in seen.labels else (unseen, 'thread not seen')
+    result['render-server'] = (
+        (DIRECT, f'thread seen{when("render-server")}') if 'render-server' in seen.labels else (unseen, 'thread not seen')
+    )
     if not seen.display_lines:
         result['display-active'] = (UNOBSERVABLE, 'no display statistics line')
     else:
-        result['display-active'] = (DIRECT if seen.swaps else MISSING, f'{seen.swaps} swaps, best {seen.best_rate}/s')
+        result['display-active'] = (DIRECT if seen.swaps else MISSING, f'{seen.swaps} swaps, best {seen.best_rate}/s{when("display-active")}')
     result['springboard'] = process('SpringBoard')
     ran = seen.runs.get('SpringBoard.main')
     if ran is None:
@@ -154,11 +203,11 @@ def judge(log: Sequence[str], frame: Path | None) -> dict[str, tuple[str, str]]:
     else:
         result['springboard-ran'] = (DIRECT if ran else MISSING, f'{ran} runs in its busiest window')
     if seen.boot_complete is not None:
-        result['boot-complete'] = (DIRECT, f'at {seen.boot_complete} s of uptime')
+        result['boot-complete'] = (DIRECT, f'at {seen.boot_complete} s of uptime{when("boot-complete")}')
     else:
         result['boot-complete'] = (MISSING if seen.boot_pending else unseen, 'no System Boot Complete yet')
     if frame is None or not frame.exists():
-        result['pixels'] = (UNOBSERVABLE, 'no screen.png')
+        result['pixels'] = (UNOBSERVABLE, f'no frame, so nothing was judged: {why or "none saved"}')
     else:
         colours, share = frame_stats(frame)
         drawn = colours > 1 and share >= DRAWN_SHARE
@@ -171,3 +220,21 @@ def judge(log: Sequence[str], frame: Path | None) -> dict[str, tuple[str, str]]:
 def table(result: dict[str, tuple[str, str]]) -> str:
     rows = [f'{i + 1:>2}. {name:<16} {status:<13} {detail}' for i, (name, (status, detail)) in enumerate(result.items())]
     return '\n'.join(['GUI points (OLED-shaped machine, DEVELOPMENT statistics lines):', *rows])
+
+
+def main() -> int:
+    """bazel run //tools/emu:gui -- RUN_DIR...: the points of saved runs, from their kernel.log and frame."""
+    import argparse
+
+    parser = argparse.ArgumentParser(description=main.__doc__)
+    parser.add_argument('runs', nargs='+', type=Path)
+    for run in parser.parse_args().runs:
+        log = (run / 'kernel.log').read_text(errors='replace').splitlines()
+        frame, why = find_frame(run)
+        print(f'{run}:')
+        print(table(judge(log, frame, why)))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

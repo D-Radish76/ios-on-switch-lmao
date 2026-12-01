@@ -20,7 +20,7 @@ COMMIT = '1e835d58bbf9ad818047ceba2257f1dcbda3911b'
 BUILD_REVISION = 1
 PATCHES = Path(__file__).parent / 'patches'
 BREW = Path('/opt/homebrew')
-BREW_FORMULAE = ['glib', 'pixman', 'libgcrypt', 'dtc', 'pkgconf', 'ninja']
+BREW_FORMULAE = ['glib', 'pixman', 'libgcrypt', 'libpng', 'dtc', 'pkgconf', 'ninja']
 # QEMU 9.2's mkvenv needs distlib.version, which pip 25's vendored distlib no longer has.
 PYTHON = '3.13'
 DISTLIB = 'distlib==0.3.9'
@@ -41,6 +41,8 @@ CONFIGURE = [
     # The tegra SE model calls libgcrypt's MPI functions itself.
     '--disable-gnutls',
     '--enable-gcrypt',
+    # QMP screendump writes PNG only with libpng; without it the shots and screen.png fail.
+    '--enable-png',
     '--enable-fdt=system',
     f'--extra-cflags=-I{BREW}/include',
     f'--extra-ldflags=-L{BREW}/lib',
@@ -110,6 +112,18 @@ def _python(base: Path, log: Path) -> Path:
     return python
 
 
+def _configured(build: Path, flags: str) -> bool:
+    """Whether the ninja tree was configured with exactly these flags; a tree from other flags is configured again."""
+    stamp = build / 'switch-configure-flags'
+    return (build / 'build.ninja').exists() and stamp.exists() and stamp.read_text() == flags
+
+
+def _require_png(build: Path) -> None:
+    config = build / 'config-host.h'
+    if not config.exists() or '#define CONFIG_PNG 1' not in config.read_text():
+        sys.exit(f'tegra_qemu was configured without libpng ({config}): brew install libpng, then rebuild')
+
+
 def _make(tmp: Path, base: Path) -> None:
     _check_host()
     log = base / 'build.log'
@@ -119,12 +133,13 @@ def _make(tmp: Path, base: Path) -> None:
     build = base / 'build'
     flags = '\n'.join(CONFIGURE)
     stamp = build / 'switch-configure-flags'
-    if not (build / 'build.ninja').exists() or not stamp.exists() or stamp.read_text() != flags:
+    if not _configured(build, flags):
         shutil.rmtree(build, ignore_errors=True)
         build.mkdir()
         python = _python(base, log)
         _run([src / 'configure', f'--python={python}', *CONFIGURE], log, cwd=build)
         stamp.write_text(flags)
+    _require_png(build)
     env_jobs = str(os.cpu_count() or 4)
     _run(['ninja', '-C', build, '-j', env_jobs, BINARY], log)
     shutil.copy2(build / BINARY, tmp / BINARY)

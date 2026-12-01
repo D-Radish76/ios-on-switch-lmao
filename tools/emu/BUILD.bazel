@@ -138,6 +138,19 @@ py_test(
     deps = [":emu_lib"],
 )
 
+# bazel run //tools/emu:gui -- out/emu/<run>...: the GUI points of saved runs.
+py_binary(
+    name = "gui",
+    srcs = ["gui.py"],
+    deps = [":emu_lib"],
+)
+
+py_test(
+    name = "qemu_test",
+    srcs = ["qemu_test.py"],
+    deps = [":emu_lib"],
+)
+
 py_test(
     name = "gui_test",
     srcs = ["gui_test.py"],

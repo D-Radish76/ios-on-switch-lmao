@@ -170,7 +170,9 @@ class GuiRunTest(unittest.TestCase):
         monitor = mock.Mock()
 
         def command(name, **k):
-            (frames.append(Path(k['filename']).name) if name == 'screendump' else Path(k['filename']).write_bytes(b''))
+            Path(k['filename']).write_bytes(b'x' if name == 'screendump' else b'')
+            if name == 'screendump':
+                frames.append(Path(k['filename']).name)
 
         monitor.command.side_effect = command
         monitor.human.return_value = ''
@@ -182,6 +184,71 @@ class GuiRunTest(unittest.TestCase):
             watch(monitor)
             watch(monitor)
         self.assertEqual(frames, ['shot-display-active.png'])
+        self.assertEqual(sorted(watch.shots), ['display-active'])
+
+    def poll_with_screendump(self, watch, answer):
+        monitor = mock.Mock()
+
+        def command(name, **k):
+            if name == 'screendump':
+                return answer(k['format'], Path(k['filename']))
+            Path(k['filename']).write_bytes(b'')
+
+        monitor.command.side_effect = command
+        monitor.human.return_value = ''
+        with (
+            mock.patch.object(check.msgbuf, 'read', return_value=mock.Mock(data=b'')),
+            mock.patch.object(check.report, 'kernel_log', return_value=[self.EARLY, self.DISPLAY]),
+            mock.patch.object(check.report, 'panic_text', return_value=None),
+        ):
+            watch(monitor)
+            watch(monitor)
+        return monitor
+
+    def test_a_png_less_qemu_saves_a_ppm_shot(self):
+        def answer(kind, path):
+            if kind == 'png':
+                raise RuntimeError('GenericError: Enable PNG support with libpng for screendump')
+            path.write_bytes(b'P6\n1 1\n255\n\0\0\0')
+
+        watch = self.watch()
+        self.poll_with_screendump(watch, answer)
+        self.assertEqual({n: p.name for n, p in watch.shots.items()}, {'display-active': 'shot-display-active.ppm'})
+        self.assertEqual(watch.failed_shots, {})
+
+    def test_a_shot_that_could_not_be_saved_is_a_failure_and_is_not_tried_again(self):
+        def refuse(kind, path):
+            raise RuntimeError(f'GenericError: no {kind}')
+
+        watch = self.watch()
+        monitor = self.poll_with_screendump(watch, refuse)
+        self.assertEqual(watch.shots, {})
+        self.assertIn('png: GenericError: no png; ppm: GenericError: no ppm', watch.failed_shots['display-active'])
+        self.assertIn('no frame', (watch.run / 'shot-display-active.txt').read_text())
+        self.assertEqual([c for c in monitor.command.call_args_list if c.args[0] == 'screendump'].__len__(), 2)
+
+    def test_an_empty_file_is_not_a_frame(self):
+        watch = self.watch()
+        self.poll_with_screendump(watch, lambda kind, path: path.write_bytes(b''))
+        self.assertEqual(watch.shots, {})
+        self.assertIn('QEMU wrote no file', watch.failed_shots['display-active'])
+
+    def test_no_frame_exits_5_and_names_the_failure_but_a_blank_frame_exits_2(self):
+        run = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, run, ignore_errors=True)
+        watch = check.Watch(run, None, lambda _: None)
+        watch.log = gui_test.log()
+        watch.failed_shots = {'springboard': 'png: x; ppm: y'}
+        (run / 'screen.txt').write_text('no screen: png: x; ppm: y\n')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(check.finish_gui(run, watch, None), 5)
+            gui_test.png(run / 'screen.png', [(0, 0, 0)] * 4000, 40)
+            self.assertEqual(check.finish_gui(run, watch, None), 2)
+        text = out.getvalue()
+        self.assertIn('frame NOT saved at springboard: png: x; ppm: y', text)
+        self.assertIn('frames saved: none; last frame: none', text)
+        self.assertIn('no frame, so nothing was judged', text)
 
     def test_the_watch_stops_five_seconds_after_system_boot_complete_before_the_hold(self):
         watch = self.watch()
@@ -195,6 +262,8 @@ class GuiRunTest(unittest.TestCase):
         watch.log = gui_test.log()
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
+            self.assertEqual(check.finish_gui(run, watch, None), 5)
+            gui_test.png(run / 'screen.png', [(0, 0, 0)] * 4000, 40)
             self.assertEqual(check.finish_gui(run, watch, None), 2)
             gui_test.png(run / 'screen.png', [(0, 0, 0)] * 3990 + [(255, 255, 255)] * 10, 40)
             self.assertEqual(check.finish_gui(run, watch, None), 0)

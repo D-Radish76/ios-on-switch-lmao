@@ -306,6 +306,18 @@ grep -n "AGXAccelerator\|IOAcceleratorES\|Metal\|QuartzCore\|switch-no-gpu" $R/k
 grep -n "DC A interrupts" $R/kernel.log | tail -2 | cut -c1-300
 ```
 
+### M6 first GUI run and the frame capture fix (Mac, 2026-12-01)
+
+Regression after d906ee229: 6 of 6 pass. Erista ADT with `switch-no-gpu` (`ios17-erista-20261201-101455`, `check --until gui`): backboardd pid 58, render-server, display swaps 1188 at 59.9/s, SpringBoard pid 26 with up to 389 runs in a window, no restart. `boot-complete` missing, `pixels` unobservable, exit 2.
+
+Why no frame: every capture failed with `QMP screendump: GenericError: Enable PNG support with libpng for screendump`. The build never asked for libpng. This is a host build fault, not an undrawn screen: with no frame nothing about the pixels is known, and `gui.py` now says so (`unobservable`, with QEMU's reason, exit 5) instead of the exit 2 of a blank frame. Every earlier `screen.png` of every run was missing for the same reason, which is why the roadmap had no frame to read.
+
+Fix (host tooling only): `libpng` in `BREW_FORMULAE`, `--enable-png` in the configure flags (so the cache key changes and an old binary is not reused; a ninja tree configured with other flags is configured again; the build stops if `config-host.h` has no `CONFIG_PNG`), `report.screendump` falls back to a PPM frame, and a frame counts only if QEMU wrote a non-empty file. Shots that failed are listed as not saved. `gui.py` reads PNG and PPM, reports when each point was first seen, and `bazel run //tools/emu:gui -- <run>...` judges saved runs.
+
+Did `switch-no-gpu` reach XNU? Read from source, not shown by a run: the file is copied to the card's `switchroot/ios/bootargs.txt` (`boot.py`, 14 bytes for `switch-no-gpu` and a newline). U-Boot's script sizes it with `fatsize`, loads it to 0x8fe00000, `switch_boot_args_append` copies it behind the build's own boot-args in `LOAD_ARGS`, and the loader adds `switch-board=` after it. XNU's `PE_parse_boot_argn("switch-no-gpu", &int, 4)` finds a bare word and stores "1" (`bootargs.txt` words need no `=`, the token after it only matters if it starts with `=`). So the path is connected. It is not shown to have worked: `SwitchAccelStub` and `TegraGM20B` log nothing on this path, so the empty search of `kernel.log` for those names says nothing either way. The stub's effect is visible indirectly, in when the render server and Boot Complete appear relative to a run without it.
+
+Open: whether Core Animation's CPU renderer drew anything. 389 runs of SpringBoard's main thread and 59.9 swaps/s say the display is driven and SpringBoard works; they do not say what the frames hold. The frames decide that.
+
 ## Stages
 
 Order follows the owner's priority list. "Reusable" means shared with the OLED build unchanged.
