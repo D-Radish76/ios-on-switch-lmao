@@ -221,6 +221,8 @@ class GuiPointsTest(unittest.TestCase):
         registered, matched = self.stub(self.STUB_YES, self.STUB_RETURNED)
         self.assertEqual((registered[0], matched[0]), ('direct', 'missing'))
         self.assertIn('last look: registerService returned at 798 ms, registered 1 matched 0, 0 visible', matched[1])
+        unregistered = self.STUB_RETURNED.replace('registered 1', 'registered 0')
+        self.assertEqual([x[0] for x in self.stub(self.STUB_YES, unregistered)], ['missing', 'missing'])
         registered, matched = self.stub(self.STUB_YES, self.STUB_RETURNED, self.STUB_SEEN)
         self.assertEqual((registered[0], matched[0]), ('direct', 'direct'))
         self.assertEqual(matched[1], 'matched by "matched" at 900 ms')
