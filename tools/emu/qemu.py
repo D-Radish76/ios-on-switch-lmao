@@ -6,6 +6,7 @@ only the files it touches.
 """
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -120,7 +121,8 @@ def _configured(build: Path, flags: str) -> bool:
 
 def _require_png(build: Path) -> None:
     config = build / 'config-host.h'
-    if not config.exists() or '#define CONFIG_PNG 1' not in config.read_text():
+    # meson writes a switch as `#define CONFIG_PNG`, with no value (QEMU 9.2); some options carry `1`.
+    if not config.exists() or not re.search(r'^#define CONFIG_PNG(?:[ \t]+1)?[ \t]*$', config.read_text(), re.MULTILINE):
         sys.exit(f'tegra_qemu was configured without libpng ({config}): brew install libpng, then rebuild')
 
 
