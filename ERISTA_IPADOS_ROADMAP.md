@@ -549,7 +549,7 @@ With the cache now resolvable, a second line of 16 more frames per stall would b
 
 Purpose: whether the wait ends by itself (a timeout or a slow peer), and what changes if it does. Not a performance comparison; one run, one configuration; no pairing with another configuration.
 
-Run (existing kernel, nothing rebuilt): `bazel run //tools/emu:check -- --kind=ios17 --board=erista --until gui --hold 240 --bootargs "switch-no-gpu"`. `--hold` is guest seconds. The Erista heartbeat arms at about 9.8 s and a 240 s hold has passed on the OLED board, so the watchdog is not the limit.
+Run (existing kernel, nothing rebuilt): `bazel run //tools/emu:check -- --kind=ios17 --board=erista --until gui --hold 240 --timeout 1800 --bootargs "switch-no-gpu"`. `--hold` is guest seconds; `--timeout` is wall seconds (default 600) and must cover the whole run. The Erista heartbeat arms at about 9.8 s and a 240 s hold has passed on the OLED board, so the watchdog is not the limit.
 
 Observe, from `kernel.log`, `gui.json` and the frames:
 
