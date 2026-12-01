@@ -16,7 +16,7 @@
  * shared cache, main+<offset>), and who it waits for: the process that received the request a special reply port
  * waits on (or the receiver of the port it is still queued at), the receiver of the port a send is blocked on, or the
  * thread or workqueue at the end of its turnstile's inheritor chain (lock holders, sync IPC servers), with that
- * thread's own state.
+ * thread's own state, and then what that thread waits for, up to SWITCH_STALL_CHAIN_HOPS further (stall_chain.c).
  *
  * The line that ends it names the threads that ran the most on the cores since its first line: the first line takes
  * every thread's time on a core, the end the gains since (the newest stall's: one snapshot).

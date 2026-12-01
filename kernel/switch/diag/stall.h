@@ -115,6 +115,23 @@ static inline bool switch_stall_idle_due(struct switch_stall_idle *i, const stru
     return true;
 }
 
+/* How far the owner of a wait is followed: owner of the waiter's owner, and so on. */
+#define SWITCH_STALL_CHAIN_HOPS 4
+
+enum switch_stall_chain_verdict { SWITCH_STALL_CHAIN_MORE, SWITCH_STALL_CHAIN_CYCLE, SWITCH_STALL_CHAIN_DEEP };
+
+/* `visited` holds the waiter and every owner so far (count of them); `next` is the owner just found. */
+static inline enum switch_stall_chain_verdict switch_stall_chain_check(const uint64_t *visited, unsigned count,
+                                                                       uint64_t next)
+{
+    for (unsigned i = 0; i < count; i++) {
+        if (visited[i] == next) {
+            return SWITCH_STALL_CHAIN_CYCLE;
+        }
+    }
+    return count >= SWITCH_STALL_CHAIN_HOPS + 2 ? SWITCH_STALL_CHAIN_DEEP : SWITCH_STALL_CHAIN_MORE;
+}
+
 /*
  * What ran while a stall lasted: every thread's time on a core (mach absolute time) when its first line is written,
  * sorted by thread id, and at its end the threads that gained the most since. A thread the snapshot never saw began

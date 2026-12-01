@@ -152,7 +152,7 @@ static void inheritor(struct turnstile *ts, struct stall_snapshot *ss)
     }
 }
 
-static void owner_of(thread_t t, struct stall_snapshot *ss)
+void switch_stall_owner_of(thread_t t, struct stall_snapshot *ss)
 {
     waitq_t wq = t->waitq;
     struct turnstile *ts;
@@ -189,7 +189,7 @@ bool switch_stall_off_core_waiting(int state)
 }
 
 /* Under the thread's lock, off core: its wait and the kernel half of its stack (a running thread's saved state is stale). */
-static void take_wait(thread_t t, struct stall_wait *w)
+void switch_stall_take_wait(thread_t t, struct stall_wait *w)
 {
     w->state = t->state;
     w->sched_pri = t->sched_pri;
@@ -231,14 +231,14 @@ void switch_stall_take(thread_t t, struct stall_snapshot *ss)
 
     ss->taken = mach_absolute_time();
     ss->tid = thread_tid(t);
-    take_wait(t, &ss->wait);
+    switch_stall_take_wait(t, &ss->wait);
     if (user != NULL && !switch_stall_on_core(t)) {
         ss->pc = get_saved_state_pc(user);
         ss->lr = get_saved_state_lr(user);
         ss->fp = get_saved_state_fp(user);
     }
     if (switch_stall_off_core_waiting(ss->wait.state)) {
-        owner_of(t, ss);
+        switch_stall_owner_of(t, ss);
     }
     ss->task = get_threadtask(t);
     task_reference(ss->task);
@@ -256,15 +256,21 @@ void switch_stall_take_owner(struct stall_snapshot *ss)
     thread_lock(owner);
     if (!(owner->state & TH_TERMINATE)) {
         ss->owner_on_core = switch_stall_on_core(owner);
-        take_wait(owner, &ss->owner_wait);
+        switch_stall_take_wait(owner, &ss->owner_wait);
         ss->owner_taken = true;
     }
     thread_unlock(owner);
     splx(s);
+    switch_stall_follow(ss);
 }
 
 void switch_stall_release(struct stall_snapshot *ss)
 {
+    for (unsigned int i = 0; i < ss->nchain; i++) {
+        thread_deallocate(ss->chain[i].thread);
+        ss->chain[i].thread = THREAD_NULL;
+    }
+    ss->nchain = 0;
     if (ss->owner_thread != THREAD_NULL) {
         thread_deallocate(ss->owner_thread);
         ss->owner_thread = THREAD_NULL;
@@ -357,7 +363,7 @@ void switch_stall_put_kernel(struct stall_line *l, const char *label, const stru
     }
 }
 
-static void put_blocked(struct stall_line *l, const struct stall_wait *w, bool special)
+void switch_stall_put_blocked(struct stall_line *l, const struct stall_wait *w, bool special)
 {
     switch_stall_put(l, " %s%s on %s 0x%lx, event 0x%llx;", switch_stall_wait_name(w->hint),
                      special ? " (special reply port)" : "", wq_name(w->wq_type), w->wq_object, w->event);
@@ -371,7 +377,7 @@ void switch_stall_put_wait(struct stall_line *l, const struct stall_snapshot *ss
         switch_stall_put(l, " %s;", (ss->wait.state & TH_SUSP) ? "suspended" : "on a run queue");
         return;
     }
-    put_blocked(l, &ss->wait, ss->special_reply);
+    switch_stall_put_blocked(l, &ss->wait, ss->special_reply);
     if (ss->owner.pid != 0 || ss->owner.tid != 0) {
         proc_name(ss->owner.pid, owner, sizeof(owner));
         switch_stall_put(l, " waits for %s[%d]", owner, ss->owner.pid);
@@ -383,8 +389,9 @@ void switch_stall_put_wait(struct stall_line *l, const struct stall_snapshot *ss
             switch_stall_put(l, " it is on core (pri %d);", ss->owner_wait.sched_pri);
         } else if (ss->owner_taken && switch_stall_off_core_waiting(ss->owner_wait.state)) {
             switch_stall_put(l, " it is blocked (pri %d):", ss->owner_wait.sched_pri);
-            put_blocked(l, &ss->owner_wait, false);
+            switch_stall_put_blocked(l, &ss->owner_wait, false);
             switch_stall_put_kernel(l, "its kernel", &ss->owner_wait);
+            switch_stall_put_chain(l, ss);
         } else if (ss->owner_taken) {
             switch_stall_put(l, " it is on a run queue (pri %d);", ss->owner_wait.sched_pri);
         }

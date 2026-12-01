@@ -221,3 +221,20 @@ TEST(XnuStall, IdleRunLoopLineIgnoresOtherWaitsAndRunningThreads)
     const xnu_stall_sample future = Waiting(600, 500, true);  // a clock that stepped back
     EXPECT_EQ(xnu_stall_idle_due(&future, kAfter, kRepeat), 0);
 }
+
+TEST(XnuStall, TheOwnerChainStopsAtACycleAndAtItsDepth)
+{
+    const unsigned hops = xnu_stall_chain_hops();
+    EXPECT_EQ(hops, 4u);
+    uint64_t visited[16] = {0x10e, 0x24a};  // the waiter, then its first owner
+    EXPECT_EQ(xnu_stall_chain_check(visited, 2, 0x31), 0);
+    EXPECT_EQ(xnu_stall_chain_check(visited, 2, 0x10e), 1);  // back to the waiter
+    EXPECT_EQ(xnu_stall_chain_check(visited, 2, 0x24a), 1);  // its owner owns itself
+    visited[2] = 0x31;
+    EXPECT_EQ(xnu_stall_chain_check(visited, 3, 0x31), 1);  // back to a middle hop
+    // Room for the waiter, the first owner and `hops` more: the last of them is still followed, one more is not.
+    EXPECT_EQ(xnu_stall_chain_check(visited, hops + 1, 0x99), 0);
+    EXPECT_EQ(xnu_stall_chain_check(visited, hops + 2, 0x99), 2);
+    visited[hops + 1] = 0x77;
+    EXPECT_EQ(xnu_stall_chain_check(visited, hops + 2, 0x77), 1);  // a cycle is named as one even at the limit
+}

@@ -33,6 +33,10 @@ int xnu_stall_idle_due(const struct xnu_stall_sample *s, uint64_t idle_after, ui
 uint64_t xnu_stall_idle_ns(void);
 uint64_t xnu_stall_idle_repeat_ns(void);
 
+// The owner chain's stop rule: 0 keep following, 1 the owner is already on the chain, 2 too deep.
+int xnu_stall_chain_check(const uint64_t *visited, unsigned count, uint64_t next);
+unsigned xnu_stall_chain_hops(void);
+
 const char *xnu_stall_wait_name(unsigned hint);
 unsigned xnu_stall_wait_names(void);
 // 0 raw, 1 dsc, 2 main.

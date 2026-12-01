@@ -54,7 +54,7 @@ def boot_logo(width=W, height=H) -> list[tuple[int, int, int]]:
     return pixels
 
 
-def console_text(tint=(0, 255, 0), second=None) -> list[tuple[int, int, int]]:
+def console_text(tint=(255, 176, 0), second=None) -> list[tuple[int, int, int]]:
     """Flat glyph strokes in rows over the whole frame: the XNU diagnostic screen."""
     pixels = [(0, 0, 0)] * (W * H)
     for line in range(20):
@@ -63,6 +63,41 @@ def console_text(tint=(0, 255, 0), second=None) -> list[tuple[int, int, int]]:
                 for dx in range(3):
                     colour = second if second and line % 2 else tint
                     pixels[(10 + line * 14 + dy) * W + x + dx] = colour
+    return pixels
+
+
+def rotate(pixels, width, height, turns):
+    """The frame turned a quarter turn clockwise `turns` times; returns (pixels, width)."""
+    for _ in range(turns % 4):
+        pixels = [pixels[(height - 1 - x) * width + y] for y in range(width) for x in range(height)]
+        width, height = height, width
+    return pixels, width
+
+
+def vm_done_screen(swap=False, message=None):
+    """diagnostics/switch/SwitchVmDone.c: black framebuffer, a full-width band of the diagnostics background, a green line
+    and a white line of flat glyph strokes. `swap` is the other channel order of the same constants."""
+    band, green, white = (0x20, 0x14, 0x0C), (0x70, 0xFF, 0x70), (255, 255, 255)
+    if swap:
+        band, green = band[::-1], green[::-1]
+    pixels = [(0, 0, 0)] * (W * H)
+    for y in range(20, 150):
+        for x in range(W):
+            pixels[y * W + x] = band
+    for row, colour in ((24, green), (64, white)):
+        for x in range(16, 380, 9):
+            for dy in range(7):
+                for dx in range(5):
+                    pixels[(row + dy) * W + x + dx] = colour
+    if message:  # SwitchVmDone.c's message(): the band again at rows 100 to 150, then red text
+        red = (0xFF, 0x70, 0x70)[::-1] if swap else (0xFF, 0x70, 0x70)
+        for y in range(100, 150):
+            for x in range(W):
+                pixels[y * W + x] = band
+        for x in range(16, 380, 9):
+            for dy in range(7):
+                for dx in range(5):
+                    pixels[(104 + dy) * W + x + dx] = red
     return pixels
 
 
@@ -152,12 +187,31 @@ class GuiPointsTest(unittest.TestCase):
         self.assertIn('boot-logo', self.kind(boot_logo(300, 400), 300)[1])
 
     def test_kernel_console_text_is_not_the_gui_in_any_tint(self):
-        for tint in ((0, 255, 0), (255, 255, 255), (255, 176, 0)):
+        for tint in ((0, 200, 255), (200, 200, 60), (255, 176, 0)):
             status, detail = self.kind(console_text(tint))
             self.assertEqual(status, 'missing', tint)
             self.assertIn('console-text', detail)
-        status, detail = self.kind(console_text((0, 255, 0), (255, 255, 255)))
+        for tint in ((0x70, 0xFF, 0x70), (255, 255, 255)):  # the diagnostics palette is its own kind
+            self.assertIn('kernel-diagnostics', self.kind(console_text(tint))[1])
+        status, detail = self.kind(console_text((0, 200, 255), (255, 176, 0)))
         self.assertEqual((status, 'console-text' in detail), ('missing', True))
+
+    def test_the_diagnostics_screen_is_the_kernels_in_every_orientation_and_channel_order(self):
+        for swap in (False, True):
+            for turns in range(4):
+                pixels, width = rotate(vm_done_screen(swap), W, H, turns)
+                status, detail = self.kind(pixels, width)
+                self.assertEqual(status, 'missing', (swap, turns))
+                self.assertIn('kernel-diagnostics', detail)
+                reset, reset_width = rotate(vm_done_screen(swap, message=True), W, H, turns)
+                self.assertIn('kernel-diagnostics', self.kind(reset, reset_width)[1])
+
+    def test_a_picture_that_borrows_the_diagnostics_colours_is_still_a_picture(self):
+        pixels = vm_done_screen()
+        pixels[200 * W + 100] = (12, 200, 90)
+        self.assertEqual(self.kind(pixels)[0], 'direct')
+        bars = [(0x20, 0x14, 0x0C) if x < W // 2 else (200, 30, 30) for _ in range(H) for x in range(W)]
+        self.assertEqual(self.kind(bars)[0], 'direct')
 
     def test_colour_alone_is_not_the_gui_but_a_picture_is(self):
         self.assertIn('console-text', self.kind(console_text((255, 0, 128)))[1])
@@ -226,6 +280,35 @@ class GuiPointsTest(unittest.TestCase):
         registered, matched = self.stub(self.STUB_YES, self.STUB_RETURNED, self.STUB_SEEN)
         self.assertEqual((registered[0], matched[0]), ('direct', 'direct'))
         self.assertEqual(matched[1], 'matched by "matched" at 900 ms')
+
+    def gpu(self, *lines):
+        return gui.read(lines).gpu_threads
+
+    def test_only_part_two_of_the_statistics_lists_gpu_threads(self):
+        one = ('[    61.000000] SwitchSched 1/2 (10000 ms): no System Boot Complete yet; SpringBoard.main[26] 47/47 a b c: 9 runs 1/2/3 us; '
+               'backboardd.main[58] 47/47 a b c: 8 runs 1/2/3 us; display.primary[58] 47/47 a b c: 7 runs 1/2/3 us; '
+               'render-server[58] 47/47 a b c: 5 runs 1/2/3 us')
+        two = '[    61.100000] SwitchSched 2/2 (the render server\'s GPU threads)'
+        gpu = '; raw.submit[58] 47/47 a b c: 5 runs 1/2/3 us'
+        self.assertEqual(self.gpu(one, two), {})
+        self.assertEqual(self.gpu(one + ' ' + two), {})  # joined by the capture, empty part 2
+        self.assertEqual(self.gpu(one + ' ' + two + gpu), {'raw.submit': 5})  # joined, a real GPU thread
+        self.assertEqual(self.gpu(one, two + gpu), {'raw.submit': 5})
+        self.assertEqual(self.gpu(two + '; raw.submit[58] 47/47 a b c: 0 runs 1/2/3 us'), {'raw.submit': 0})
+        self.assertEqual(self.gpu(two + gpu, two + gpu.replace(': 5 runs', ': 3 runs')), {'raw.submit': 5})
+        seen = gui.read([one + ' ' + two + gpu])
+        self.assertEqual(seen.runs['SpringBoard.main'], 9)
+        self.assertEqual(seen.pids['SpringBoard'], {26})
+
+    def test_gpu_threads_that_only_exist_do_not_stop_cpu_rendering_from_being_implied(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            frame = Path(tmp) / 'screen.png'
+            png(frame, gui_frame(), W)
+            idle = self.GPU_THREAD.replace(': 5 runs', ': 0 runs')
+            lines = [self.STUB_YES, self.STUB_RETURNED, self.STUB_SEEN, idle]
+            self.assertEqual(gui.judge(lines, frame)['cpu-render'][0], 'implied')
+            lines[-1] = self.GPU_THREAD
+            self.assertEqual(gui.judge(lines, frame)['cpu-render'][0], 'missing')
 
     def test_cpu_rendering_is_implied_only_by_the_stub_a_drawn_frame_and_silent_gpu_threads(self):
         with tempfile.TemporaryDirectory() as tmp:

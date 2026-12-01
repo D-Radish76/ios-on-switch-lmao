@@ -196,8 +196,10 @@ System Boot Complete, pixels, `accel-registered`, `accel-matched`, `cpu-render`,
 Complete and pixels are separate: Boot Complete comes about 3 s after SpringBoard dismissed the boot logo.
 
 The kernel draws the Apple logo, its progress bar and the XNU diagnostic text, so a frame with colours in it is not yet
-a user-space frame. `screen.py` sorts every saved frame into `blank`, `boot-logo` (small, grey, central),
-`console-text` (a few flat colours in sparse strokes, any tint) or `gui-candidate`; `pixels` is `direct` only when one
+a user-space frame. `screen.py` sorts every saved frame into `blank`, `kernel-diagnostics` (every colour is one that
+`diagnostics/switch` draws with, or black, in either channel order: the "XNU VM INITIALIZED" band, the HUD, the panic
+page), `boot-logo` (small, grey, central), `console-text` (a few flat colours in sparse strokes, any other tint) or
+`gui-candidate`. A frame that borrows those colours but adds one more is a candidate. `pixels` is `direct` only when one
 frame is a candidate, and exit 0 means that. The thresholds are not measured on a home screen: each line prints the
 measures, retune them against the first real one. The stub being in the registry, the stub being matched (what `IOServiceGetMatchingServices` lists) and the CPU renderer drawing
 (`cpu-render`, at most `implied`: the stub, a candidate frame and no render GPU thread) are separate points.

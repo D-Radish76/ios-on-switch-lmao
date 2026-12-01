@@ -18,6 +18,8 @@
 #include <stdint.h>
 #include <sys/cdefs.h>
 
+#include "stall.h"
+
 #define STALL_KFRAMES 6
 #define STALL_UFRAMES 8
 #define STALL_LINE    900 /* under the 1 KiB os_log record */
@@ -43,6 +45,14 @@ struct stall_wait {
     unsigned int nkframes;
 };
 
+/* A thread further along a wait chain than the first owner. */
+struct stall_hop {
+    struct stall_owner who;
+    thread_t thread; /* +1 */
+    bool on_core;
+    struct stall_wait wait;
+};
+
 struct stall_snapshot {
     uint64_t taken;
     uint64_t tid;
@@ -57,7 +67,10 @@ struct stall_snapshot {
     bool owner_taken;      /* owner_wait holds that thread's state */
     bool owner_on_core;
     struct stall_wait owner_wait;
-    task_t task; /* +1 */
+    struct stall_hop chain[SWITCH_STALL_CHAIN_HOPS]; /* what the first owner waits for, and so on */
+    unsigned int nchain;
+    const char *chain_end; /* why the chain stops where it does; NULL when the first owner was not waiting */
+    task_t task;           /* +1 */
 };
 
 /* What each other core was running when a report found a thread runnable and not run. */
@@ -79,6 +92,14 @@ struct stall_line {
 
 /* Under t's thread lock, at splsched. Takes ss->task +1 and, when the wait ends at a thread, ss->owner_thread +1. */
 void switch_stall_take(thread_t t, struct stall_snapshot *ss);
+/* The thread's owner under its lock (the caller holds it, at splsched) and its wait. */
+void switch_stall_owner_of(thread_t t, struct stall_snapshot *ss);
+void switch_stall_take_wait(thread_t t, struct stall_wait *w);
+/* No thread lock held: follows the first owner's own wait up to SWITCH_STALL_CHAIN_HOPS further. */
+void switch_stall_follow(struct stall_snapshot *ss);
+void switch_stall_put_blocked(struct stall_line *l, const struct stall_wait *w, bool special);
+/* " then waits for ..." per hop and why the chain ends. */
+void switch_stall_put_chain(struct stall_line *l, const struct stall_snapshot *ss);
 /* No thread lock held: the owner's state under its own lock. Keeps the reference for switch_stall_release. */
 void switch_stall_take_owner(struct stall_snapshot *ss);
 /* On a thread call: the references the snapshot holds. */

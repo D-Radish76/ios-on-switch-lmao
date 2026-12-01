@@ -73,6 +73,16 @@ uint64_t xnu_stall_idle_repeat_ns(void)
     return SWITCH_STALL_IDLE_REPEAT_NS;
 }
 
+int xnu_stall_chain_check(const uint64_t *visited, unsigned count, uint64_t next)
+{
+    return (int)switch_stall_chain_check(visited, count, next);
+}
+
+unsigned xnu_stall_chain_hops(void)
+{
+    return SWITCH_STALL_CHAIN_HOPS;
+}
+
 uint64_t xnu_stall_since(void)
 {
     return episode.since;

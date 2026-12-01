@@ -21,6 +21,7 @@ DIRECT, IMPLIED, UNOBSERVABLE, MISSING = points.DIRECT, points.IMPLIED, points.U
 # "label[pid] base/sched mode qos bucket: N runs ..." (kernel/switch/sched/stats.h)
 SCHED_ENTRY = re.compile(r'([\w.\-]+)\[(\d+)\] \d+/\d+ [^:;]*: (\d+) runs')
 SCHED_LINE = re.compile(r'SwitchSched [12]/2')
+SCHED_PART = re.compile(r'SwitchSched ([12])/2')
 BOOT_COMPLETE = re.compile(r'System Boot Complete at (\d+)\.(\d)')
 BOOT_PENDING = re.compile(r'no System Boot Complete yet')
 # "N ms: N DC A interrupts, N swaps R.R/s," (drivers/NativeMobileDisplay/NativeLegacyDisplay.cpp)
@@ -70,8 +71,19 @@ class Seen:
     first: dict[str, float] = field(default_factory=dict)
     stub_arg: str = ''
     stub_states: list[tuple[str, int, int, int, int]] = field(default_factory=list)  # when, ms, registered, matched, visible
-    gpu_threads: set[str] = field(default_factory=set)
+    gpu_threads: dict[str, int] = field(default_factory=dict)  # label, most runs in a window
     stalls: list[tuple[float | None, str]] = field(default_factory=list)
+
+
+def sched_entries(line: str) -> list[tuple[str, str, str, str]]:
+    """(label, pid, runs, part) for each thread of a statistics line. A capture may join part 1/2 and 2/2 into one line,
+    so each entry belongs to the last `SwitchSched N/2` marker before it; only part 2 lists the render server's GPU threads."""
+    marks = list(SCHED_PART.finditer(line))
+    found = []
+    for i, mark in enumerate(marks):
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(line)
+        found += [(*entry, mark.group(1)) for entry in SCHED_ENTRY.findall(line[mark.end() : end])]
+    return found
 
 
 def read(log: Sequence[str]) -> Seen:
@@ -85,10 +97,10 @@ def read(log: Sequence[str]) -> Seen:
 
         if SCHED_LINE.search(line):
             seen.sched_lines += 1
-            for label, pid, runs in SCHED_ENTRY.findall(line):
+            for label, pid, runs, part in sched_entries(line):
                 seen.labels.add(label)
-                if 'SwitchSched 2/2' in line:
-                    seen.gpu_threads.add(label)
+                if part == '2':
+                    seen.gpu_threads[label] = max(seen.gpu_threads.get(label, 0), int(runs))
                 first(process_of(label))
                 first(label)
                 seen.pids.setdefault(process_of(label), set()).add(int(pid))
@@ -234,8 +246,9 @@ def judge_cpu_render(seen: Seen, result: dict[str, tuple[str, str]]) -> tuple[st
         return UNOBSERVABLE, f'accel-matched {stub}, pixels {pixels}'
     if stub != DIRECT or pixels != DIRECT:
         return MISSING, f'accel-matched {stub}, pixels {pixels}'
-    if seen.gpu_threads:
-        return MISSING, f'render GPU threads ran: {", ".join(sorted(seen.gpu_threads))}'
+    ran = sorted(label for label, runs in seen.gpu_threads.items() if runs)
+    if ran:
+        return MISSING, f'render GPU threads ran: {", ".join(ran)}'
     return IMPLIED, 'stub published, a frame user space drew, no render GPU thread ran; no line names the renderer'
 
 

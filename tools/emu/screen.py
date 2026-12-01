@@ -1,7 +1,8 @@
-"""What a saved frame shows: one colour, the kernel's boot logo, kernel console text, or something else.
+"""What a saved frame shows: one colour, the kernel's own drawing, or something else.
 
-The kernel draws the Apple logo, its progress bar and the XNU diagnostic text itself, so a frame with colours in it is
-not yet a frame a user-space process drew. "gui-candidate" is whatever none of the three describes. It is a heuristic
+The kernel draws the Apple logo and its progress bar (video console), the XNU console text, and the diagnostics screens
+of `diagnostics/switch` (the "XNU VM INITIALIZED" band, the HUD, the panic page), so a frame with colours in it is not
+yet a frame a user-space process drew. "gui-candidate" is whatever none of the three describes. It is a heuristic
 from the frame alone; the thresholds are not measured on a real home screen, and the measures are printed so they can
 be tuned against one.
 """
@@ -10,15 +11,30 @@ from collections import Counter
 
 BLANK = 'blank'
 LOGO = 'boot-logo'
+DIAGNOSTICS = 'kernel-diagnostics'
 TEXT = 'console-text'
 CANDIDATE = 'gui-candidate'
 
+# diagnostics/switch/SwitchDiagDisplay.h, plus the black of the framebuffer that nothing has written. The header's
+# values are 0xAARRGGBB or 0xAABBGGRR depending on the scanout format, so a colour counts in both channel orders.
+DIAGNOSTIC_COLOURS = (0xFF20140C, 0xFF70FF70, 0xFF7070FF, 0xFFFFFFFF)
 BLANK_SHARE = 0.001  # of the pixels that differ from the commonest colour
 LOGO_BOX = 0.25  # of the frame: the logo and its bar are small
 LOGO_OFFSET = 0.1  # of the width and the height: they sit in the middle
 GREY_SHARE = 0.99  # of the drawn pixels: the logo is white on black, grey after anti-aliasing
 FLAT_COLOURS = 6  # the console font is not anti-aliased: text in any tint is a handful of flat colours
 TEXT_DENSITY = 0.35  # drawn pixels per pixel of their bounding box: text is sparse, a colour block is not
+
+
+def _palette() -> frozenset[bytes]:
+    colours = {bytes(3)}
+    for value in DIAGNOSTIC_COLOURS:
+        rgb = bytes((value >> 16 & 255, value >> 8 & 255, value & 255))
+        colours.update((rgb, rgb[::-1]))
+    return frozenset(colours)
+
+
+PALETTE = _palette()
 
 
 def _box(width: int, height: int, rgb: bytes, background: bytes) -> tuple[int, int, int, int]:
@@ -52,6 +68,8 @@ def classify(width: int, height: int, rgb: bytes) -> tuple[str, str]:
     offset_x = abs((left + right + 1) / 2 / width - 0.5)
     offset_y = abs((top + bottom + 1) / 2 / height - 0.5)
     measures += f', box {box / (width * height):.1%} of the frame, {drawn / box:.0%} filled, {grey:.0%} grey'
+    if set(counts) <= PALETTE:
+        return DIAGNOSTICS, measures
     if box / (width * height) <= LOGO_BOX and grey >= GREY_SHARE and max(offset_x, offset_y) <= LOGO_OFFSET:
         return LOGO, measures
     if len(counts) - 1 <= FLAT_COLOURS and drawn / box <= TEXT_DENSITY:
