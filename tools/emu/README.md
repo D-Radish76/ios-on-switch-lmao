@@ -190,16 +190,16 @@ frame). A frame is a PNG, or a PPM when QEMU has no libpng; the build asks for l
 frame that could not be saved is listed as not saved, with QEMU's reason in `screen.txt` or `shot-<point>.txt`, and the
 exit code is 5, not the 2 of a blank frame. `bazel run //tools/emu:gui -- out/emu/<run>...` prints the points of saved
 runs; each line says when the point was first seen, which tells a run that waited 30 s for an accelerator from one that
-did not. `gui.py` judges eleven points from the kernel's SwitchSched, SwitchDisplay, SwitchStall and SwitchAccelStub
+did not. `gui.py` judges twelve points from the kernel's SwitchSched, SwitchDisplay, SwitchStall and SwitchAccelStub
 lines and from the frames: backboardd and its render server, display swaps, SpringBoard seen and its main thread run,
-System Boot Complete, pixels, `accel-stub`, `cpu-render`, `springboard-wait` and no name under three pids. System Boot
+System Boot Complete, pixels, `accel-registered`, `accel-matched`, `cpu-render`, `springboard-wait` and no name under three pids. System Boot
 Complete and pixels are separate: Boot Complete comes about 3 s after SpringBoard dismissed the boot logo.
 
 The kernel draws the Apple logo, its progress bar and the XNU diagnostic text, so a frame with colours in it is not yet
 a user-space frame. `screen.py` sorts every saved frame into `blank`, `boot-logo` (small, grey, central),
 `console-text` (a few flat colours in sparse strokes, any tint) or `gui-candidate`; `pixels` is `direct` only when one
 frame is a candidate, and exit 0 means that. The thresholds are not measured on a home screen: each line prints the
-measures, retune them against the first real one. Publishing the stub (`accel-stub`) and the CPU renderer drawing
+measures, retune them against the first real one. The stub being in the registry, the stub being matched (what `IOServiceGetMatchingServices` lists) and the CPU renderer drawing
 (`cpu-render`, at most `implied`: the stub, a candidate frame and no render GPU thread) are separate points.
 Statistics lines exist in DEVELOPMENT kernels only; without them the points read `unobservable`. `switch-no-gpu` goes in
 with `--bootargs`.

@@ -198,19 +198,32 @@ class GuiPointsTest(unittest.TestCase):
             self.assertEqual(gui.judge([], frame, '', gui.find_shots(run))['pixels'][0], 'direct')
 
     STUB_YES = '[     3.100000] SwitchAccelStub: switch-no-gpu found value 1, publishing the stub'
-    STUB_SEEN = '[     3.200000] SwitchAccelStub: published, 1 IOAcceleratorES visible to matching'
+    STUB_RETURNED = (
+        '[     3.200000] SwitchAccelStub: registerService returned at 798 ms: state 0x2 (registered 1 matched 0 inactive 0), '
+        'busy 1, visible to matching 0'
+    )
+    STUB_SEEN = (
+        '[     3.300000] SwitchAccelStub: matched at 900 ms: state 0x7 (registered 1 matched 1 inactive 0), '
+        'busy 0, visible to matching -1'
+    )
     STUB_NO = '[     3.100000] SwitchAccelStub: switch-no-gpu absent value 0, not publishing the stub'
     GPU_THREAD = '[    62.000000] SwitchSched 2/2 (the render server\'s GPU threads); raw.submit[58] 47/47 a b c: 5 runs 1/2/3 us'
 
-    def test_publishing_the_stub_is_its_own_point(self):
-        self.assertEqual(gui.judge(log(), None)['accel-stub'][0], 'unobservable')
-        self.assertEqual(gui.judge([self.STUB_NO, *log()], None)['accel-stub'][0], 'missing')
-        self.assertEqual(gui.judge([self.STUB_YES, *log()], None)['accel-stub'][0], 'missing')
-        found = gui.judge([self.STUB_YES, self.STUB_SEEN, *log()], None)['accel-stub']
-        self.assertEqual(found[0], 'direct')
-        self.assertIn('1 IOAcceleratorES visible', found[1])
-        zero = self.STUB_SEEN.replace(', 1 ', ', 0 ')
-        self.assertEqual(gui.judge([self.STUB_YES, zero], None)['accel-stub'][0], 'missing')
+    def stub(self, *lines):
+        found = gui.judge([*lines, *log()], None)
+        return found['accel-registered'], found['accel-matched']
+
+    def test_registering_the_stub_and_being_matched_are_separate_points(self):
+        self.assertEqual(self.stub()[0][0], 'unobservable')
+        self.assertEqual(self.stub(self.STUB_NO)[1][0], 'missing')
+        self.assertEqual((self.stub(self.STUB_YES)[0][0], self.stub(self.STUB_YES)[1][0]), ('missing', 'missing'))
+        # What the Mac run showed: registered at once, 0 visible, the matching job not yet done.
+        registered, matched = self.stub(self.STUB_YES, self.STUB_RETURNED)
+        self.assertEqual((registered[0], matched[0]), ('direct', 'missing'))
+        self.assertIn('last look: registerService returned at 798 ms, registered 1 matched 0, 0 visible', matched[1])
+        registered, matched = self.stub(self.STUB_YES, self.STUB_RETURNED, self.STUB_SEEN)
+        self.assertEqual((registered[0], matched[0]), ('direct', 'direct'))
+        self.assertEqual(matched[1], 'matched by "matched" at 900 ms')
 
     def test_cpu_rendering_is_implied_only_by_the_stub_a_drawn_frame_and_silent_gpu_threads(self):
         with tempfile.TemporaryDirectory() as tmp:

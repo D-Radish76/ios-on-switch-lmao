@@ -434,6 +434,35 @@ Can `SwitchStall` see a long wait? Yes: one begin line at 2 s, one end line when
 - `tools/emu/screen.py` and `gui.py`: frames sort into `blank`, `boot-logo`, `console-text` and `gui-candidate`; `pixels` is `direct` only for a candidate. Colour alone no longer counts: a green XNU diagnostic screen, an amber one and a coloured logo-sized splash are covered by tests (the splash is a candidate, by design). `accel-stub`, `cpu-render` (at most `implied`) and `springboard-wait` are new points. Thresholds are not measured on a home screen.
 - Tests: `xnu_stall_test` three idle cases (run here with a hand-built g++ harness; the Bazel target is not run), `gui_test`, `check_test`, with mutants checked.
 
+## M6: the diagnostic run (Mac 2026-12-01 12:27 JST, `16f55b98b`)
+
+Host regression 3/3 PASS; kernel with the diagnostics built and booted in QEMU. Erista ADT, `switch-no-gpu`, hold 60, one trial.
+
+- backboardd pid 58 and the render server at 12.3871 s; display-active at 21.7902 s (1927 swaps, 59.9/s); SpringBoard pid 26 at 22.1863 s; `SpringBoard.main` at most 1 run; no System Boot Complete; pixels missing (all 3 frames `boot-logo`, so the classifier read the logo as intended); cpu-render missing; no-restart direct; exit 2.
+- `0.797 s` `SwitchAccelStub: switch-no-gpu found value 1, publishing the stub`: the boot-arg reaches XNU. `0.799 s` `published, 0 IOAcceleratorES visible to matching`.
+- SpringBoard main thread: logd 2.3 s, xpcproxy 3.0 s, lsd (pid 106, thread 0x23b) 5.1 s, all ended. From 18.3 s a special reply port wait, seen at 20.43 s: `request not received, sync link 1`, the same user stack and reply port as the lsd wait; no end line and no idle line after it.
+- backboardd.main runnable, not run: from 22.9 s for 12.8 s (ended 35.75 s), from 36.8 s for 6.0 s (ended 42.81 s).
+
+### Why 0 visible right after registerService is not yet a mismatch
+
+`getMatchingServices` (and so `IOServiceGetMatchingServices`, which calls it) lists a service whose state has `kIOServiceMatchedState` (`IOService.cpp:6182`). That bit is set at the end of the matching job (`IOService.cpp:5403`, after `findDrivers` and `probeCandidates`). `registerService` only sets the registered bit and queues the job on a config thread (`startMatching`, `_IOServiceJob::pingConfig`). So a count of 0 straight after it is what a job not yet run gives; a class or property mismatch would give the same 0 and stays possible. `IOServiceMatching("IOAcceleratorES")` matches by class through the metaclass chain, and the stub derives from it, so a class mismatch is not expected from the source. IOClass, IOProviderClass, IOName and IOClassMatch are not set on the stub; none is needed for a passive class match. The stub is attached and never started, so nothing binds it to a driver, and the job has no candidates to probe.
+
+The job runs on a config thread behind earlier jobs (`_IOServiceJob::pingConfig`); whether earlier jobs held the threads at 0.8 s was not read, and nothing here shows it.
+
+The diagnostic now answers it without sleeping the boot thread: a published and a matched notification installed before `registerService` (the handler runs on the config thread and logs the uptime, state bits and busy count), the state right after `registerService`, and thread-call probes 3 s and 33 s later with the count a matching lookup gives. The two facts are separate points in `gui.py`: `accel-registered` (the stub is in the registry) and `accel-matched` (what `IOServiceGetMatchingServices` lists). Whether user space can then use it is not observable from the kernel: only QuartzCore's behaviour, the length of the backboardd wait, shows that.
+
+### Why the lsd wait and the last wait share a stack
+
+A thread has one special reply port and reuses it for every synchronous XPC call, so the same port is expected. The same user frames mean the same call site ran again: the same synchronous request, sent to the same service. lsd answered it before (the owner line named lsd pid 106 thread 0x23b, "received the request"). At 18.3 s the request is queued and not received. That reads as lsd not taking it; it does not say why. The addresses are `dsc <unslid>`: they need the IPSW's dyld shared cache, which is not here, so the symbols are not resolved (Mac command below).
+
+### What "request not received" means
+
+`ipc_special_reply_get_pid_locked` returns the pid of the process that copied the send-once right out, which only happens when the request is received, so 0 means not received. The line was printed because the pid was 0, sync link state 1 (the reply port is linked to the destination port) and `port_receiver` named nobody on that destination. An unreadable state (lock held) prints `owner not read` instead and is not this case. Why the destination has no nameable receiver was not recorded: the port is dead, or its receive right is in transit or held outside a task. The line now says which (`receiver_note`). Not a conclusion about lsd.
+
+### backboardd.main, cores and the run count
+
+Not enough in what was pasted: the `runnable, not run` begin line carries `the other cores run cpuN ...` (every core the kernel saw, idle or the thread it ran) and the end line `on a core since its first line` with CPU time per thread. Both are in `kernel.log`. The QEMU machine definition (`tools/emu/machine.py`) passes no `-smp`, so the core count is whatever the model and the kernel bring up. `SpringBoard.main` max runs 383, then 1: that figure is the busiest 10 s window since the thread was first watched, and it is watched only after RunningBoard makes it foreground (22.19 s here, after it had been waiting since 18.3 s). The earlier runs had the order SpringBoard 11 s, backboardd 21 s; this run is backboardd 12.4 s, SpringBoard 22.2 s. The two earlier runs agreed to 4 ms (21.1255 and 21.1295 s) and this one is 8.7 s earlier, so the difference is not one trial's jitter, and not shown to come from the diagnostics (a few log lines at 0.8 s). Run the same test twice to see.
+
 ## Stages
 
 Order follows the owner's priority list. "Reusable" means shared with the OLED build unchanged.

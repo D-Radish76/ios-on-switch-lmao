@@ -11,6 +11,8 @@
 #include <libkern/c++/OSMetaClass.h>
 #if (defined(DEVELOPMENT) && DEVELOPMENT) || (defined(DEBUG) && DEBUG)
 #include <IOKit/IOLib.h>
+#include <kern/clock.h>
+#include <kern/thread_call.h>
 #include <libkern/c++/OSIterator.h>
 #define SWITCH_ACCEL_STUB_DIAG 1
 #endif
@@ -24,7 +26,10 @@ void switch_accel_stub_publish(void);
 }
 
 #ifdef SWITCH_ACCEL_STUB_DIAG
-// Publishing the stub and QuartzCore taking the CPU renderer are separate facts; this line is only the first.
+// IOService::getMatchingServices, which IOServiceGetMatchingServices reaches too, lists a service only once its
+// matching job has run to its end (kIOServiceMatchedState), and registerService only queues that job. A count of 0
+// straight after registerService is therefore not a mismatch; these lines say when each state arrives and, if it never
+// does, what the registry says about the stub. Nothing here sleeps the boot thread.
 static unsigned accelerators_visible(void)
 {
     unsigned count = 0;
@@ -35,6 +40,71 @@ static unsigned accelerators_visible(void)
     OSSafeReleaseNULL(found);
     OSSafeReleaseNULL(match);
     return count;
+}
+
+static uint64_t uptime_ms(void)
+{
+    uint64_t now = 0, ns = 0;
+    clock_get_uptime(&now);
+    absolutetime_to_nanoseconds(now, &ns);
+    return ns / NSEC_PER_MSEC;
+}
+
+static IOService *gStub;
+static thread_call_t gProbe;
+static unsigned gProbes;
+
+// `count` is false inside a notification: counting takes the notification lock, which a handler should not need.
+static void log_state(const char *when, bool count)
+{
+    const IOOptionBits state = gStub->getState();
+    IOLog("SwitchAccelStub: %s at %llu ms: state %#x (registered %d matched %d inactive %d), busy %u, visible to matching %d\n",
+          when, static_cast<unsigned long long>(uptime_ms()), static_cast<unsigned>(state),
+          (state & kIOServiceRegisteredState) != 0, (state & kIOServiceMatchedState) != 0,
+          (state & kIOServiceInactiveState) != 0, static_cast<unsigned>(gStub->getBusyState()),
+          count ? static_cast<int>(accelerators_visible()) : -1);
+}
+
+static bool stub_arrived(void *, void *ref, IOService *service, IONotifier *)
+{
+    if (service == gStub)
+        log_state(static_cast<const char *>(ref), false);
+    return true;
+}
+
+static void stub_probe(thread_call_param_t, thread_call_param_t)
+{
+    static const uint32_t seconds[] = {3, 30};
+    log_state(gProbes == 0 ? "probe 3 s after registering" : "probe 33 s after registering", true);
+    if (++gProbes < sizeof(seconds) / sizeof(seconds[0])) {
+        uint64_t deadline = 0;
+        clock_interval_to_deadline(seconds[gProbes], NSEC_PER_SEC, &deadline);
+        thread_call_enter_delayed(gProbe, deadline);
+    }
+}
+
+static void watch_stub(IOService *accelerator)
+{
+    gStub = accelerator;
+    gStub->retain();
+    OSDictionary *published = IOService::serviceMatching("IOAcceleratorES");
+    OSDictionary *matched = IOService::serviceMatching("IOAcceleratorES");
+    IOService::addMatchingNotification(gIOPublishNotification, published, &stub_arrived, nullptr,
+                                       const_cast<char *>("registered"));
+    IOService::addMatchingNotification(gIOMatchedNotification, matched, &stub_arrived, nullptr,
+                                       const_cast<char *>("matched"));
+    OSSafeReleaseNULL(published);
+    OSSafeReleaseNULL(matched);
+}
+
+static void start_probes(void)
+{
+    gProbe = thread_call_allocate(stub_probe, nullptr);
+    if (!gProbe)
+        return;
+    uint64_t deadline = 0;
+    clock_interval_to_deadline(3, NSEC_PER_SEC, &deadline);
+    thread_call_enter_delayed(gProbe, deadline);
 }
 #endif
 
@@ -69,9 +139,13 @@ void switch_accel_stub_publish(void)
         panic("SwitchAccelStub: allocation failed");
     if (!accelerator->attach(IOService::getPlatform()))
         panic("SwitchAccelStub: attach to the platform failed");
-    accelerator->registerService();
-    accelerator->release();
 #ifdef SWITCH_ACCEL_STUB_DIAG
-    IOLog("SwitchAccelStub: published, %u IOAcceleratorES visible to matching\n", accelerators_visible());
+    watch_stub(accelerator);
 #endif
+    accelerator->registerService();
+#ifdef SWITCH_ACCEL_STUB_DIAG
+    log_state("registerService returned", true);
+    start_probes();
+#endif
+    accelerator->release();
 }

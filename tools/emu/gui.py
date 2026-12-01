@@ -27,7 +27,10 @@ BOOT_PENDING = re.compile(r'no System Boot Complete yet')
 DISPLAY_STATS = re.compile(r'(\d+) DC A interrupts, (\d+) swaps (\d+)\.(\d)/s')
 # drivers/SwitchAccelStub/SwitchAccelStubPublish.cpp, DEVELOPMENT and DEBUG builds
 STUB_ARG = re.compile(r'SwitchAccelStub: switch-no-gpu (found|absent) value (\d+), (publishing|not publishing) the stub')
-STUB_PUBLISHED = re.compile(r'SwitchAccelStub: published, (\d+) IOAcceleratorES visible to matching')
+STUB_STATE = re.compile(
+    r'SwitchAccelStub: ([\w ]+?) at (\d+) ms: state (0x[0-9a-f]+) \(registered (\d) matched (\d) inactive (\d)\), '
+    r'busy (\d+), visible to matching (-?\d+)'
+)
 # kernel/switch/diag/stall.c: "SwitchStall: SpringBoard[26] main thread 0x10e blocked 2.3 s ...", "... idle in its run loop"
 STALL_LINE = re.compile(r'SwitchStall: (SpringBoard)\[(\d+)\] main thread 0x[0-9a-f]+ (.{1,70})')
 RENDER_THREADS = {
@@ -66,7 +69,7 @@ class Seen:
     best_rate: float = 0.0
     first: dict[str, float] = field(default_factory=dict)
     stub_arg: str = ''
-    stub_visible: int | None = None
+    stub_states: list[tuple[str, int, int, int, int]] = field(default_factory=list)  # when, ms, registered, matched, visible
     gpu_threads: set[str] = field(default_factory=set)
     stalls: list[tuple[float | None, str]] = field(default_factory=list)
 
@@ -98,9 +101,11 @@ def read(log: Sequence[str]) -> Seen:
         arg = STUB_ARG.search(line)
         if arg:
             seen.stub_arg = f'switch-no-gpu {arg.group(1)} (value {arg.group(2)}), {arg.group(3)} the stub'
-        published = STUB_PUBLISHED.search(line)
-        if published:
-            seen.stub_visible = int(published.group(1))
+        state = STUB_STATE.search(line)
+        if state:
+            seen.stub_states.append(
+                (state.group(1), int(state.group(2)), int(state.group(4)), int(state.group(5)), int(state.group(8)))
+            )
         stall = STALL_LINE.search(line)
         if stall:
             seen.stalls.append((at, stall.group(3)))
@@ -202,24 +207,33 @@ def judge_pixels(paths: Sequence[Path], why: str) -> tuple[str, str]:
     return MISSING, f'nothing but the kernel drew: {detail}'
 
 
-def judge_stub(seen: Seen) -> tuple[str, str]:
-    """The stub being published is its own point; whether QuartzCore then renders on the CPU is `cpu-render`."""
+def judge_stub(seen: Seen) -> tuple[tuple[str, str], tuple[str, str]]:
+    """(registered, matched). Registered is the stub being in the IORegistry; matched is what IOServiceGetMatchingServices
+    lists (kIOServiceMatchedState), which comes after a job that registerService only queues. Both are about the stub, not
+    about what QuartzCore then renders with (`cpu-render`)."""
     if not seen.stub_arg:
-        return UNOBSERVABLE, 'no SwitchAccelStub line (a release kernel, or one built before the line existed)'
-    if seen.stub_visible is None:
-        return MISSING, seen.stub_arg
-    if seen.stub_visible == 0:
-        return MISSING, f'{seen.stub_arg}; published, but no IOAcceleratorES visible to matching'
-    return DIRECT, f'{seen.stub_arg}; {seen.stub_visible} IOAcceleratorES visible to matching'
+        none = (UNOBSERVABLE, 'no SwitchAccelStub line (a release kernel, or one built before the line existed)')
+        return none, none
+    if not seen.stub_states:
+        text = f'{seen.stub_arg}; no state line'
+        return (MISSING, text), (MISSING, text)
+    last = seen.stub_states[-1]
+    registered = next((x for x in seen.stub_states if x[2]), None)
+    matched = next((x for x in seen.stub_states if x[3]), None)
+    seen_at = f'; last look: {last[0]} at {last[1]} ms, registered {last[2]} matched {last[3]}, {last[4]} visible'
+    return (
+        (DIRECT, f'registered by "{registered[0]}" at {registered[1]} ms') if registered else (MISSING, seen.stub_arg + seen_at),
+        (DIRECT, f'matched by "{matched[0]}" at {matched[1]} ms') if matched else (MISSING, seen.stub_arg + seen_at),
+    )
 
 
 def judge_cpu_render(seen: Seen, result: dict[str, tuple[str, str]]) -> tuple[str, str]:
     """Never `direct`: no line names the renderer. `implied` needs the stub, a frame user space drew and silent GPU threads."""
-    stub, pixels = result['accel-stub'][0], result['pixels'][0]
+    stub, pixels = result['accel-matched'][0], result['pixels'][0]
     if UNOBSERVABLE in (stub, pixels):
-        return UNOBSERVABLE, f'accel-stub {stub}, pixels {pixels}'
+        return UNOBSERVABLE, f'accel-matched {stub}, pixels {pixels}'
     if stub != DIRECT or pixels != DIRECT:
-        return MISSING, f'accel-stub {stub}, pixels {pixels}'
+        return MISSING, f'accel-matched {stub}, pixels {pixels}'
     if seen.gpu_threads:
         return MISSING, f'render GPU threads ran: {", ".join(sorted(seen.gpu_threads))}'
     return IMPLIED, 'stub published, a frame user space drew, no render GPU thread ran; no line names the renderer'
@@ -270,7 +284,7 @@ def judge(
     else:
         result['boot-complete'] = (MISSING if seen.boot_pending else unseen, 'no System Boot Complete yet')
     result['pixels'] = judge_pixels([*frames, *([frame] if frame else [])], why)
-    result['accel-stub'] = judge_stub(seen)
+    result['accel-registered'], result['accel-matched'] = judge_stub(seen)
     result['cpu-render'] = judge_cpu_render(seen, result)
     result['springboard-wait'] = judge_wait(seen)
     loops = sorted(name for name, p in seen.pids.items() if len(p) >= points.RESTART_PIDS)

@@ -67,7 +67,11 @@ static void port_receiver(ipc_port_t port, const char *via, struct stall_snapsho
         ss->locked = true;
         return;
     }
-    if (ip_active(port) && (space = ip_get_receiver(port)) != IS_NULL && space->is_task != TASK_NULL) {
+    if (!ip_active(port)) {
+        ss->receiver_note = "the port is dead";
+    } else if ((space = ip_get_receiver(port)) == IS_NULL || space->is_task == TASK_NULL) {
+        ss->receiver_note = "its receive right is in transit or not held by a task";
+    } else {
         ss->owner.pid = task_pid(space->is_task);
         ss->owner.via = via;
     }
@@ -387,8 +391,8 @@ void switch_stall_put_wait(struct stall_line *l, const struct stall_snapshot *ss
     } else if (ss->locked) {
         switch_stall_put(l, " owner not read (a lock on the way was held);");
     } else if (ss->special_reply) {
-        switch_stall_put(l, " request not received, sync link %u (0 none, 1 port, 2 to 3 workloop, 4 reply sent);",
-                         ss->sync_link);
+        switch_stall_put(l, " request not received, sync link %u (0 none, 1 port, 2 to 3 workloop, 4 reply sent)%s%s;",
+                         ss->sync_link, ss->receiver_note ? ": " : "", ss->receiver_note ? ss->receiver_note : "");
     }
 }
 
