@@ -838,6 +838,123 @@ Possible, not shown. For and against, from what is in hand:
 
 Held as questions: does the handler wait for the display being ready, and does it wait for a service that does not exist here. Both are answered by the handler's code, not by a run.
 
+## M6: the check-in's service, its server, and the data migration (Mac 2026-12-02 10:29 JST, `6042696b2`)
+
+Static analysis and a saved-log read on the Mac. Nothing was run on the emulator for this.
+
+### The client: what `_checkIn` asks
+
+| item | value |
+| --- | --- |
+| Mach service | `com.apple.backboard.system-app-server` |
+| service name, instance | `Shell`, nil |
+| protocol | `BKSSystemShellServerInterface` |
+| selector | `checkInAndWaitForDataMigration:completionBlock:` |
+| call site | `0x18f692854` in `-[BKSSystemShellService _checkIn]`, which is the instruction before the measured return address `0x18f692858` |
+
+So the synchronous wait of the 17:57 entry is this request. The destination is no longer a guess from the kernel side: it is the process that registers that Mach service.
+
+### The server
+
+The Mac mounted `composed.img` read-only and the System volume at `/tmp/switch-system`. `System/Library/LaunchDaemons/com.apple.backboardd.plist` lists `com.apple.backboard.system-app-server` under `MachServices`; its `ProgramArguments` is `/usr/libexec/backboardd` (ARM64 Mach-O, about 1.2 MB). The server class is `BKSystemShellSentinel`, which conforms to `BKSSystemShellServerInterface`. So backboardd is the destination of this request by what the system declares. That is the launchd job's claim, not a kernel observation; the kernel did not record the receiver (see the 17:57 entry).
+
+The check-in handler starts near `0x10007130c`. Four instructions decide its route:
+
+```
+0x100071444: cbz  w25, 0x100071458
+0x100071448: ldrb w8, [x19, #0x51]
+0x10007144c: cbnz w8, 0x1000714e0
+0x100071450: ldrb w8, [x19, #0x50]
+0x100071454: cbz  w8, 0x1000714e0
+```
+
+`0x100071458` is the immediate route: at `0x1000714d8` a `blr x8` calls a wrapper block that was built for the reply. `0x1000714e0` is the pending route: at `0x100071554` it reads the object at `self+0x48` and calls a method with the block and the client as arguments. The Objective-C metadata names three ivars: `_lock_checkinCompletionsBySystemApp`, `_lock_migratorDidComplete`, `_lock_systemAppBlocked`. The mapping `+0x48`, `+0x50`, `+0x51` to those names is inferred and the offsets were not checked.
+
+If the mapping and the reading of `w25` as "the caller wants to wait for the migration" hold, the route is: immediate when `w25` is 0; otherwise pending when the system app is blocked or the migrator has not completed; otherwise immediate. This is from five instructions and two inferences, so it is a hypothesis to test, not a result. What `w25` holds is unread.
+
+### The migration side
+
+`0x100022fd8` is the string `com.apple.backboardd.migration`, followed by `BSDispatchQueueCreateWithQualityOfService` and `dispatch_async`; the invoke function of the block that is queued is probably `0x1000229e4`. The function from `0x100081e50` calls `DMProgressHostIsReady` (`0x100081e78`) and `DMPerformMigrationIfNeeded` (`0x100081e8c`), and has the format `Migration complete (if performed). (Elapsed time: %.2f seconds)` (`0x100081ec8`). `BKSystemShellSentinel` also has a `dataMigratorDidComplete` method.
+
+### What the two saved runs show
+
+Process starts (the exec lines; duplicates are not restarts):
+
+| process | hold 600 `...-163113` | hold 240 `...-172734` |
+| --- | --- | --- |
+| datamigrator | 11.890443 s (pid 98) | 11.956432 s (pid 98) |
+| migrationpluginwrapper | 20.732289 s (127), 193.742011 s (283), 337.942751 s (330) | 21.646662 s (133), 192.865744 s (290) |
+
+No `SwitchCrash` for these processes in either run. No `Migration complete` line in either, which proves nothing: that line is an `os_log` and `kernel.log` may not carry it.
+
+Observations, without a reading attached:
+
+- The second wrapper starts 173.0 s (600 s run) and 171.2 s (240 s run) after the first. The SpringBoard first wait was 174.1 s and 174.3 s. Both measures are in guest time, which follows instructions, so a similar length is expected for equal work and is not a link by itself.
+- That second wrapper starts at 193.7 s and 192.9 s, a few seconds after the first wait ended (189.9 s, 191.1 s) and after the BoardServices wait began.
+- The pid goes from 127 to 283 (and 133 to 290) in that gap: about 150 other processes were created between the two wrappers. What they were is not known.
+
+Not concluded: that data migration causes the wait, that the migration is unfinished, or that the first and second waits have the same cause.
+
+### What the diagnostics in the kernel can see now (source read)
+
+| diagnostic | covers |
+| --- | --- |
+| `SwitchStall` (`stall.c`) | the main thread of SpringBoard and of backboardd only, selected at exec by process name; one slot each, the last exec of that name |
+| `SwitchSched` (`sched/stats.c`) | SpringBoard.main, backboardd.main and backboardd's render-server, display, raw GPU and metal2vulkan threads by the names they give |
+| `SwitchBusy` (`sched/busy.c`) | the same two main threads' busy stretches |
+| `SwitchCrash`, `SwitchCPU` | any process, on a fatal signal or a CPU limit violation |
+| the stall census | `the other cores run` is printed only for a runnable-not-run episode, and `on a core since its first line` at an episode's end lists the 4 threads of any process that gained the most CPU while it lasted |
+
+So backboardd's other threads (the sentinel's queue, the migration queue), datamigrator and migrationpluginwrapper are not observed: no wait chain, no CPU time over time, no user stack, no IPC target. The one place they can appear is the end line of a long SpringBoard episode, as one of four. The first wait's end line (about 190 s) in both saved runs lists the top four CPU users over those 174 s; whether datamigrator, a wrapper or lsd is among them answers part of the question with no new code. That line was not read here.
+
+### Diagnostic extension (design only; not implemented, waits for approval)
+
+`SwitchProc`: a bounded census of named processes, DEVELOPMENT and DEBUG only, in a new `diag/proc.c`.
+
+- **Targets:** by process name from a fixed list: backboardd, datamigrator, migrationpluginwrapper, lsd. Picked at round time by walking `tasks` under `tasks_threads_lock` (no stored task references, so a respawned wrapper is found by name and an exited one costs nothing); at most 4 tasks per round, a reference taken on each and dropped at the end; a task that is no longer active is skipped.
+- **When:** no timer and no polling. Rounds ride `switch_stall_tick` (the scheduler's maintenance tick, as the stall check does): at the beginning and the end of a SpringBoard stall episode, and as a slow heartbeat of 30 s of uptime while System Boot Complete has not been seen, at most 12 heartbeat rounds, at least 10 s between any two rounds. The reports run on their own ONCE thread call because they read user stacks.
+- **What one round prints:** one line per task: `SwitchProc: <name>[pid] cpu <user> ms user <system> ms system, N threads: R running, Q runnable, W blocked (I idle in the run loop, P parked workqueue)` from `recount_task_times`; then at most 6 thread lines, the threads that are neither idle in a run loop nor parked, longest blocked first, in the same text as a `SwitchStall` line (wait, owner and chain, kernel frames, 8 user frames), with the second line of further frames only for the 2 longest.
+- **Change only:** a 64-entry table keyed by thread id holds what a thread printed last (wait event, block hint, last run time). A thread prints again only when that changed or 60 s have passed; the rest are counted as `unchanged`.
+- **Limits:** at most 28 lines per round; a hard cap of 600 `SwitchProc` lines per boot, after which one `output limit reached` line is written and nothing more; each line keeps the 900 character cap. A task with more than 64 threads is read for its first 64 and says so.
+- **Locks and lifetimes:** `tasks_threads_lock` only to pick tasks and take their references, then dropped. `task_lock` only to copy up to 64 thread references (`thread_reference`), then dropped. A thread is looked at under its own thread lock at splsched, one at a time and never nested with the task lock, with the same `switch_stall_take`, `switch_stall_take_owner` and try-locked chain as today, and released with `switch_stall_release`. Nothing blocks while a lock is held; the copyin of user frames happens on the thread call with none held.
+- **Tests:** the pure decisions go into `stall.h` and the host harness: whether a round is due (the 10 s gap, the heartbeat count, the stop after Boot Complete), the change-only rule, the line budget. Mutation checks as before.
+- **Not changed:** no scheduling, IPC, migration or check-in behaviour; the diagnostic reads and prints.
+
+This answers, per round: how much CPU datamigrator and each wrapper used between rounds, what backboardd's other threads wait on (and for whom), and where the wrappers are in their own calls.
+
+### Is the sync reply the same thing as the held completion block
+
+Two readings:
+
+1. Same thing: BSXPC turns the block argument of a method into the reply. The server's pending route keeps that block in `_lock_checkinCompletionsBySystemApp` and the client stays in `sendSynchronouslyWithError:` until the server calls it. Then `message sent: no` on the client's reply port is the pending block, and the kernel and the static picture are one fact.
+2. Different: the sync call returns on a first acknowledgement and the block is called later, by another message. Then the observed wait is not the pending route.
+
+What decides it, all read-only:
+
+- In `_checkIn`: the argument passed as `w2` to the selector (a constant, or a value read from something), and what the `completionBlock` does (a flag, a semaphore, a group).
+- In BoardServices: how `BSXPCServiceConnectionProxy`'s block handles a method whose last argument is a block: the strings and Objective-C info of `BSXPCServiceConnectionMessage` (a reply, a reply block, `sendReply`) and the invoke function of the proxy block (`+2004` frame).
+- In backboardd: the invoke function of the wrapper block built before `0x1000714d8`, and what it calls: a BSXPC reply (reading 1) or something else.
+- The kernel fact that supports reading 1 already: `message sent: no`, `link lost: yes`, state NO_LINKAGE means the server finished the event and queued nothing to the reply port.
+
+Commands for the Mac (the flags are those of the current ipsw documentation; `ipsw macho disass --help` confirms them for 3.1.756; `--cache` is for cache addresses and is not used on backboardd):
+
+```sh
+SYS=/tmp/switch-system; BBD=$SYS/usr/libexec/backboardd
+ipsw macho disass "$BBD" -a 0x10007130c -c 160 > handler-head.s    # prologue to the route test: what w25 is
+ipsw macho disass "$BBD" -a 0x1000714a0 -c 60 > handler-immediate.s # the block built before 0x1000714d8
+ipsw macho disass "$BBD" -a 0x1000714e0 -c 60 > handler-pending.s   # the pending route and 0x100071554
+ipsw macho disass "$BBD" -a 0x1000229e4 -c 60 > migration-block.s
+ipsw macho disass "$BBD" -a 0x100081e50 -c 60 > migration-run.s
+ipsw dyld macho "$DSC" BoardServices -o > bs.objc
+grep -n -i "BSXPCServiceConnectionMessage\|reply" bs.objc | head -40
+```
+
+Read: the instruction that sets `w25` (from `w2`, `x2`, or a load), the address of the invoke function stored into the stack block before `0x1000714d8` (`adrp`/`add` into a literal), and the first calls inside that function.
+
+### Not established
+
+That migration is the cause; that the migration is incomplete; that backboardd is the process the kernel would have named (the plist says so, the kernel did not record it); that the immediate and pending routes are what the offsets name; that the wrapper starts and the SpringBoard waits are linked. No IPC, migration, check-in or Boot Complete behaviour was changed, and no user-space binary.
+
 ## Stages
 
 Order follows the owner's priority list. "Reusable" means shared with the OLED build unchanged.
