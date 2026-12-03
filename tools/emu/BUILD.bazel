@@ -40,6 +40,7 @@ py_library(
         "gui.py",
         "screen.py",
         "msgbuf.py",
+        "proc_rounds.py",
         "points.py",
         "qemu.py",
         "qtest.py",
@@ -174,6 +175,12 @@ py_test(
         "//boot:defs.bzl",
         "//kits/SwitchBoard:SwitchBoard.h",
     ],
+)
+
+py_test(
+    name = "proc_rounds_test",
+    srcs = ["proc_rounds_test.py"],
+    deps = [":emu_lib"],
 )
 
 py_test(

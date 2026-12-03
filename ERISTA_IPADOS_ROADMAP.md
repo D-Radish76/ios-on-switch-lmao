@@ -983,6 +983,66 @@ nm -n "$BBD" | awk '$1 <= "0000000100030c64"' | tail -1
 
 The calls just before the return address (`0x100030c64`) name what thread `0x1ff` called; the `nm` line gives the function it is in (if the binary is stripped, only the nearest exported or local symbol). For lsd `0x20d` the question is which function the CPU time sits in; a thread that runs cannot show a stack from a block, so use the frames of the line that reports it `running` or `runnable`, if any; otherwise the next run's lines for it (the fixed matching now reports `lsd` as before).
 
+### SwitchProc with all four processes (Mac 2026-12-03 19:53 JST, `3de2c7008`, run ios17-erista-20261203-193442)
+
+Host tests 49/49, kernel built, hold 240 run, no restart. SpringBoard at 12.0635 s, backboardd at 21.7321 s, 18307 swaps at 59.9/s; System Boot Complete and pixels missing. Round 1 reported 3 of 3 processes, rounds 2 to 10 reported 4 of 4: the name match works.
+
+- **datamigrator[104]:** CPU 55, 168, 192, 310, 426 ms over the rounds. Thread `0x21c` waits in Mach IPC for 80.2 s; thread `0x21d` waits in a workloop for 88.8 s.
+- **migrationpluginwrapper[127]:** CPU stays at 67 ms from 25.1 s to 72 s. Thread `0x2ce` waits for a reply on a special reply port. Its frames (image offsets): `main+0x92ee8`, `main+0x93488`, `main+0x5f1c`, `main+0x5c50`. datamigrator's: `main+0x10da8`, `main+0x10a40`, `main+0x11d64` and others.
+- **Cut lines:** 45 lines end in ` [cut]`, so the kernel's 900 character buffer cut them (the mark is only written there).
+- **Reading:** datamigrator and the wrapper used almost no CPU while their threads waited for IPC, a workloop or a reply: both are waiting, not working, in this run. Whom they wait for is in the chain lines, not in the numbers above. Not shown: that migration is the cause, that any of these waits is a fault, that a peer is stuck.
+
+#### CPU of the wrapper against CPU of lsd
+
+A blocked process uses no CPU, so the wrapper's flat 67 ms says only that its thread was blocked, not on what. The earlier run's chain (backboardd, `com.apple.datami`, `com.apple.migrat`, lsd `0x2ae`, ulock) and lsd's CPU (64.4 s by 191.2 s, then flat) would make the picture "wrapper blocked behind lsd while lsd works". That is a reading of the earlier run. For this run it holds only if three things line up, and the data given here does not say yet:
+
+1. The wrapper thread `0x2ce` line names lsd (or a thread that waits on lsd) as its owner or chain end, not another process.
+2. lsd's CPU grew in the same rounds in which the wrapper's stayed flat.
+3. The wrapper's CPU moves, and the chain changes, in the rounds after lsd's CPU stops growing.
+
+`python3 -m tools.emu.proc_rounds kernel.log` (new, host only) prints each process's CPU per round with the increment and the cut lines with what each still holds, so 2 and 3 are one table. If 1 shows another owner, the reading is wrong for this run.
+
+#### Symbols: migrationpluginwrapper and datamigrator
+
+Offsets are from the image base `0x100000000` of the main executable (as for `backboardd` `main+0x81e90`, which fell right after the `DMPerformMigrationIfNeeded` call). Each is a return address: the call is the instruction before it.
+
+```sh
+SYS=/tmp/switch-system
+WRAP=$(find "$SYS" -name migrationpluginwrapper -type f | head -1)   # or the file whose name starts com.apple.migrat
+DM=$(find "$SYS" -name datamigrator -type f -o -name com.apple.datamigrator -type f | head -1)
+echo "$WRAP" "$DM"
+at() { # binary, image offset: the 12 instructions before it, and the symbol around it
+  addr=$(printf '0x%x' $((0x100000000 + $2)))
+  xcrun llvm-objdump -d --no-show-raw-insn --start-address=$((addr - 0x30)) --stop-address=$((addr + 4)) "$1"
+  nm -n "$1" | awk -v a="$(printf '%016x' $addr)" '$1 <= a' | tail -1
+}
+for off in 0x92ee8 0x93488 0x5f1c 0x5c50; do echo "== wrapper main+$off"; at "$WRAP" $off; done
+for off in 0x10da8 0x10a40 0x11d64; do echo "== datamigrator main+$off"; at "$DM" $off; done
+```
+
+Reading it: the `bl` or `blr` before the return address names the callee (a `bl 0x...` target is a symbol in `nm`, a stub for an imported one: `xcrun llvm-objdump --macho --bind` or `ipsw macho info -b` lists the import by stub). Stripped binaries give only the nearest local symbol; then use the Objective-C method names (`xcrun llvm-objdump --macho --objc-meta-data`) and strings near the function.
+
+Who calls a function `F` (callers up the stack, one level at a time): find `F`'s start address from `nm`, then
+
+```sh
+xcrun llvm-objdump -d --no-show-raw-insn "$DM" | grep -n "bl[[:space:]]*0x<F start, hex>" 
+```
+
+Each hit is a call site; its return address minus the image base should be one of the offsets already in the stack (`main+0x11d64` after `main+0x10a40`, and so on). Frames in the log are already callers of each other, so the order of the offsets is the answer for the chain; the disassembly names the callee at each. For the dsc frames of those lines use `ipsw dyld a2s "$DSC" <addr> --cache "$A2S" -i` as before.
+
+### Cut lines: a design that keeps the log budget
+
+What gets cut: the buffer is filled in the order identity and state, wait, owner, chain hops, kernel frames of each hop, then user frames; the last in the order is lost first. `chain ends:` is written after the hops, so a line that has no `chain ends:` lost part of the chain too. Whether the 45 lines lost only their user frames, or chain as well, decides how far the change must go; the table from `proc_rounds` says (`chain ended`, `user frames`, `hops` per cut line).
+
+Options, with their cost in lines:
+
+- **A, user frames always on their own line.** The wait and chain line keeps the 900 characters; the frames get their own 900. One extra line for every printed thread; the quota drops from 3 or 4 per task to 2 (48 lines, 6 tasks), so fewer threads per round. Simple and never cut by frames.
+- **B, a continuation line only when a line would be cut (recommended).** Build the user frames text first, in its own buffer (the second `more user frames:` line already does this). Append it to the main line when it fits whole; otherwise write it as its own line. Cost: one line only for threads that today are cut (45 of the log's lines), not for the rest. To keep the choice of threads fair, the extra line comes out of the task's own allowance and is dropped, with one count in the task line (`N frame lines not written`), when the allowance is spent; a thread line is never dropped for it.
+- **C, a shorter chain hop.** Hops repeat the wait kind, the pri and 6 kernel frames; keeping the kernel frames for the first hop and the last only would give back about 100 characters a hop. This helps a chain that is cut itself and does not need more lines; it changes what existing lines carry, so `proc_rounds` and the symbol notes above would read both forms.
+- **D, a larger line.** The msgbuf has no per-line limit, but the ring is finite and a longer line takes more of it; rejected while the ring has been seen filling.
+
+Nothing is implemented. Which of B or C: after the `proc_rounds` table of the 45 lines (if most have `chain ended` yes and `user frames` no, B alone is enough; if the chain is cut, C first). `tools/emu/gui.py`'s stall line match is on `main thread 0x`, which neither adds.
+
 ### Is the sync reply the same thing as the held completion block
 
 Two readings:
