@@ -54,6 +54,12 @@ TEST_F(Proc, HeartbeatEveryThirtySecondsAndNotMoreOftenThanTheLimit)
     EXPECT_EQ(beats, lim.heartbeats);
 }
 
+TEST_F(Proc, HeartbeatsCoverAHold600Run)
+{
+    // About 25 s of boot and 600 s of hold, and a little more.
+    EXPECT_GE(lim.heartbeats * lim.heartbeat_ns, 700 * kSec);
+}
+
 TEST_F(Proc, EventsRespectTheGapAndAreOwedNotLost)
 {
     xnu_proc_clock_first(1 * kSec);
@@ -106,12 +112,41 @@ TEST_F(Proc, BudgetGrantsWhatIsLeftThenNothingAndNoticesOnce)
     EXPECT_FALSE(xnu_proc_budget_notice());
     unsigned total = 0;
     for (unsigned i = 0; i < lim.lines_total; i += 7) {
-        total += xnu_proc_budget_take(7);
+        total += xnu_proc_budget_take(lim.early_rounds + 1, 7);  // late rounds may use all of it
     }
     EXPECT_EQ(total, lim.lines_total);
-    EXPECT_EQ(xnu_proc_budget_take(5), 0u);
+    EXPECT_EQ(xnu_proc_budget_take(lim.early_rounds + 1, 5), 0u);
     EXPECT_TRUE(xnu_proc_budget_notice());
     EXPECT_FALSE(xnu_proc_budget_notice());
+}
+
+TEST_F(Proc, BusyEarlyRoundsLeaveTheLateOnesTheirLines)
+{
+    // Every early round asks for a whole round's lines, as a start with many new threads does.
+    unsigned early = 0;
+    for (unsigned round = 1; round <= lim.early_rounds; round++) {
+        early += xnu_proc_budget_take(round, lim.lines_round);
+    }
+    EXPECT_EQ(early, lim.lines_total - lim.lines_late);
+    // After the early rounds the reserve is still there.
+    xnu_proc_budget_reset();
+    for (unsigned round = 1; round <= lim.early_rounds; round++) {
+        xnu_proc_budget_take(round, lim.lines_round);
+    }
+    unsigned late = 0;
+    for (unsigned round = lim.early_rounds + 1; round <= lim.early_rounds + 20; round++) {
+        late += xnu_proc_budget_take(round, lim.lines_round);
+    }
+    EXPECT_EQ(late, lim.lines_late);
+    EXPECT_GE(lim.lines_late / lim.lines_round, 4u);  // at least four full rounds after the early ones
+}
+
+TEST_F(Proc, EarlyBudgetIsNotMoreThanTheTotalLessTheReserve)
+{
+    EXPECT_EQ(xnu_proc_budget_take(1, lim.lines_total), lim.lines_total - lim.lines_late);
+    EXPECT_EQ(xnu_proc_budget_take(1, 1), 0u);
+    EXPECT_EQ(xnu_proc_budget_take(lim.early_rounds, 1), 0u);
+    EXPECT_EQ(xnu_proc_budget_take(lim.early_rounds + 1, 1000), lim.lines_late);
 }
 
 TEST_F(Proc, ThreadQuotaKeepsEveryProcessOfARoundInsideIt)
@@ -382,10 +417,13 @@ TEST(ProcNames, FullNamesAndTheirShortForms)
     EXPECT_EQ(xnu_proc_family("com.apple.migrationpluginwrapper"), 2u);
     EXPECT_EQ(xnu_proc_family("com.apple.migrat"), 2u);  // seen: com.apple.migrat[130]
     EXPECT_EQ(xnu_proc_family("lsd"), 3u);
+    EXPECT_EQ(xnu_proc_family("installcoordinationd"), 4u);
+    EXPECT_EQ(xnu_proc_family("installcoordinat"), 4u);  // seen: installcoordinat[297]
 }
 
 TEST(ProcNames, NoLookAlikeIsTaken)
 {
+    const xnu_proc_limits lim = xnu_proc_limits_get();
     const char *const others[] = {"",
                                   "lsd2",
                                   "lsdx",
@@ -397,12 +435,13 @@ TEST(ProcNames, NoLookAlikeIsTaken)
                                   "com.apple.datamx",        // 16 characters that are not the alias's start
                                   "com.apple.migrax",
                                   "com.apple.mobile",
-                                  "installcoordinat",
+                                  "installcoordinax",
+                                  "installd",
                                   "com.apple.datamigratorx", // longer than 16: whole names must be equal
                                   "SpringBoard",
                                   "migrationpluginwrapperx"};
     for (const char *name : others) {
-        EXPECT_EQ(xnu_proc_family(name), 4u) << name;
+        EXPECT_EQ(xnu_proc_family(name), lim.names) << name;
     }
 }
 

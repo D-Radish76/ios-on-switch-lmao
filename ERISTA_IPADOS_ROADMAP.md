@@ -922,7 +922,7 @@ So backboardd's other threads (the sentinel's queue, the migration queue), datam
 `kernel/switch/diag/proc.c` (kernel side) and `proc.h` (the decisions, host tested). Targets: backboardd, datamigrator, migrationpluginwrapper, lsd, by process name.
 
 - **Context:** one ONCE thread call, so rounds never overlap, it may sleep and fault (user stacks), and its tables need no lock. The scheduler's maintenance tick (`switch_stall_tick`, after `stall_lock` is released) only decides under `proc_lock` and enters the call. No timer, no polling.
-- **When:** the first exec of a target starts the clock. A round runs when a SpringBoard main thread stall begins or ends, or as a heartbeat every 30 s of uptime; never closer than 10 s, at most 24 event rounds and 12 heartbeats, none from a minute after System Boot Complete (`switch_sched_boot_complete_ns`). An event inside the 10 s gap is kept and served when the gap ends.
+- **When:** the first exec of a target starts the clock. A round runs when a SpringBoard main thread stall begins or ends, or as a heartbeat every 30 s of uptime; never closer than 10 s, at most 24 event rounds and 24 heartbeats, none from a minute after System Boot Complete (`switch_sched_boot_complete_ns`). An event inside the 10 s gap is kept and served when the gap ends.
 - **Which processes (fair):** every name present gets one place first; the remaining places go to the process reported longest ago (lowest pid on a tie). A name with many wrappers cannot crowd out the others, and no wrapper waits more than a few rounds: 12 wrappers beside the three other names are all reported within 4 rounds with 6 places. At most 32 matching tasks are looked at, 6 reported.
 - **Which threads:** at most 64 threads of a task are looked at (the line says when there are more). Idle run loops and parked workqueue threads (block hint 15) are counted, not printed. The rest go longest blocked first, then most CPU, then lowest id, up to a per-task quota that leaves room for every task of the round (headers, thread lines and second frame lines of the first 2 threads fit in 48 lines).
 - **What a round prints:** `SwitchProc: round N at T s (why): K of M processes`; per task `SwitchProc: <name>[pid] cpu N ms (+D ms in S s), T threads: I idle in a run loop, P parked, U unchanged, O not shown`; per thread `SwitchProc: <name>[pid] thread 0x<id> <thread name> <state> [<s> s,] cpu N ms, pri P:` then the wait, owner chain and kernel frames of a SwitchStall line, and user frames as `dsc 0x<unslid>` or `main+0x<offset>`; a second `more user frames:` line for the first 2. Task CPU is `recount_task_times`; the `+D ms in S s` is taken against the same pid's previous round, so a long wait shows whether the peer used CPU.
@@ -1204,10 +1204,40 @@ How to read `0x224`: a thread that is running on a core has no saved user regist
 
 Nothing below was run here.
 
-1. Host tests, cache off: `bazel test //kernel/tests:xnu_proc_test //kernel/tests:xnu_stall_test //tools/emu:proc_rounds_test //tools/emu:gui_test --cache_test_results=no`. Expect `xnu_proc_test` 29, `xnu_stall_test` 24 (the `data` fix is in), `proc_rounds_test` 25.
+1. Host tests, cache off: `bazel test //kernel/tests:xnu_proc_test //kernel/tests:xnu_stall_test //tools/emu:proc_rounds_test //tools/emu:gui_test --cache_test_results=no`. Expect `xnu_proc_test` 32, `xnu_stall_test` 24 (the `data` fix is in), `proc_rounds_test` 33.
 2. Kernel and run in one command (the check builds what changed): `bazel run //tools/emu:check -- --kind=ios17 --board=erista --until gui --hold 600 --timeout 7200 --bootargs "switch-no-gpu"`. About 2.6 wall seconds per guest second: 27 minutes in the earlier 600 s run.
 3. `tools/emu/proc_wait_report.sh out/emu/<new run> 0x338,0x224 lsd 190`, the thread ids to be taken from the new run's round lines (they change from run to run; the report's `rounds:` table and the SwitchProc thread lines name them).
-4. What the 600 s hold can show that 240 s could not: whether the migration's chain keeps moving after 222 s or stops at a wait; whether SpringBoard's second wait ends, and with what; whether System Boot Complete comes; whether pids keep changing (`new` and `gone` in the table). SwitchProc stops a minute after Boot Complete, and by its own limits (12 heartbeats at 30 s, 24 event rounds, 600 lines) it covers about the first 360 s by heartbeat and then only SpringBoard stall events: later waits are then seen through SwitchStall alone. If the second wait must be followed past 400 s, the heartbeat limit is the thing to raise, in a separate change.
+4. What the 600 s hold can show that 240 s could not: whether the migration's chain keeps moving after 222 s or stops at a wait; whether SpringBoard's second wait ends, and with what; whether System Boot Complete comes; whether pids keep changing (`new` and `gone` in the table). SwitchProc stops a minute after Boot Complete. Its heartbeat limit is now 24 (about 720 s), and the line budget keeps 240 of the 600 lines for rounds after the twelfth, so a busy early phase cannot use up the late rounds (see the next section).
+
+### Check-in analysis and hold 600 preparation (Mac 2026-12-03 20:55 JST results; code here, unbuilt)
+
+Nothing below was built or run here. Only host tests ran.
+
+Measured (run ios17-erista-20261203-193442, hold 240): see NOTES. In short: SpringBoard's `-[BKSSystemShellService _checkIn]` sat in a synchronous XPC send for 177.8 s, ran at about 194.4 s and waited again from 194.7 s. backboardd `0x1e8` stayed in the migration call until the end. lsd `0x338` waits for the Launch Services database to finish seeding, while lsd `0x224` spent 95.5% of its CPU in `createAndSeedLocalDatabase`. 101 `SwitchCrash` records, none for pid 127. 0 `SwitchCPU` records.
+
+**What the check-in targets (static, earlier).** Service `com.apple.backboard.system-app-server`, protocol `BKSSystemShellServerInterface`, selector `checkInAndWaitForDataMigration:completionBlock:`, served by backboardd's `BKSystemShellSentinel`. The handler either answers at once or stores the wrapper block in a dictionary at `self+0x48`. `dataMigratorDidComplete` (called from `0x100022a48`) is the other end of that store. The ivar offsets and the claim that the sync reply is the held block are unverified.
+
+**Relation to backboardd's migration wait (hypotheses, none shown).**
+- H1: the first SpringBoard wait is answered by `dataMigratorDidComplete` after `DMPerformMigrationIfNeeded` returns. Then SpringBoard's wait ends only when backboardd's `0x1e8` leaves `main+0x81e90`. Against: SpringBoard ran at 194.4 s while `0x1e8` was still in that call at 202.2 s and 222.2 s.
+- H2: the first wait ends for another reason (the handler's immediate route, or a timeout), and the second wait is the one gated on migration. Against: nothing yet. For: the second wait starts 0.3 s after the first ends.
+- H3: the two waits are different requests in the same sentinel, and the migration gate is not what holds either. For: the stack shows only `_checkIn`.
+Decision conditions for the hold 600 run (`--follow main+0x81e90`):
+- SpringBoard's second wait ends within one round of `0x1e8` leaving `main+0x81e90`: supports H1 for that wait.
+- The second wait ends while `0x1e8` is still in that call: the wait is not gated on the migration return. H1 is dropped for that wait.
+- `0x1e8` leaves the call and the second wait does not end: something after the migration holds the reply.
+- Neither moves until the end: look at lsd `0x224` (does seeding end, `createAndSeedLocalDatabase` gone from its frames) before anything else.
+
+**NO_LINKAGE and link lost (xnu-10063, read here).** `ip_sync_link_state` NO_LINKAGE is reached by a plain receive copyout, a dropped workloop knote, a thread unbind or a released send-once right. `ip_pid` is only written on the PORT to NO_LINKAGE move, so "no receiver pid" is normal after a receive. `ip_srp_lost_link` is set only by `filt_machport_turnstile_complete_port` while `ip_srp_msg_sent` is 0. `ip_srp_msg_sent` is set when any message is queued, a send-once notification included, so a client still blocked with "sent no" means the send-once right is alive somewhere. "NO_LINKAGE, lost yes, sent no" is therefore the ordinary shape of a request a workloop server took, finished the event for, and has not answered. It is normal as a state. It would be abnormal only if the right were gone and no message sent, which would have woken the client.
+
+**Why the responder is not named.** The kernel line shows the client's port and link state, not which task holds the send-once right. A named holder needs a scan of the IPC spaces for a send-once right to that port. That scan is version specific (space and entry layouts differ between xnu-10063 and xnu-12377), has to try-lock, and was not built. The cheaper route is static: read `dataMigratorDidComplete` and the pending-route store in the backboardd binary (the report script now prints its first instructions when `xcrun llvm-objdump` is present).
+
+**Code changes (host tested only).**
+- `installcoordinationd` is a fifth family (alias index 4). `installd` is not added: no run has shown it.
+- Heartbeats 24. The line budget reserves `SWITCH_PROC_LINES_LATE` (240) of the 600 lines for rounds after `SWITCH_PROC_EARLY_ROUNDS` (12), so early rounds stop at 360 and late rounds keep their lines. A round that cannot print says so once.
+- `proc_rounds`: addresses cut by `[cut]` are not counted as frames; `user pc` lines (design B) and old `more user frames` lines are told apart; `--addresses` prints whole addresses once each; `--follow main+0x81e90` lists, by round, which threads hold a frame, next to SpringBoard's wait starts and ends; `--threads NAME` picks a process's longest waiters and busiest threads.
+- `tools/emu/hold600.sh` runs the whole next step; `proc_wait_report.sh` takes `auto` thread ids and a frame to follow.
+
+**Design B check on the next kernel.** Old `more user frames` lines are not evidence. Look for `thread 0x… user pc` lines, no ` [cut]` on a thread line that has a chain, and `frame lines not written` only where a process's share ran out. Frames duplicated by the concatenated log and addresses cut at the line's end are not frames.
 
 ### Is the sync reply the same thing as the held completion block
 

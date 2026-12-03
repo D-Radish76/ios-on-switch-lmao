@@ -22,9 +22,20 @@ TASK = re.compile(r'SwitchProc: (\S+)\[(\d+)\] cpu (\d+) ms(?: \(\+(\d+) ms in (
 THREAD = re.compile(r'SwitchProc: (\S+)\[(\d+)\] thread (0x[0-9a-f]+) ')
 STATE = re.compile(r' (blocked|runnable, not run, for|running|idle in its run loop|parked)(?: ([\d.]+) s,)? cpu (\d+) ms')
 FRAME = re.compile(r'dsc 0x[0-9a-f]+|main\+0x[0-9a-f]+')
+USER_LINE = re.compile(r'SwitchProc: (\S+)\[(\d+)\] thread (0x[0-9a-f]+) user pc')
+MORE_LINE = re.compile(r'SwitchProc: (\S+)\[(\d+)\] thread (0x[0-9a-f]+) more user frames:')
 CONTINUATION = re.compile(r'SwitchProc: (\S+)\[(\d+)\] thread (0x[0-9a-f]+)(?: user pc| more user frames:)')
 OMITTED = re.compile(r'SwitchProc: (\S+)\[(\d+)\] (\d+) frame lines not written')
 CHAIN_END = re.compile(r'chain ends: ([^;]*);')
+
+
+def frames_of(record: str) -> list[str]:
+    """The addresses in a record that are whole. A cut record's last address may have lost its end to the mark that
+    replaced the end of the buffer, so it is not counted."""
+    found = list(FRAME.finditer(record))
+    if found and record.endswith(CUT) and found[-1].end() == len(record) - len(CUT):
+        found.pop()
+    return [m[0] for m in found]
 
 
 def records(text: str) -> list[tuple[int, str]]:
@@ -139,7 +150,7 @@ def cut_lines(text: str) -> list[dict[str, object]]:
     and whether they are on a line of their own (the same round, the same thread)."""
     own: set[tuple[int, str]] = set()
     for number, record in records(text):
-        if found := CONTINUATION.match(record):
+        if found := USER_LINE.match(record):
             own.add((number, found[3]))
     out = []
     for number, record in records(text):
@@ -152,7 +163,7 @@ def cut_lines(text: str) -> list[dict[str, object]]:
                 'length': len(record),
                 'hops': record.count(' then waits for '),
                 'chain_ended': ' chain ends:' in record,
-                'user_frames': ', frames' in record or 'dsc 0x' in record or 'main+0x' in record,
+                'user_frames': ', frames' in record or bool(frames_of(record)),
                 'frames_line': bool(found) and (number, found[3]) in own,
             }
         )
@@ -180,8 +191,8 @@ def thread_timeline(text: str, tid: str) -> list[dict[str, object]]:
         if not who or who[3] != tid:
             continue
         if CONTINUATION.match(record) and out:
-            out[-1]['frames'] = [*out[-1]['frames'], *FRAME.findall(record)]  # type: ignore[misc]
-            out[-1]['frames_line'] = True
+            out[-1]['frames'] = [*out[-1]['frames'], *frames_of(record)]  # type: ignore[misc]
+            out[-1]['more_line' if MORE_LINE.match(record) else 'frames_line'] = True
             continue
         state = STATE.search(record)
         end = CHAIN_END.search(record)
@@ -193,9 +204,10 @@ def thread_timeline(text: str, tid: str) -> list[dict[str, object]]:
                 'seconds': float(state[2]) if state and state[2] else None,
                 'cpu_ms': int(state[3]) if state else None,
                 'chain_end': end[1] if end else None,
-                'frames': FRAME.findall(record),
+                'frames': frames_of(record),
                 'cut': record.endswith(CUT),
                 'frames_line': False,
+                'more_line': False,
             }
         )
     return out
@@ -212,6 +224,82 @@ def timeline_report(text: str, tid: str) -> str:
         )
         out.append('    ' + ' '.join(r['frames']))  # type: ignore[arg-type]
     return '\n'.join(out)
+
+
+def interesting_threads(text: str, name: str, few: int = 3) -> list[str]:
+    """Thread ids of the processes called `name` (by prefix): the `few` that waited longest and the `few` that used the
+    most CPU, which differ from run to run, so they are not worth writing down in advance."""
+    longest: dict[str, float] = {}
+    busiest: dict[str, int] = {}
+    for _, record in records(text):
+        who = THREAD.match(record)
+        state = STATE.search(record)
+        if not who or not state or not who[1].startswith(name):
+            continue
+        longest[who[3]] = max(longest.get(who[3], 0.0), float(state[2] or 0))
+        busiest[who[3]] = max(busiest.get(who[3], 0), int(state[3]))
+    top = lambda table: [k for k, _ in sorted(table.items(), key=lambda kv: -kv[1])[:few]]  # noqa: E731
+    return list(dict.fromkeys(top(longest) + top(busiest)))
+
+
+def addresses(found: list[str]) -> list[str]:
+    """The whole addresses of these records, each once, in the order they first appear."""
+    out: dict[str, None] = {}
+    for record in found:
+        out.update(dict.fromkeys(frames_of(record)))
+    return list(out)
+
+
+STALL_BEGIN = re.compile(r'main thread (0x[0-9a-f]+) blocked ([\d.]+) s \(since ([\d.]+) s of uptime')
+STALL_END = re.compile(r'main thread (0x[0-9a-f]+) ran again ([\d.]+) s after it (blocked|was made runnable)')
+
+
+def follow(text: str, needle: str, process: str = 'SpringBoard') -> list[str]:
+    """One timeline of a frame (such as main+0x81e90) against SpringBoard's waits, by uptime.
+
+    A thread is reported as holding the frame in the rounds where its record (with the line of its frames) has it, and as
+    having left when a later record of the same thread does not. SwitchProc prints a thread again only when it changed,
+    so a thread that is not in a round is not shown to have left: only a record without the frame says so.
+    """
+    times = round_times(text)
+    joined: dict[tuple[int, str], list[str]] = {}
+    order: list[tuple[int, str]] = []
+    for number, record in records(text):
+        if (found := THREAD.match(record)) is None:
+            continue
+        key = (number, found[3])
+        if key not in joined:
+            joined[key] = []
+            order.append(key)
+        joined[key].append(record)
+    events: list[tuple[float, int, str]] = []
+    holding: dict[str, str] = {}
+    for number, tid in order:
+        group = joined[(number, tid)]
+        main = group[0]
+        who = THREAD.match(main)
+        state = STATE.search(main)
+        label = f'{who[1]}[{who[2]}] thread {tid} ' + (f'{state[1]} {state[2] or "-"} s' if state else '?')  # type: ignore[index]
+        at = times.get(number, (0.0, ''))[0]
+        has = any(frame == needle for r in group for frame in frames_of(r))
+        if has and tid not in holding:
+            events.append((at, 1, f'round {number}: {label} has {needle}'))
+        elif has:
+            events.append((at, 1, f'round {number}: {label} still has {needle}'))
+        elif tid in holding and state:
+            events.append((at, 1, f'round {number}: {label} no longer has {needle}'))
+        if has:
+            holding[tid] = label
+        elif tid in holding and state:
+            del holding[tid]
+    begun = None
+    for record in tagged(text, f'SwitchStall: {process}'):
+        if found := STALL_BEGIN.search(record):
+            begun = float(found[3])
+            events.append((begun, 0, f'{process} main thread {found[1]} began a wait (first seen at {found[2]} s)'))
+        elif (found := STALL_END.search(record)) and begun is not None:
+            events.append((begun + float(found[2]), 0, f'{process} main thread {found[1]} ran again (about {begun + float(found[2]):.1f} s)'))
+    return [f'{at:7.1f} s  {text_}' for at, _, text_ in sorted(events)]
 
 
 def rounds_report(text: str, first: int, last: int) -> str:
@@ -241,17 +329,26 @@ if __name__ == '__main__':
     parser.add_argument('--rounds', help='FIRST:LAST: every record of those rounds')
     parser.add_argument('--records', help='every record that starts with this text, in full: SwitchCrash, "SwitchStall: SpringBoard"')
     parser.add_argument('--match', help='with --records: only records that contain this text, such as [127]')
+    parser.add_argument('--threads', help='NAME: the thread ids of that process worth looking at (longest waits, most CPU)')
+    parser.add_argument('--addresses', action='store_true', help='print only the whole addresses of the records chosen, once each')
+    parser.add_argument('--follow', help='a frame such as main+0x81e90: which threads hold it by round, with SpringBoard\'s waits')
     parser.add_argument('--since', type=float, help='with --records: SwitchStall records that began at or after this uptime')
     args = parser.parse_args()
     log = args.log.read_text(errors='replace')
-    if args.records:
+    if args.threads:
+        print(','.join(interesting_threads(log, args.threads)))
+    elif args.follow:
+        print('\n'.join(follow(log, args.follow)))
+    elif args.records:
         found = tagged(log, args.records, args.match, args.since)
-        print(f'{len(found)} records')
-        print('\n'.join(found))
+        print('\n'.join(addresses(found)) if args.addresses else f'{len(found)} records\n' + '\n'.join(found))
     elif args.rounds:
         low, _, high = args.rounds.partition(':')
         print(rounds_report(log, int(low), int(high or low)))
     elif args.thread:
-        print(timeline_report(log, args.thread))
+        if args.addresses:
+            print('\n'.join(dict.fromkeys(a for row in thread_timeline(log, args.thread) for a in row['frames'])))  # type: ignore[union-attr]
+        else:
+            print(timeline_report(log, args.thread))
     else:
         print(report(log))

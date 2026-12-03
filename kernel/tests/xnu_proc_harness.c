@@ -12,7 +12,8 @@ struct xnu_proc_limits xnu_proc_limits_get(void)
     return (struct xnu_proc_limits){
         SWITCH_PROC_NAMES,        SWITCH_PROC_CANDIDATES,  SWITCH_PROC_TASKS,        SWITCH_PROC_THREADS,
         SWITCH_PROC_THREAD_LINES, SWITCH_PROC_MORE_FRAMES, SWITCH_PROC_LINES_ROUND,  SWITCH_PROC_LINES_TOTAL,
-        SWITCH_PROC_EVENT_ROUNDS, SWITCH_PROC_HEARTBEATS,  SWITCH_PROC_GAP_NS,       SWITCH_PROC_HEARTBEAT_NS,
+        SWITCH_PROC_EVENT_ROUNDS, SWITCH_PROC_HEARTBEATS,  SWITCH_PROC_LINES_LATE,   SWITCH_PROC_EARLY_ROUNDS,
+        SWITCH_PROC_GAP_NS,       SWITCH_PROC_HEARTBEAT_NS,
         SWITCH_PROC_AFTER_BOOT_NS,
     };
 }
@@ -37,9 +38,9 @@ void xnu_proc_budget_reset(void)
     budget = (struct switch_proc_budget){0};
 }
 
-unsigned xnu_proc_budget_take(unsigned want)
+unsigned xnu_proc_budget_take(unsigned round, unsigned want)
 {
-    return switch_proc_budget_take(&budget, want);
+    return switch_proc_budget_take(&budget, round, want);
 }
 
 bool xnu_proc_budget_notice(void)

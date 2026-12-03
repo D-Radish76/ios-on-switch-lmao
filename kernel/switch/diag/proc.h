@@ -12,7 +12,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#define SWITCH_PROC_NAMES            4u  /* backboardd, datamigrator, migrationpluginwrapper, lsd */
+#define SWITCH_PROC_NAMES            5u  /* backboardd, datamigrator, migrationpluginwrapper, lsd, installcoordinationd */
 #define SWITCH_PROC_COMM             16u /* MAXCOMLEN: the longest name a process has when it set none (p_comm) */
 #define SWITCH_PROC_CANDIDATES       32u /* matching processes looked at in one round */
 #define SWITCH_PROC_TASKS            6u  /* processes reported in one round */
@@ -21,9 +21,11 @@
 #define SWITCH_PROC_MORE_FRAMES      2u  /* threads per process that get a second line of frames */
 #define SWITCH_PROC_LINES_ROUND      48u
 #define SWITCH_PROC_LINES_TOTAL      600u
+#define SWITCH_PROC_LINES_LATE       240u /* kept for the rounds after the first SWITCH_PROC_EARLY_ROUNDS */
+#define SWITCH_PROC_EARLY_ROUNDS     12u
 #define SWITCH_PROC_GAP_NS           10000000000ull
 #define SWITCH_PROC_HEARTBEAT_NS     30000000000ull
-#define SWITCH_PROC_HEARTBEATS       12u
+#define SWITCH_PROC_HEARTBEATS       24u
 #define SWITCH_PROC_EVENT_ROUNDS     24u
 #define SWITCH_PROC_AFTER_BOOT_NS    60000000000ull
 #define SWITCH_PROC_REPRINT_NS       60000000000ull
@@ -36,7 +38,8 @@
  * The names a process is told by. A process that set no name has its executable's file name cut to SWITCH_PROC_COMM
  * characters (com.apple.datami for com.apple.datamigrator), and that is all the kernel can read from a task. So a
  * name read at that length matches an alias that starts with it; a shorter one must be the whole alias. An alias is
- * a family: 0 backboardd, 1 datamigrator, 2 migrationpluginwrapper, 3 lsd. Another binary with the same first 16
+ * a family: 0 backboardd, 1 datamigrator, 2 migrationpluginwrapper, 3 lsd, 4 installcoordinationd (seen as
+ * installcoordinat). Another binary with the same first 16
  * characters would be taken for it; the process line prints the name as the kernel has it.
  */
 struct switch_proc_alias {
@@ -51,6 +54,7 @@ static const struct switch_proc_alias switch_proc_aliases[] = {
     {"migrationpluginwrapper", 2},
     {"com.apple.migrationpluginwrapper", 2},
     {"lsd", 3},
+    {"installcoordinationd", 4},
 };
 
 /* The family of a process name, SWITCH_PROC_NAMES when it is not one. */
@@ -123,15 +127,21 @@ static inline enum switch_proc_why switch_proc_due(struct switch_proc_clock *c, 
     return SWITCH_PROC_NONE;
 }
 
-/* Lines: a total for the boot and a share for each process in a round. */
+/*
+ * Lines: a total for the boot, of which SWITCH_PROC_LINES_LATE are kept for the rounds after the first
+ * SWITCH_PROC_EARLY_ROUNDS, so a busy start cannot spend what the later rounds (the ones that show whether a wait
+ * ends) would have used.
+ */
 struct switch_proc_budget {
     unsigned int used;
     bool notified;
 };
 
-static inline unsigned int switch_proc_budget_take(struct switch_proc_budget *b, unsigned int want)
+static inline unsigned int switch_proc_budget_take(struct switch_proc_budget *b, unsigned int round, unsigned int want)
 {
-    const unsigned int left = b->used < SWITCH_PROC_LINES_TOTAL ? SWITCH_PROC_LINES_TOTAL - b->used : 0;
+    const unsigned int limit =
+        round <= SWITCH_PROC_EARLY_ROUNDS ? SWITCH_PROC_LINES_TOTAL - SWITCH_PROC_LINES_LATE : SWITCH_PROC_LINES_TOTAL;
+    const unsigned int left = b->used < limit ? limit - b->used : 0;
     const unsigned int got = want < left ? want : left;
 
     b->used += got;

@@ -11,7 +11,8 @@ extern "C" {
 #endif
 
 struct xnu_proc_limits {
-    unsigned names, candidates, tasks, threads, thread_lines, more_frames, lines_round, lines_total, events, heartbeats;
+    unsigned names, candidates, tasks, threads, thread_lines, more_frames, lines_round, lines_total, events, heartbeats,
+        lines_late, early_rounds;
     uint64_t gap_ns, heartbeat_ns, after_boot_ns;
 };
 struct xnu_proc_limits xnu_proc_limits_get(void);
@@ -23,7 +24,7 @@ int xnu_proc_clock_due(uint64_t now_ns, bool event, uint64_t boot_ns);
 
 // Lines.
 void xnu_proc_budget_reset(void);
-unsigned xnu_proc_budget_take(unsigned want);
+unsigned xnu_proc_budget_take(unsigned round, unsigned want);
 bool xnu_proc_budget_notice(void);
 unsigned xnu_proc_thread_quota(unsigned tasks);
 

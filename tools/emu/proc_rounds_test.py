@@ -9,7 +9,7 @@ LSD = 'SwitchProc: lsd[103] cpu {cpu} ms (+{d} ms in 30.0 s), 12 threads: 9 idle
 LSD_FIRST = 'SwitchProc: lsd[103] cpu 45578 ms (first look), 12 threads: 9 idle in a run loop, 2 parked, 0 unchanged, 1 not shown;'
 THREAD = 'SwitchProc: lsd[103] thread 0x338 - blocked {s} s, cpu 0 ms, pri 47: ulock; chain ends: the wait names no owner thread; dsc 0x18f558e40 dsc 0x187d7cb08 main+0x2277c'
 WRAP = 'SwitchProc: com.apple.migrat[{pid}] cpu {cpu} ms (+{d} ms in 30.0 s), 4 threads: 2 idle in a run loop, 0 parked, 0 unchanged, 2 not shown;'
-CUT_LINE = 'SwitchProc: com.apple.datami[104] thread 0x21c - blocked 80.2 s, cpu 3 ms, pri 31: a then waits for lsd[103] thread 0x2ae (x); then waits for a[1] thread 0x1 (y); dsc 0x1 [cut]'
+CUT_LINE = 'SwitchProc: com.apple.datami[104] thread 0x21c - blocked 80.2 s, cpu 3 ms, pri 31: a then waits for lsd[103] thread 0x2ae (x); then waits for a[1] thread 0x1 (y); dsc 0x1 dsc 0x2 [cut]'
 
 
 def stamp(seconds: float) -> str:
@@ -149,6 +149,91 @@ class RecordsOfOtherMessagesTest(unittest.TestCase):
 
     def test_a_record_read_twice_counts_once(self):
         self.assertEqual(len(proc_rounds.tagged(LOGS + LOGS, 'SwitchCrash')), 2)
+
+
+class WholeFramesTest(unittest.TestCase):
+    def test_the_last_address_before_the_cut_mark_is_not_counted(self):
+        cut = 'SwitchProc: lsd[1] thread 0x1 - blocked 1.0 s, cpu 0 ms, pri 1: x; dsc 0x18f5 dsc 0x187d7c [cut]'
+        self.assertEqual(proc_rounds.frames_of(cut), ['dsc 0x18f5'])
+        whole = cut.replace(' [cut]', '')
+        self.assertEqual(proc_rounds.frames_of(whole), ['dsc 0x18f5', 'dsc 0x187d7c'])
+        self.assertEqual(proc_rounds.frames_of('SwitchProc: x frames dsc 0x1; text [cut]'), ['dsc 0x1'])
+
+    def test_a_cut_line_with_only_a_possibly_partial_address_reached_no_frames(self):
+        text = 'SwitchProc: lsd[1] thread 0x1 - blocked 1.0 s, cpu 0 ms, pri 1: x dsc 0x18 [cut]'
+        (cut,) = proc_rounds.cut_lines(text)
+        self.assertFalse(cut['user_frames'])
+
+    def test_addresses_are_whole_and_once(self):
+        found = [
+            'SwitchStall: a dsc 0x1 dsc 0x2 dsc 0x3 [cut]',
+            'SwitchStall: b dsc 0x2 main+0x4',
+        ]
+        self.assertEqual(proc_rounds.addresses(found), ['dsc 0x1', 'dsc 0x2', 'main+0x4'])
+
+    def test_an_old_more_line_is_not_a_separate_user_line(self):
+        old = HEAD.format(n=1, t='10.0') + MAIN_CUT + MORE_LINE
+        (cut,) = proc_rounds.cut_lines(old)
+        self.assertFalse(cut['frames_line'])
+        (row,) = proc_rounds.thread_timeline(old, '0x1e8')
+        self.assertTrue(row['more_line'])
+        self.assertFalse(row['frames_line'])
+
+
+MAIN_CUT = 'SwitchProc: backboardd[58] thread 0x1e8 - blocked 88.0 s, cpu 7 ms, pri 31: ulock; chain ends: x; dsc 0x7 [cut]'
+FOLLOW = ''.join(
+    [
+        HEAD.format(n=1, t='101.4'),
+        'SwitchProc: backboardd[58] thread 0x1e8 - blocked 88.0 s, cpu 7 ms, pri 31: ulock; chain ends: x;',
+        'SwitchProc: backboardd[58] thread 0x1e8 user pc dsc 0x1, frames dsc 0x2 main+0x81e90 main+0x22a9c',
+        HEAD.format(n=2, t='161.6'),
+        'SwitchProc: backboardd[58] thread 0x1e8 - blocked 148.2 s, cpu 7 ms, pri 31: ulock; chain ends: x; dsc 0x1, frames main+0x81e90',
+        HEAD.format(n=3, t='192.1'),
+        'SwitchProc: backboardd[58] thread 0x1e8 - running cpu 9 ms, pri 31: dsc 0x1, frames main+0x22a9c',
+        'SwitchStall: SpringBoard[26] main thread 0x10e blocked 3.0 s (since 16.6 s of uptime, pri 47): x',
+        'SwitchStall: SpringBoard[26] main thread 0x10e ran again 177.8 s after it blocked (pri 47)',
+        'SwitchStall: SpringBoard[26] main thread 0x10e blocked 3.0 s (since 194.7 s of uptime, pri 47): y',
+    ]
+)
+
+
+class FollowTest(unittest.TestCase):
+    def test_a_frame_by_round_against_springboards_waits(self):
+        out = proc_rounds.follow(FOLLOW, 'main+0x81e90')
+        self.assertEqual(len(out), 6)
+        self.assertIn('round 1: backboardd[58] thread 0x1e8 blocked 88.0 s has main+0x81e90', out[1])
+        self.assertTrue(any('round 2' in r and 'still has main+0x81e90' in r for r in out))
+        self.assertTrue(any('round 3' in r and 'no longer has main+0x81e90' in r for r in out))
+
+    def test_springboards_waits_come_in_time_order(self):
+        out = proc_rounds.follow(FOLLOW, 'main+0x81e90')
+        self.assertIn('16.6 s  SpringBoard main thread 0x10e began a wait', out[0])
+        times = [float(r.split(' s ')[0]) for r in out]
+        self.assertEqual(times, sorted(times))
+        self.assertTrue(any('ran again (about 194.4 s)' in r for r in out))
+        self.assertTrue(any('194.7 s  SpringBoard main thread 0x10e began a wait' in r for r in out))
+
+    def test_a_longer_frame_is_not_the_one_asked_for(self):
+        out = proc_rounds.follow(FOLLOW, 'main+0x81e9')
+        self.assertFalse(any('has main' in r for r in out))
+
+
+class InterestingThreadsTest(unittest.TestCase):
+    def test_the_longest_waits_and_the_most_cpu_of_one_process(self):
+        text = ''.join(
+            [
+                'SwitchProc: lsd[1] thread 0x1 - blocked 10.0 s, cpu 5 ms, pri 1: x',
+                'SwitchProc: lsd[1] thread 0x1 - blocked 90.0 s, cpu 5 ms, pri 1: x',
+                'SwitchProc: lsd[1] thread 0x2 - running cpu 60000 ms, pri 1: x',
+                'SwitchProc: lsd[1] thread 0x3 - blocked 20.0 s, cpu 9000 ms, pri 1: x',
+                'SwitchProc: lsd[1] thread 0x4 - blocked 1.0 s, cpu 1 ms, pri 1: x',
+                'SwitchProc: lsd[1] thread 0x5 - blocked 2.0 s, cpu 2 ms, pri 1: x',
+                'SwitchProc: lsd[1] thread 0x6 - blocked 3.0 s, cpu 3 ms, pri 1: x',
+                'SwitchProc: backboardd[2] thread 0x7 - blocked 500.0 s, cpu 7 ms, pri 1: x',
+            ]
+        )
+        self.assertEqual(proc_rounds.interesting_threads(text, 'lsd'), ['0x1', '0x3', '0x6', '0x2'])
+        self.assertEqual(proc_rounds.interesting_threads(text, 'nothing'), [])
 
 
 class TablesTest(unittest.TestCase):

@@ -2,7 +2,7 @@
 /*
  * SwitchProc (debug kernels): a bounded look at the processes SpringBoard's start waits on, which SwitchStall (the
  * main threads of SpringBoard and backboardd) does not see: every thread of backboardd, datamigrator,
- * migrationpluginwrapper and lsd. Each round writes, for up to SWITCH_PROC_TASKS of them, the CPU time the process used
+ * migrationpluginwrapper, lsd and installcoordinationd. Each round writes, for up to SWITCH_PROC_TASKS of them, the CPU time the process used
  * since its last round and the threads that are blocked, runnable or running, with the same wait, owner chain and user
  * frames (dsc <unslid> or main+<offset>) as a SwitchStall line (stall_snapshot.h). The decisions are in proc.h.
  *
@@ -137,7 +137,7 @@ void switch_proc_tick(uint64_t now, bool event)
 /* One line, or none when the budget is spent. The first word of the text is the process's name. */
 static void proc_log(const struct stall_line *l, unsigned int *round_left)
 {
-    if (*round_left == 0 || switch_proc_budget_take(&proc_budget, 1) == 0) {
+    if (*round_left == 0 || switch_proc_budget_take(&proc_budget, (unsigned int)proc_round, 1) == 0) {
         return;
     }
     (*round_left)--;
