@@ -1,5 +1,7 @@
 """proc_rounds.py over the form the kernel log really has: os_log writes no newlines, so records run together."""
 
+import os
+import sys
 import unittest
 
 from tools.emu import proc_rounds
@@ -316,6 +318,52 @@ class RoundsWithTest(unittest.TestCase):
         )
         self.assertEqual(proc_rounds.rounds_with(text, 'locationd'), ['round 1 at 15.3 s', 'round 13 at 372.6 s'])
         self.assertEqual(proc_rounds.rounds_with(text, 'lsd'), [])
+
+
+LOCATIONd = ''.join(
+    [
+        HEAD.format(n=1, t='371.8'),
+        'SwitchProc: locationd[63] thread 0x42d - blocked 12.0 s, cpu 1132 ms, pri 31: ipc; chain ends: x then waits for bluetoothd[351] thread 0x1044 (blocked);',
+        'SwitchProc: locationd[63] thread 0x42c - blocked 12.0 s, cpu 5 ms, pri 31: ipc then waits for locationd[63] thread 0x42d (blocked);',
+        HEAD.format(n=2, t='401.9'),
+        'SwitchProc: locationd[63] thread 0x42d - blocked 42.0 s, cpu 1132 ms, pri 31: ipc; chain ends: x then waits for bluetoothd[351] thread 0x1044 (blocked);',
+        'SwitchProc: locationd[63] thread 0x42d user pc dsc 0x1b7a72bbc, frames dsc 0x1b7a731c0 main+0x19743c0',
+        'SwitchProc: bluetoothd[351] thread 0x1044 - blocked 1.0 s, cpu 1 ms, pri 31: x',
+    ]
+)
+
+
+class WatchedProcessTest(unittest.TestCase):
+    def test_every_thread_id_of_a_process_in_first_seen_order(self):
+        self.assertEqual(proc_rounds.tids_of(LOCATIONd, 'locationd'), ['0x42d', '0x42c'])
+        self.assertEqual(proc_rounds.tids_of(LOCATIONd, 'bluetoothd'), ['0x1044'])
+        self.assertEqual(proc_rounds.tids_of(LOCATIONd, 'lsd'), [])
+
+    def test_which_thread_waits_for_which_thread_of_which_pid(self):
+        self.assertEqual(
+            proc_rounds.waits_for(LOCATIONd, 'locationd'),
+            [
+                '0x42d waits for bluetoothd[351] thread 0x1044: 2 rounds, 371.8 s to 401.9 s',
+                '0x42c waits for locationd[63] thread 0x42d: 1 rounds, 371.8 s to 371.8 s',
+            ],
+        )
+
+    def test_a_reader_that_closes_first_is_not_an_error(self):
+        import subprocess
+        import tempfile
+
+        with tempfile.NamedTemporaryFile('w', suffix='.log') as f:
+            f.write(''.join(f'SwitchProc: locationd[63] thread 0x{n:x} - blocked 1.0 s, cpu {n} ms, pri 31: x' for n in range(5000)))
+            f.flush()
+            r = subprocess.run(
+                f"{sys.executable} -m tools.emu.proc_rounds {f.name} --records 'SwitchProc: ' | head -1",
+                shell=True,
+                capture_output=True,
+                text=True,
+                env={**os.environ, 'PYTHONPATH': '.'},
+            )
+        self.assertEqual(r.stderr, '')
+        self.assertIn('records', r.stdout)
 
 
 class MentionsTest(unittest.TestCase):

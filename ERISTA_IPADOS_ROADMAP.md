@@ -1331,6 +1331,26 @@ Open questions and what answers them, all from the saved run with `tools/emu/hol
 
 **Version split.** The names are the same on both builds and nothing in the change reads xnu-10063 or xnu-12377 data, so no per-build table is touched. The 27 kernel was not built.
 
+### locationd waits on bluetoothd (Mac 2026-12-04 01:52 JST, run ios17-erista-20261204-011717, kernel `7966eb6aa`; code reading here)
+
+**Checks.** Ancestor check 0, Mac Bazel 4 of 4 pass, iOS 17 kernel and Erista package built, hold 600 finished. GUI: display-active 43596 swaps, best 59.9 per second; Boot Complete missing; pixels missing. SwitchProc wrote 496 of 600 records, 3 cut, 13 datamigrator frame lines not written.
+
+**Measured: locationd.** pid 63, first read at 14.2 s, then at 371.8, 401.9, 432.1, 462.1, 492.1, 522.2, 552.3 and 582.3 s (the 350 s rule works: one early read, then every round). Final CPU 5255 ms. Thread `0x42d`, port `0x8842a9a3211f1a17`: at 462.1 s blocked 102.8 s with CPU 1132 ms, waiting for `[351]` thread `0x1044`; at 582.3 s blocked 222.9 s, CPU still 1132 ms. The threads `0x42c`, `0xebc`, `0xa86`, `0x15f` depend on `0x42d`. Another thread's chain ends at "the thread was terminating". At 522.2 s and 582.3 s the same port is recorded with its receive right in transit, queued at launchd[1]. bluetoothd[351] has a SwitchCrash record: "Bluetooth fatal error - crashing", build release, reason 1201, signal 6.
+
+**Not shown.** That the bluetoothd crash or this wait blocks the Core Location migration, or the Boot Complete; that locationd's wait is the reply the wrapper's `0xc6c` waits for. The two are only seen in the same run.
+
+**Read in this tree (not run).**
+- The Erista has no board features, so the kernel does not start SwitchBluetooth (`SwitchRootBoot.c`: WIRELESS gates it) and the control `com.apple.uart.bluetooth` that bluetoothd's HCI transport opens does not exist.
+- bluetoothd, its HCI transport environment and the BlueTool stand-in follow only the boot-arg `switch-no-bt` (`kern_exec.c`: `native_switch_exec_environment` and the launchd policy in `native_switch_watchdog_policy`; the comment there says that without the driver bluetoothd has no controller and stays disabled, and audiomxd with it). On the Erista the arg is not set, so bluetoothd and audiomxd run with a transport that points at a control that is not there. That is a gap between the intended rule (no driver, no bluetoothd) and what the Erista gets. A bluetoothd that starts without a controller and ends with "Bluetooth fatal error" fits it. Not established: that the error is that, what 1201 means (it is not a value this tree names), and that it matters for the migration.
+- The gap is the compatibility piece that is missing for the Erista. No fake success is the way to close it: the stand-in already answers bluetoothd's boot requests without hardware, and the honest answer for a board with no controller is no bluetoothd.
+
+**Candidate change, not made.** Let the kernel's Bluetooth policy follow whether the driver will start: `with_bluetooth` true only when `switch-no-bt` is not set and the board has WIRELESS, in the policy writer and in the exec environment, in both kern_exec.c trees (17 and 27). OLED behaviour is unchanged (it has WIRELESS). Reasons it is not made yet: the cause is not established, it changes which daemons run on the Erista (audiomxd too), and the same experiment can be had now with the existing arg and no code change: `--bootargs "switch-no-gpu switch-no-bt"` on the Erista. That run is the next test of the idea; this turn needed no new run.
+- Reading of that run: if `0x42d` does not wait on a bluetoothd thread and the wrapper's `0xc6c` leaves its wait, the bluetoothd dependency is real and the change above is the fix. If locationd and the wrapper still wait the same way, bluetoothd is not the block. If something else new appears (audiomxd absent changes SpringBoard), read that first.
+
+**The receive right in transit at launchd.** A message that carries the right is queued to launchd[1] and not yet received. A sender to that port then queues behind it and waits, which fits a reply that does not come, but it only says launchd has not taken the message: whether launchd is busy, or waiting itself, is not seen (SwitchProc does not watch it). The report prints the records that name launchd[1].
+
+**Tooling.** `tools/emu/locationd_report.sh out/emu/<run>`: every locationd thread (including `0x42c`, `0xebc`, `0xa86`, `0x15f`, `0x42f`, `0x602`, `0x48f`) by round with whole frames resolved against the cache and locationd; who waits for whom; the four cache frames of `0x42d` with a short disassembly each; `main+0x19743c0` and `main+0x8791ec` against locationd's segments and symbols, its loaded images and the location bundles on the volume (a `main+` offset past the executable's last segment is in a plug-in or library; the load address is not known, so the report does not pretend to name the function then); bluetoothd's crash groups with whole addresses resolved, the strings and the uses of 1201 in its binary; the port and launchd records; and whether the guest had a Bluetooth driver at all. `proc_rounds`: `--tids NAME`, `--waits NAME`; a reader that closes the pipe first no longer gives `BrokenPipeError`.
+
 ### Is the sync reply the same thing as the held completion block
 
 Two readings:

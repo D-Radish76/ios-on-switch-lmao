@@ -8,7 +8,9 @@ begins with a hex digit right after a frame.
 """
 
 import argparse
+import os
 import re
+import sys
 from collections import defaultdict
 from pathlib import Path
 
@@ -242,6 +244,34 @@ def interesting_threads(text: str, name: str, few: int = 3) -> list[str]:
     return list(dict.fromkeys(top(longest) + top(busiest)))
 
 
+def tids_of(text: str, name: str) -> list[str]:
+    """Every thread id of the processes whose name contains `name`, in the order first reported."""
+    out: dict[str, None] = {}
+    for _, record in records(text):
+        if (who := THREAD.match(record)) and name in who[1]:
+            out[who[3]] = None
+    return list(out)
+
+
+WAITS_FOR = re.compile(r'waits for (\S*?)\[(\d+)\] thread (0x[0-9a-f]+)')
+
+
+def waits_for(text: str, name: str) -> list[str]:
+    """Which thread of `name` waits for which thread of which pid, the uptimes of the first and the last round seen."""
+    seen: dict[tuple[str, str, str], list[float]] = {}
+    uptime = 0.0
+    for _, record in records(text):
+        if found := ROUND.match(record):
+            uptime = float(found[2])
+        elif (who := THREAD.match(record)) and name in who[1] and not CONTINUATION.match(record):
+            for hop in WAITS_FOR.finditer(record):
+                seen.setdefault((who[3], f'{hop[1]}[{hop[2]}]', hop[3]), []).append(uptime)
+    return [
+        f'{tid} waits for {pid} thread {other}: {len(at)} rounds, {at[0]:.1f} s to {at[-1]:.1f} s'
+        for (tid, pid, other), at in seen.items()
+    ]
+
+
 def rounds_with(text: str, name: str) -> list[str]:
     """The rounds that have a record of a process whose name contains `name`, with their uptime, as the watched
     process shows them: one early round and then the rounds from 350 s."""
@@ -389,7 +419,7 @@ def report(text: str) -> str:
     return '\n'.join(out)
 
 
-if __name__ == '__main__':
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('log', type=Path)
     parser.add_argument('thread', nargs='?', help='a thread id such as 0x338: its lines by round')
@@ -399,12 +429,14 @@ if __name__ == '__main__':
     parser.add_argument('--crashes', nargs='?', const='', metavar='NAME', help='every crash whose header has NAME (all when empty) with the records that follow it; with --addresses, the addresses of those')
     parser.add_argument('--mentions', help='NAME: which pids of NAME appear in any record, and in how many')
     parser.add_argument('--rounds-of', dest='rounds_of', help='NAME: the rounds that have a record of a process called NAME, with their uptime')
+    parser.add_argument('--tids', help='NAME: every thread id of the processes called NAME, in the order first reported')
+    parser.add_argument('--waits', help='NAME: which thread of NAME waits for which thread of which pid, with the uptimes it was seen')
     parser.add_argument('--pids', help='NAME: the process ids of the processes whose name starts with it, in the order first reported')
     parser.add_argument('--threads', help='NAME: the thread ids of that process worth looking at (longest waits, most CPU)')
     parser.add_argument('--addresses', action='store_true', help='print only the whole addresses of the records chosen, once each')
     parser.add_argument('--follow', help='a frame such as main+0x81e90: which threads hold it by round, with SpringBoard\'s waits')
     parser.add_argument('--since', type=float, help='with --records: SwitchStall records that began at or after this uptime')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     log = args.log.read_text(errors='replace')
     if args.crashes is not None:
         shown = crash_report(log, args.crashes or None)
@@ -413,6 +445,10 @@ if __name__ == '__main__':
         print('\n'.join(rounds_with(log, args.rounds_of)) or f'no round has a record of {args.rounds_of}')
     elif args.mentions:
         print('\n'.join(mentions(log, args.mentions)) or f'no record names {args.mentions}')
+    elif args.tids:
+        print(' '.join(tids_of(log, args.tids)))
+    elif args.waits:
+        print('\n'.join(waits_for(log, args.waits)) or f'no thread of {args.waits} waits for another thread')
     elif args.pids:
         print(' '.join(map(str, pids_of(log, args.pids))))
     elif args.threads:
@@ -432,3 +468,15 @@ if __name__ == '__main__':
             print(timeline_report(log, args.thread))
     else:
         print(report(log))
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        code = main()
+        sys.stdout.flush()
+    except BrokenPipeError:
+        # the reader (head, sed -n 1p) closed first: that is its answer, not an error
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        code = 0
+    raise SystemExit(code)
