@@ -1239,6 +1239,25 @@ Decision conditions for the hold 600 run (`--follow main+0x81e90`):
 
 **Design B check on the next kernel.** Old `more user frames` lines are not evidence. Look for `thread 0x… user pc` lines, no ` [cut]` on a thread line that has a chain, and `frame lines not written` only where a process's share ran out. Frames duplicated by the concatenated log and addresses cut at the line's end are not frames.
 
+### Hold 600 results (Mac 2026-12-03 22:50 JST, new kernel with design B and the late line reserve)
+
+Recorded from the Mac report. The saved run is not in this sandbox, so none of the analysis asked for on pid 327 (stacks, symbols, plugin, last wait) was done here.
+
+- **SwitchProc:** 21 rounds from 15.3 to 583.0 s. 8 cut records, chain ended 8 of 8. Design B's own `user pc` lines were seen. `datamigrator` had 19 `frame lines not written`. installcoordinationd was observed directly (pid 293, last CPU 22721 ms, increments about 0 ms after 402.8 s).
+- **Migration wrapper by pid:** 120 in rounds 2 to 7 (CPU 70 ms), 287 in rounds 8 to 13 (5889 ms), 327 in rounds 14 to 21 (73398 ms). CPU increments late in the run: 18171, 19504, 19106, 15321, 75, 0, 0 ms. Whether the pid changes are exits, crashes or restarts is not established.
+- **SpringBoard:** back from the first long wait at 198.5 s, `-[BKSSystemShellService _checkIn]` wait from 198.7 s (NO_LINKAGE, sent no, lost yes), no `ran again` after that.
+- **backboardd:** pid 58 thread `0x20a` blocked 569.5 s at 583 s, still holding `main+0x81e90`.
+- **New crash record:** iconservicesagent[114], signal 11, PC 0x0, FAR 0x0, LR `dsc 0x1976faac4`.
+
+Not concluded: that the CPU stop of pid 327 or the iconservicesagent crash is the cause of the block. Both are observations next to it. A jump to PC 0 is a call through a null function pointer or block; whether it relates to the migration is open.
+
+Open questions and what answers them, all from the saved run with `tools/emu/hold600.sh`'s report (no new run):
+- Pid 327: its threads, waits and chain in rounds 14 to 21, and the frames while it used CPU (372 to 492 s) against after it stopped (523 to 583 s). The report prints every record of the wrapper pids found in the log, with frames resolved against `migrationpluginwrapper`.
+- Which plugin it runs and what it waits on last: only a frame or a chain that names it can say; a wrapper record without either leaves it open.
+- Crash records for each wrapper pid (the earlier fixed `[127]` search is gone; every wrapper pid is searched).
+- The static `dataMigratorDidComplete` lookup now prints why it fails: whether the backboardd binary is under `SYS`, whether `xcrun` and `llvm-objdump` exist, how many metadata lines and name matches there are, and a disassembly around the earlier call site `0x100022a48` when the metadata has no entry.
+- `ROUNDS` (default `last:8`, or `14:21`) picks the rounds; `--pids NAME` lists a name's pids; `--rounds` takes `--match` and `--addresses`.
+
 ### Is the sync reply the same thing as the held completion block
 
 Two readings:

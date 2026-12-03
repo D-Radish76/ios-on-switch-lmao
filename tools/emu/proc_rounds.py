@@ -302,9 +302,26 @@ def follow(text: str, needle: str, process: str = 'SpringBoard') -> list[str]:
     return [f'{at:7.1f} s  {text_}' for at, _, text_ in sorted(events)]
 
 
-def rounds_report(text: str, first: int, last: int) -> str:
-    """Every record of rounds first to last, as written."""
-    return '\n'.join(record for number, record in records(text) if first <= number <= last)
+def round_range(text: str, spec: str) -> tuple[int, int]:
+    """FIRST:LAST, FIRST (one round), FIRST: (to the end) or last:N (the last N rounds that exist)."""
+    numbers = sorted(round_times(text))
+    low, _, high = spec.partition(':')
+    if low == 'last':
+        count = int(high)
+        return (numbers[-count] if len(numbers) >= count else (numbers[0] if numbers else 0)), (numbers[-1] if numbers else 0)
+    return int(low), (int(high) if high else (numbers[-1] if numbers and ':' in spec else int(low)))
+
+
+def rounds_report(text: str, first: int, last: int, match: str | None = None) -> str:
+    """Every record of rounds first to last, as written; with `match`, only the records that contain it."""
+    return '\n'.join(
+        record for number, record in records(text) if first <= number <= last and (match is None or match in record)
+    )
+
+
+def pids_of(text: str, name: str) -> list[int]:
+    """Process ids, in the order first reported, of the processes whose name starts with `name`."""
+    return [pid for (who, pid) in cpu_by_round(text) if who.startswith(name)]
 
 
 def report(text: str) -> str:
@@ -326,16 +343,19 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('log', type=Path)
     parser.add_argument('thread', nargs='?', help='a thread id such as 0x338: its lines by round')
-    parser.add_argument('--rounds', help='FIRST:LAST: every record of those rounds')
+    parser.add_argument('--rounds', help='FIRST:LAST, FIRST: or last:N: every record of those rounds (with --match, only those that contain it)')
     parser.add_argument('--records', help='every record that starts with this text, in full: SwitchCrash, "SwitchStall: SpringBoard"')
     parser.add_argument('--match', help='with --records: only records that contain this text, such as [127]')
+    parser.add_argument('--pids', help='NAME: the process ids of the processes whose name starts with it, in the order first reported')
     parser.add_argument('--threads', help='NAME: the thread ids of that process worth looking at (longest waits, most CPU)')
     parser.add_argument('--addresses', action='store_true', help='print only the whole addresses of the records chosen, once each')
     parser.add_argument('--follow', help='a frame such as main+0x81e90: which threads hold it by round, with SpringBoard\'s waits')
     parser.add_argument('--since', type=float, help='with --records: SwitchStall records that began at or after this uptime')
     args = parser.parse_args()
     log = args.log.read_text(errors='replace')
-    if args.threads:
+    if args.pids:
+        print(' '.join(map(str, pids_of(log, args.pids))))
+    elif args.threads:
         print(','.join(interesting_threads(log, args.threads)))
     elif args.follow:
         print('\n'.join(follow(log, args.follow)))
@@ -343,8 +363,8 @@ if __name__ == '__main__':
         found = tagged(log, args.records, args.match, args.since)
         print('\n'.join(addresses(found)) if args.addresses else f'{len(found)} records\n' + '\n'.join(found))
     elif args.rounds:
-        low, _, high = args.rounds.partition(':')
-        print(rounds_report(log, int(low), int(high or low)))
+        chosen = rounds_report(log, *round_range(log, args.rounds), args.match)
+        print('\n'.join(addresses(chosen.split('\n'))) if args.addresses else chosen)
     elif args.thread:
         if args.addresses:
             print('\n'.join(dict.fromkeys(a for row in thread_timeline(log, args.thread) for a in row['frames'])))  # type: ignore[union-attr]

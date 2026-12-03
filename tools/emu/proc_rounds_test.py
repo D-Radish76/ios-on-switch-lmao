@@ -236,6 +236,35 @@ class InterestingThreadsTest(unittest.TestCase):
         self.assertEqual(proc_rounds.interesting_threads(text, 'nothing'), [])
 
 
+class RoundSelectionTest(unittest.TestCase):
+    TEXT = ''.join(
+        HEAD.format(n=n, t=f'{n * 10}.0') + f'SwitchProc: com.apple.migrat[{pid}] cpu {n} ms (+1 ms in 10.0 s), 1 threads: x;'
+        for n, pid in [(1, 120), (2, 120), (3, 287), (4, 327), (5, 327)]
+    )
+
+    def test_a_range_is_first_last_open_or_the_last_n(self):
+        self.assertEqual(proc_rounds.round_range(self.TEXT, '2:4'), (2, 4))
+        self.assertEqual(proc_rounds.round_range(self.TEXT, '3'), (3, 3))
+        self.assertEqual(proc_rounds.round_range(self.TEXT, '3:'), (3, 5))
+        self.assertEqual(proc_rounds.round_range(self.TEXT, 'last:2'), (4, 5))
+        self.assertEqual(proc_rounds.round_range(self.TEXT, 'last:50'), (1, 5))
+
+    def test_the_records_of_one_pid_in_a_range(self):
+        out = proc_rounds.rounds_report(self.TEXT, 3, 5, '[327]')
+        self.assertEqual(out.count('[327]'), 2)
+        self.assertNotIn('[287]', out)
+        self.assertNotIn('round', out)
+
+    def test_the_whole_addresses_of_a_range(self):
+        text = HEAD.format(n=1, t='1.0') + 'SwitchProc: a[7] thread 0x1 - running cpu 1 ms, pri 1: dsc 0x1, frames main+0x2 dsc 0x3 [cut]'
+        out = proc_rounds.rounds_report(text, 1, 1, '[7]')
+        self.assertEqual(proc_rounds.addresses(out.split('\n')), ['dsc 0x1', 'main+0x2'])
+
+    def test_pids_of_a_name_in_first_seen_order(self):
+        self.assertEqual(proc_rounds.pids_of(self.TEXT, 'com.apple.migrat'), [120, 287, 327])
+        self.assertEqual(proc_rounds.pids_of(self.TEXT, 'lsd'), [])
+
+
 class TablesTest(unittest.TestCase):
     def test_cpu_by_round_per_process(self):
         table = proc_rounds.cpu_by_round(TWICE)
