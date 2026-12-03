@@ -208,6 +208,93 @@ TEST_F(Proc, UserFramesGoOnTheLineOnlyWhenTheWholeTextFits)
     EXPECT_EQ(xnu_proc_place_frames(880, 200, kMax), 2);             // 911 characters: the cut lines seen
 }
 
+TEST_F(Proc, TheWatchedFamilyIsLocationdAndTheOthersAreTheMigrationChain)
+{
+    const xnu_proc_watch watch = xnu_proc_watch_get();
+    EXPECT_EQ(watch.family, xnu_proc_family("locationd"));
+    EXPECT_EQ(watch.family + 1, lim.names);
+    EXPECT_EQ(watch.from_ns, 350ull * 1000000000ull);
+}
+
+TEST_F(Proc, TheWatchedFamilyIsReadOnceEarlyAndThenFromThreeHundredFiftySeconds)
+{
+    const xnu_proc_watch watch = xnu_proc_watch_get();
+    const uint64_t s = 1000000000ull;
+    EXPECT_TRUE(xnu_proc_eligible(watch.family, 0, 1 * s));         // first sight, right after boot start
+    EXPECT_TRUE(xnu_proc_eligible(watch.family, 0, 200 * s));       // first sight late: still read
+    EXPECT_FALSE(xnu_proc_eligible(watch.family, 1, 15 * s));       // already read, too early
+    EXPECT_FALSE(xnu_proc_eligible(watch.family, 7, 349 * s + 999999999ull));
+    EXPECT_TRUE(xnu_proc_eligible(watch.family, 7, 350 * s));       // from 350 s on, every round
+    EXPECT_TRUE(xnu_proc_eligible(watch.family, 7, 583 * s));
+    for (unsigned family = 0; family < lim.names; family++) {
+        if (family != watch.family) {
+            EXPECT_TRUE(xnu_proc_eligible(family, 9, 15 * s)) << family;  // the chain is always looked at
+        }
+    }
+}
+
+TEST_F(Proc, TheWatchedProcessAddsItsLinesAndTheChainKeepsItsShare)
+{
+    const xnu_proc_watch watch = xnu_proc_watch_get();
+    EXPECT_EQ(xnu_proc_round_lines(false), lim.lines_round);
+    EXPECT_EQ(xnu_proc_round_lines(true), lim.lines_round + watch.lines);
+    // what the chain gets does not depend on the watched process: six places (five names and one more of the many)
+    // had 7 lines each before it, and still do
+    EXPECT_EQ(xnu_proc_share(6), 7u);
+    EXPECT_EQ(xnu_proc_thread_quota(5), 5u);
+    // the watched process's whole turn fits in the lines it adds: header, thread lines, frame lines and the note
+    const unsigned quota = xnu_proc_quota_in(watch.lines);
+    const unsigned cap = xnu_proc_extras_in(watch.lines, quota);
+    EXPECT_GE(quota, 3u);
+    EXPECT_GE(cap, std::min(quota, lim.more_frames) + 1);
+    const unsigned wanted = quota + std::min(quota, lim.more_frames);
+    const unsigned written = xnu_proc_extras_written(wanted, cap);
+    const unsigned note = written < wanted && cap > 0 ? 1u : 0u;
+    EXPECT_LE(1 + quota + written + note, watch.lines);
+}
+
+TEST_F(Proc, SixChainProcessesAndTheWatchedOneAllFitTheRoundsPlaces)
+{
+    // five names, two more wrappers, and locationd: locationd has its place, and the places go to the older first
+    std::vector<int> pid = {50, 60, 70, 80, 90, 71, 72, 63};
+    std::vector<unsigned> name = {0, 1, 2, 3, 4, 2, 2, 5};
+    std::vector<uint64_t> last = {9, 9, 9, 9, 9, 9, 3, 0};
+    unsigned picks[8];
+    const unsigned n = xnu_proc_select(pid.data(), name.data(), last.data(), 8, picks, lim.tasks);
+    ASSERT_EQ(n, 7u);
+    std::set<unsigned> chosen;
+    for (unsigned i = 0; i < n; i++) {
+        chosen.insert(picks[i]);
+    }
+    EXPECT_EQ(chosen.count(7), 1u);  // locationd
+    EXPECT_EQ(chosen.count(6), 1u);  // the wrapper not reported for longest
+    EXPECT_EQ(chosen.count(5), 0u);
+    unsigned chain = 0;
+    for (unsigned i = 0; i < n; i++) {
+        chain += name[picks[i]] != 5;
+    }
+    EXPECT_EQ(chain, 6u);
+}
+
+TEST_F(Proc, TheWatchedProcessKeepsALateRoundInsideTheBudgetThatIsLeft)
+{
+    // After 350 s every round may write the round's lines and the watched process's: with the 240 lines kept for
+    // the rounds after the twelfth, a worst case round of 56 still fits in 4 late rounds, and the total never passes.
+    const xnu_proc_watch watch = xnu_proc_watch_get();
+    const unsigned worst = xnu_proc_round_lines(true);
+    EXPECT_EQ(worst, lim.lines_round + watch.lines);
+    unsigned used = 0, late_rounds = 0;
+    xnu_proc_budget_reset();
+    for (unsigned round = 1; round <= 30; round++) {
+        const unsigned got = xnu_proc_budget_take(round, worst);
+        used += got;
+        late_rounds += round > lim.early_rounds && got == worst;
+        EXPECT_LE(used, lim.lines_total);
+    }
+    EXPECT_EQ(used, lim.lines_total);
+    EXPECT_GE(late_rounds, 4u);
+}
+
 TEST_F(Proc, SelectGivesEveryNamePresentAPlaceFirst)
 {
     // Eight lsd and two of the others: with room for four, one of each name is in.
@@ -419,6 +506,7 @@ TEST(ProcNames, FullNamesAndTheirShortForms)
     EXPECT_EQ(xnu_proc_family("lsd"), 3u);
     EXPECT_EQ(xnu_proc_family("installcoordinationd"), 4u);
     EXPECT_EQ(xnu_proc_family("installcoordinat"), 4u);  // seen: installcoordinat[297]
+    EXPECT_EQ(xnu_proc_family("locationd"), 5u);         // seen: locationd[63]
 }
 
 TEST(ProcNames, NoLookAlikeIsTaken)
@@ -437,6 +525,10 @@ TEST(ProcNames, NoLookAlikeIsTaken)
                                   "com.apple.mobile",
                                   "installcoordinax",
                                   "installd",
+                                  "locationd2",
+                                  "locationpushd",
+                                  "location",
+                                  "Locationd",
                                   "com.apple.datamigratorx", // longer than 16: whole names must be equal
                                   "SpringBoard",
                                   "migrationpluginwrapperx"};
@@ -462,6 +554,27 @@ TEST(ProcSource, EveryReferenceTakenIsDropped)
     EXPECT_EQ(count("thread_deallocate("), 2u);  // a thread that is going away, then each one at the end of its process
     EXPECT_EQ(count("switch_stall_release("), 1u);
     EXPECT_EQ(count("switch_stall_take("), 1u);
+}
+
+TEST(ProcSource, ARoundTakesNoReferenceToAProcessItWillNotLookAt)
+{
+    const std::string source = switch_ios::test::SourceText("../switch/diag/proc.c");
+    const std::string candidates = switch_ios::test::Body(source, "static unsigned int proc_candidates(");
+    const size_t eligible = candidates.find("switch_proc_eligible(name, last_round, now_ns)");
+    EXPECT_NE(eligible, std::string::npos);
+    EXPECT_LT(eligible, candidates.find("task_reference("));
+    EXPECT_NE(candidates.find("continue;", eligible), std::string::npos);
+}
+
+TEST(ProcSource, TheWatchedProcessHasItsOwnQuotaAndTheChainIsCountedWithoutIt)
+{
+    const std::string source = switch_ios::test::SourceText("../switch/diag/proc.c");
+    const std::string report = switch_ios::test::Body(source, "void switch_proc_report(__unused");
+    EXPECT_NE(report.find("round_left = switch_proc_round_lines(watched)"), std::string::npos);
+    EXPECT_NE(report.find("quota = switch_proc_thread_quota(chain)"), std::string::npos);
+    EXPECT_NE(report.find("switch_proc_quota_in(SWITCH_PROC_WATCH_LINES)"), std::string::npos);
+    EXPECT_NE(report.find("switch_proc_extra_cap(chain, quota)"), std::string::npos);
+    EXPECT_EQ(report.find("switch_proc_thread_quota(npicks)"), std::string::npos);
 }
 
 TEST(ProcSource, ThreadLinesComeBeforeTheExtraLinesOfTheirProcess)

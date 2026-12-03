@@ -1204,7 +1204,7 @@ How to read `0x224`: a thread that is running on a core has no saved user regist
 
 Nothing below was run here.
 
-1. Host tests, cache off: `bazel test //kernel/tests:xnu_proc_test //kernel/tests:xnu_stall_test //tools/emu:proc_rounds_test //tools/emu:gui_test --cache_test_results=no`. Expect `xnu_proc_test` 32, `xnu_stall_test` 24 (the `data` fix is in), `proc_rounds_test` 33.
+1. Host tests, cache off: `bazel test //kernel/tests:xnu_proc_test //kernel/tests:xnu_stall_test //tools/emu:proc_rounds_test //tools/emu:gui_test --cache_test_results=no`. Expect `xnu_proc_test` 39, `xnu_stall_test` 24 (the `data` fix is in), `proc_rounds_test` 44.
 2. Kernel and run in one command (the check builds what changed): `bazel run //tools/emu:check -- --kind=ios17 --board=erista --until gui --hold 600 --timeout 7200 --bootargs "switch-no-gpu"`. About 2.6 wall seconds per guest second: 27 minutes in the earlier 600 s run.
 3. `tools/emu/proc_wait_report.sh out/emu/<new run> 0x338,0x224 lsd 190`, the thread ids to be taken from the new run's round lines (they change from run to run; the report's `rounds:` table and the SwitchProc thread lines name them).
 4. What the 600 s hold can show that 240 s could not: whether the migration's chain keeps moving after 222 s or stops at a wait; whether SpringBoard's second wait ends, and with what; whether System Boot Complete comes; whether pids keep changing (`new` and `gone` in the table). SwitchProc stops a minute after Boot Complete. Its heartbeat limit is now 24 (about 720 s), and the line budget keeps 240 of the 600 lines for rounds after the twelfth, so a busy early phase cannot use up the late rounds (see the next section).
@@ -1276,7 +1276,7 @@ Open questions and what answers them, all from the saved run with `tools/emu/hol
 - The disassembly names a Mach service: look that service up in the launchd plists on the volume and in the log. If no plist registers it, the missing job is the first finding. If one does and the process never appears, look at how launchd starts it here. If it appears and has no CPU and no chain, it holds the reply or is itself waiting; read its threads.
 - The service is not locationd: drop locationd from the plan.
 - locationd appears with a crash or pid changes: read its crash group first.
-- Nothing in the log names locationd at all: SwitchProc does not watch it, and SwitchStall chains only name processes they reach. Adding a family is a small change (alias, `SWITCH_PROC_NAMES` 6, tests) but only for a confirmed destination.
+- Nothing in the log names locationd at all: SwitchProc did not watch it (it does since the section "locationd in SwitchProc"), and SwitchStall chains only name processes they reach. Adding a family is a small change (alias, `SWITCH_PROC_NAMES` 6, tests) but only for a confirmed destination.
 
 **Emulator and Erista differences.** The repo overlay has no Core Location, location or locationd entry, so nothing in our own tree changes its behaviour. No concrete fix is proposed: without the service, the responder and the failing step, any candidate would be a guess about hardware or state.
 
@@ -1306,7 +1306,30 @@ Open questions and what answers them, all from the saved run with `tools/emu/hol
 - Cost. A sixth name takes the round's 47 thread lines as 7 per process instead of 9 when all six are present: the thread quota falls from 5 to 3 for each. Only changed threads are printed, so the real cost is smaller, but backboardd, datamigrator and lsd would lose room at the same moment.
 - Proposal: a late family. locationd joins from 350 s of uptime (about the 12th round, where the late reserve of 240 lines starts), not before, so the early rounds stay as they were. It is picked as one of the places of the fair selection and, from then, the four processes already seen in a quiet state (no CPU and no thread change since their last report) give up their place to it first. The 600-line total and the 240 reserve are unchanged.
 - Code: one alias row (index 5), `SWITCH_PROC_NAMES` 6, a clock field for the family's first round, and tests: not selected before 350 s, selected after, does not displace a changed thread of another process, total still 600, a look-alike name is not matched. The version split is not needed: the names are the same on both builds.
-- Not written. It waits for the static result, because the Mach service may name another process (the three services could be served by one binary or more).
+- Written after the static result, see the next section (the design there differs: the watched process's lines are added to the round, not split from it).
+
+### locationd in SwitchProc (Mac 2026-12-04 00:42 JST static results; code and host tests here, unbuilt)
+
+**Measured on the Mac (static, `clmig-static.txt`).** locationd has these method candidates: `performMigrationWithReply:`, `performMigrationWithReplyBlock:`, `notifyMigrationPerformed`, `supportsMigrationSync`. The completion block at `0x1943c612c` was read, and CoreLocationMigrator returns 1 after `_CLInternalPerformMigration` returns. Not shown: that the call goes to locationd (the Mach service of the NSXPC connection), which of the three services it is, or why the reply does not come. locationd is a hypothesis to check, and the watch below is how.
+
+**What the code does** (`kernel/switch/diag/proc.[ch]`, DEVELOPMENT or DEBUG only, no change to any process, IPC, scheduler or sandbox):
+- `locationd` is family 5 (`SWITCH_PROC_NAMES` 6), the watched one (`SWITCH_PROC_WATCH_FAMILY`). It is read once in the first round that sees it, so there is a state from early in the boot, and again in every round from 350 s of uptime (`SWITCH_PROC_WATCH_FROM_NS`), which is when the wrapper's long wait began. Between the two it is not a candidate and costs no lines and no references. If its pid is forgotten by the pid table (32 entries) it counts as new and is read once more.
+- The other five families are always candidates. Their share of a round is computed without locationd (`tasks` counts the chain only): six places still get 7 lines each and five get 9, as before.
+- locationd's own turn adds `SWITCH_PROC_WATCH_LINES` (8) to the round (`switch_proc_round_lines(true)` is 56): a header, 4 thread lines, the second frame lines of 2 threads and the note, from the same code that reports the chain, so it gives CPU and its increment, each thread's state, wait and chain, and the user frames, a thread printed again only when it changed.
+- The places per round are 7 (`SWITCH_PROC_TASKS`): the six of the chain (five names and one more of the many) and locationd.
+- The 600 line total and the 240 lines kept for the rounds after the twelfth are unchanged and still checked: a test fills the budget with 56-line rounds and shows the total holds and at least 4 late rounds are whole.
+
+**Host tests here.** `xnu_proc_test` 39 by hand (32 before, plus: the family and its look-alikes, first read and 350 s, round lines and the chain's share, selection with seven places, the late budget, and the two source checks that a round takes no reference to a process it will not look at and that locationd has its own quota). 12 mutants of the new code, each one killed. `proc_rounds_test` 44.
+
+**Hold 600 and the report.** `tools/emu/hold600.sh` runs, in order: the four host tests with the cache off, the kernel build and the 600 s hold (`bazel run //tools/emu:check`), and `proc_wait_report.sh` on the new run. The report now also prints, for locationd, `--rounds-of locationd`, `--mentions locationd`, its records, and the number of SwitchProc lines in all.
+
+**What to look for in the new run (decision conditions).**
+- `--rounds-of locationd`: one early round and then rounds from 350 s. No early round: the first sight failed or the name did not match (compare the name the kernel shows). Rounds before 350 s other than the first: the eligibility is wrong.
+- locationd threads at 372 s to 583 s: if one is blocked with a chain that ends in a process, that process is the lead. If its threads are idle in a run loop with no chain and the wrapper `0xc6c` is still blocked, the reply is not pending in a thread of locationd that the kernel can show; then the question is whether locationd has the request at all, which this watch cannot say.
+- If locationd shows CPU or a chain into the wrapper or lsd, read the chain first.
+- The SwitchProc line count stays at or under 600, and the chain's records (backboardd `main+0x81e90`, datamigrator, wrapper, lsd, installcoordinationd) are still present in the late rounds.
+
+**Version split.** The names are the same on both builds and nothing in the change reads xnu-10063 or xnu-12377 data, so no per-build table is touched. The 27 kernel was not built.
 
 ### Is the sync reply the same thing as the held completion block
 

@@ -62,6 +62,12 @@ ROUNDS=${ROUNDS:-last:8}
       $PR "$LOG" --rounds "$ROUNDS" --match "[$pid]"
     done
   done
+  echo; echo "== locationd (watched): the rounds that read it (one early, then from 350 s), the pids, the records"
+  $PR "$LOG" --rounds-of locationd
+  $PR "$LOG" --mentions locationd
+  $PR "$LOG" --records 'SwitchProc: ' --match 'locationd['
+  echo "-- SwitchProc lines written in all (the total is 600, of which 240 are kept for the rounds after the twelfth)"
+  $PR "$LOG" --records 'SwitchProc: ' | head -1
   echo; echo "== every SwitchProc record that names installcoordinat (file order is round order)"
   $PR "$LOG" --records 'SwitchProc: ' --match installcoordinat
   echo; echo "== SwitchCrash: one group per crash (the pc, lr, register and frame lines have no pid; they follow their header)"

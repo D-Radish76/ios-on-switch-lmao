@@ -302,6 +302,22 @@ class CrashGroupsTest(unittest.TestCase):
         self.assertEqual(len(proc_rounds.crash_groups(text)), 4)
 
 
+class RoundsWithTest(unittest.TestCase):
+    def test_the_rounds_a_watched_process_was_read_in(self):
+        text = ''.join(
+            [
+                HEAD.format(n=1, t='15.3'),
+                'SwitchProc: locationd[63] cpu 5 ms (first look), 3 threads: x;',
+                HEAD.format(n=2, t='45.3'),
+                'SwitchProc: backboardd[58] cpu 5 ms (first look), 3 threads: x;',
+                HEAD.format(n=13, t='372.6'),
+                'SwitchProc: locationd[63] thread 0x1 - blocked 1.0 s, cpu 1 ms, pri 1: x',
+            ]
+        )
+        self.assertEqual(proc_rounds.rounds_with(text, 'locationd'), ['round 1 at 15.3 s', 'round 13 at 372.6 s'])
+        self.assertEqual(proc_rounds.rounds_with(text, 'lsd'), [])
+
+
 class MentionsTest(unittest.TestCase):
     def test_which_pids_of_a_name_appear_in_what(self):
         text = (

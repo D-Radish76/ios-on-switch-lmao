@@ -35,6 +35,18 @@ unsigned xnu_proc_extra_cap(unsigned tasks, unsigned quota);
 unsigned xnu_proc_extras_written(unsigned wanted, unsigned cap);
 int xnu_proc_place_frames(unsigned long main_len, unsigned long frames_len, unsigned long line_max);
 
+// The watched family (locationd): looked at once when first seen, then from watch_from_ns of uptime. The round's lines
+// with and without it, and what a process gets out of a share of `share` lines.
+struct xnu_proc_watch {
+    unsigned family, lines;
+    uint64_t from_ns;
+};
+struct xnu_proc_watch xnu_proc_watch_get(void);
+bool xnu_proc_eligible(unsigned family, uint64_t last_round, uint64_t now_ns);
+unsigned xnu_proc_round_lines(bool watched);
+unsigned xnu_proc_quota_in(unsigned share);
+unsigned xnu_proc_extras_in(unsigned share, unsigned quota);
+
 // Which processes: candidate i has pid[i], name[i], last[i]; returns how many are picked, indexes in picks.
 unsigned xnu_proc_select(const int *pid, const unsigned *name, const uint64_t *last, unsigned n, unsigned *picks,
                          unsigned max);
@@ -57,7 +69,8 @@ bool xnu_proc_should_print(uint64_t tid, uint64_t fingerprint, uint64_t cpu_ns, 
 void xnu_proc_pick(const struct xnu_proc_thread *t, unsigned n, uint64_t now_ns, unsigned quota,
                    struct xnu_proc_picked *out);
 
-// The family of a process name: 0 backboardd, 1 datamigrator, 2 migrationpluginwrapper, 3 lsd, 4 none.
+// The family of a process name: 0 backboardd, 1 datamigrator, 2 migrationpluginwrapper, 3 lsd, 4 installcoordinationd,
+// 5 locationd, names (6) none.
 unsigned xnu_proc_family(const char *name);
 
 // CPU between rounds, by pid.

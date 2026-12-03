@@ -158,3 +158,28 @@ int xnu_proc_place_frames(unsigned long main_len, unsigned long frames_len, unsi
 {
     return (int)switch_proc_place_frames(main_len, frames_len, line_max);
 }
+
+struct xnu_proc_watch xnu_proc_watch_get(void)
+{
+    return (struct xnu_proc_watch){SWITCH_PROC_WATCH_FAMILY, SWITCH_PROC_WATCH_LINES, SWITCH_PROC_WATCH_FROM_NS};
+}
+
+bool xnu_proc_eligible(unsigned family, uint64_t last_round, uint64_t now_ns)
+{
+    return switch_proc_eligible(family, last_round, now_ns);
+}
+
+unsigned xnu_proc_round_lines(bool watched)
+{
+    return switch_proc_round_lines(watched);
+}
+
+unsigned xnu_proc_quota_in(unsigned share)
+{
+    return switch_proc_quota_in(share);
+}
+
+unsigned xnu_proc_extras_in(unsigned share, unsigned quota)
+{
+    return switch_proc_extras_in(share, quota);
+}

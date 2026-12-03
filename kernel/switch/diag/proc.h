@@ -12,14 +12,17 @@
 #include <stdint.h>
 #include <string.h>
 
-#define SWITCH_PROC_NAMES            5u  /* backboardd, datamigrator, migrationpluginwrapper, lsd, installcoordinationd */
+#define SWITCH_PROC_NAMES            6u  /* backboardd, datamigrator, migrationpluginwrapper, lsd, installcoordinationd, locationd */
 #define SWITCH_PROC_COMM             16u /* MAXCOMLEN: the longest name a process has when it set none (p_comm) */
 #define SWITCH_PROC_CANDIDATES       32u /* matching processes looked at in one round */
-#define SWITCH_PROC_TASKS            6u  /* processes reported in one round */
+#define SWITCH_PROC_TASKS            7u  /* processes reported in one round: up to six of the migration names and the watched one */
 #define SWITCH_PROC_THREADS          64u /* threads of one process looked at */
 #define SWITCH_PROC_THREAD_LINES     6u  /* thread lines for one process, at most */
 #define SWITCH_PROC_MORE_FRAMES      2u  /* threads per process that get a second line of frames */
 #define SWITCH_PROC_LINES_ROUND      48u
+#define SWITCH_PROC_WATCH_FAMILY     5u  /* locationd: the process watched, not one of the migration chain */
+#define SWITCH_PROC_WATCH_LINES      8u  /* lines a round adds for it, so the chain's processes keep their share */
+#define SWITCH_PROC_WATCH_FROM_NS    350000000000ull
 #define SWITCH_PROC_LINES_TOTAL      600u
 #define SWITCH_PROC_LINES_LATE       240u /* kept for the rounds after the first SWITCH_PROC_EARLY_ROUNDS */
 #define SWITCH_PROC_EARLY_ROUNDS     12u
@@ -39,7 +42,7 @@
  * characters (com.apple.datami for com.apple.datamigrator), and that is all the kernel can read from a task. So a
  * name read at that length matches an alias that starts with it; a shorter one must be the whole alias. An alias is
  * a family: 0 backboardd, 1 datamigrator, 2 migrationpluginwrapper, 3 lsd, 4 installcoordinationd (seen as
- * installcoordinat). Another binary with the same first 16
+ * installcoordinat), 5 locationd. Another binary with the same first 16
  * characters would be taken for it; the process line prints the name as the kernel has it.
  */
 struct switch_proc_alias {
@@ -55,6 +58,7 @@ static const struct switch_proc_alias switch_proc_aliases[] = {
     {"com.apple.migrationpluginwrapper", 2},
     {"lsd", 3},
     {"installcoordinationd", 4},
+    {"locationd", 5},
 };
 
 /* The family of a process name, SWITCH_PROC_NAMES when it is not one. */
@@ -71,6 +75,16 @@ static inline unsigned int switch_proc_family(const char *name)
         }
     }
     return SWITCH_PROC_NAMES;
+}
+
+/*
+ * The watched family is looked at once when it is first seen, to have its state from early in the boot, then again
+ * only from SWITCH_PROC_WATCH_FROM_NS of uptime, when the wait it is watched for is long. Every other family is
+ * always looked at. `last_round` is the round the pid was last reported in, 0 for never.
+ */
+static inline bool switch_proc_eligible(unsigned int family, uint64_t last_round, uint64_t now_ns)
+{
+    return family != SWITCH_PROC_WATCH_FAMILY || last_round == 0 || now_ns >= SWITCH_PROC_WATCH_FROM_NS;
 }
 
 /* Rounds: an event (a stall of SpringBoard's main thread began or ended) or a slow heartbeat, never closer than the gap. */
@@ -170,9 +184,8 @@ static inline unsigned int switch_proc_share(unsigned int tasks)
     return tasks == 0 || tasks >= SWITCH_PROC_LINES_ROUND ? 0 : (SWITCH_PROC_LINES_ROUND - 1) / tasks;
 }
 
-static inline unsigned int switch_proc_thread_quota(unsigned int tasks)
+static inline unsigned int switch_proc_quota_in(unsigned int share)
 {
-    const unsigned int share = switch_proc_share(tasks);
     unsigned int quota;
 
     for (quota = SWITCH_PROC_THREAD_LINES; quota > 0; quota--) {
@@ -185,12 +198,27 @@ static inline unsigned int switch_proc_thread_quota(unsigned int tasks)
     return quota;
 }
 
+/* `tasks` counts the processes of the migration chain; the watched one has lines of its own. */
+static inline unsigned int switch_proc_thread_quota(unsigned int tasks)
+{
+    return switch_proc_quota_in(switch_proc_share(tasks));
+}
+
 /* Lines a process may write beyond its header and thread lines, the note included. */
+static inline unsigned int switch_proc_extras_in(unsigned int share, unsigned int quota)
+{
+    return share > 1 + quota ? share - 1 - quota : 0;
+}
+
 static inline unsigned int switch_proc_extra_cap(unsigned int tasks, unsigned int quota)
 {
-    const unsigned int share = switch_proc_share(tasks);
+    return switch_proc_extras_in(switch_proc_share(tasks), quota);
+}
 
-    return share > 1 + quota ? share - 1 - quota : 0;
+/* A round's lines: the round line and the migration chain's processes share SWITCH_PROC_LINES_ROUND; the watched one adds its own. */
+static inline unsigned int switch_proc_round_lines(bool watched)
+{
+    return SWITCH_PROC_LINES_ROUND + (watched ? SWITCH_PROC_WATCH_LINES : 0);
 }
 
 /* How many of `wanted` extra lines are written: all that fit, else one less than the cap, the note taking the last line. */

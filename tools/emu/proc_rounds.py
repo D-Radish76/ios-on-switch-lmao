@@ -242,6 +242,14 @@ def interesting_threads(text: str, name: str, few: int = 3) -> list[str]:
     return list(dict.fromkeys(top(longest) + top(busiest)))
 
 
+def rounds_with(text: str, name: str) -> list[str]:
+    """The rounds that have a record of a process whose name contains `name`, with their uptime, as the watched
+    process shows them: one early round and then the rounds from 350 s."""
+    times = round_times(text)
+    found = sorted({number for number, record in records(text) if re.search(rf'{re.escape(name)}\S*\[\d+\]', record)})
+    return [f'round {n} at {times[n][0]:.1f} s' if n in times else f'round {n}' for n in found]
+
+
 def addresses(found: list[str]) -> list[str]:
     """The whole addresses of these records, each once, in the order they first appear."""
     out: dict[str, None] = {}
@@ -390,6 +398,7 @@ if __name__ == '__main__':
     parser.add_argument('--match', help='with --records: only records that contain this text, such as [127]')
     parser.add_argument('--crashes', nargs='?', const='', metavar='NAME', help='every crash whose header has NAME (all when empty) with the records that follow it; with --addresses, the addresses of those')
     parser.add_argument('--mentions', help='NAME: which pids of NAME appear in any record, and in how many')
+    parser.add_argument('--rounds-of', dest='rounds_of', help='NAME: the rounds that have a record of a process called NAME, with their uptime')
     parser.add_argument('--pids', help='NAME: the process ids of the processes whose name starts with it, in the order first reported')
     parser.add_argument('--threads', help='NAME: the thread ids of that process worth looking at (longest waits, most CPU)')
     parser.add_argument('--addresses', action='store_true', help='print only the whole addresses of the records chosen, once each')
@@ -400,6 +409,8 @@ if __name__ == '__main__':
     if args.crashes is not None:
         shown = crash_report(log, args.crashes or None)
         print('\n'.join(addresses(shown)) if args.addresses else f'{len(shown)} crashes\n' + '\n'.join(shown))
+    elif args.rounds_of:
+        print('\n'.join(rounds_with(log, args.rounds_of)) or f'no round has a record of {args.rounds_of}')
     elif args.mentions:
         print('\n'.join(mentions(log, args.mentions)) or f'no record names {args.mentions}')
     elif args.pids:

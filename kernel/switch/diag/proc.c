@@ -2,7 +2,7 @@
 /*
  * SwitchProc (debug kernels): a bounded look at the processes SpringBoard's start waits on, which SwitchStall (the
  * main threads of SpringBoard and backboardd) does not see: every thread of backboardd, datamigrator,
- * migrationpluginwrapper, lsd and installcoordinationd. Each round writes, for up to SWITCH_PROC_TASKS of them, the CPU time the process used
+ * migrationpluginwrapper, lsd and installcoordinationd, and locationd as the watched one. Each round writes, for up to SWITCH_PROC_TASKS of them, the CPU time the process used
  * since its last round and the threads that are blocked, runnable or running, with the same wait, owner chain and user
  * frames (dsc <unslid> or main+<offset>) as a SwitchStall line (stall_snapshot.h). The decisions are in proc.h.
  *
@@ -144,7 +144,7 @@ static void proc_log(const struct stall_line *l, unsigned int *round_left)
     os_log(OS_LOG_DEFAULT, "SwitchProc: %s", l->text);
 }
 
-static unsigned int proc_candidates(struct proc_target *out, struct switch_proc_candidate *cand)
+static unsigned int proc_candidates(struct proc_target *out, struct switch_proc_candidate *cand, uint64_t now_ns)
 {
     unsigned int n = 0;
     task_t task;
@@ -157,13 +157,18 @@ static unsigned int proc_candidates(struct proc_target *out, struct switch_proc_
         if (name == SWITCH_PROC_NAMES) {
             continue;
         }
+        const int pid = task_pid(task);
+        const uint64_t last_round = switch_proc_last_round(&proc_pids, pid);
+
+        if (!switch_proc_eligible(name, last_round, now_ns)) {
+            continue;
+        }
         if (n == SWITCH_PROC_CANDIDATES) {
             break;
         }
         task_reference(task);
-        out[n] = (struct proc_target){.task = task, .pid = task_pid(task), .name = name};
-        cand[n] = (struct switch_proc_candidate){
-            .pid = out[n].pid, .name = name, .last_round = switch_proc_last_round(&proc_pids, out[n].pid)};
+        out[n] = (struct proc_target){.task = task, .pid = pid, .name = name};
+        cand[n] = (struct switch_proc_candidate){.pid = pid, .name = name, .last_round = last_round};
         n++;
     }
     lck_mtx_unlock(&tasks_threads_lock);
@@ -393,7 +398,8 @@ void switch_proc_report(__unused thread_call_param_t p0, __unused thread_call_pa
 {
     static struct proc_target targets[SWITCH_PROC_CANDIDATES];
     struct switch_proc_candidate cand[SWITCH_PROC_CANDIDATES];
-    unsigned int picks[SWITCH_PROC_TASKS], found, npicks, round_left = SWITCH_PROC_LINES_ROUND, quota;
+    unsigned int picks[SWITCH_PROC_TASKS], found, npicks, chain = 0, round_left, quota;
+    bool watched = false;
     bool picked[SWITCH_PROC_CANDIDATES] = {false};
     struct stall_line l = {.at = 0};
     enum switch_proc_why why;
@@ -403,11 +409,17 @@ void switch_proc_report(__unused thread_call_param_t p0, __unused thread_call_pa
     why = proc_why;
     simple_unlock(&proc_lock);
     proc_round++;
-    found = proc_candidates(targets, cand);
+    found = proc_candidates(targets, cand, now_ns);
     npicks = switch_proc_select(cand, found, picks, SWITCH_PROC_TASKS);
     for (unsigned int i = 0; i < npicks; i++) {
         picked[picks[i]] = true;
+        if (cand[picks[i]].name == SWITCH_PROC_WATCH_FAMILY) {
+            watched = true;
+        } else {
+            chain++;
+        }
     }
+    round_left = switch_proc_round_lines(watched);
     for (unsigned int i = 0; i < found; i++) {
         if (!picked[i]) {
             task_deallocate(targets[i].task);
@@ -417,11 +429,17 @@ void switch_proc_report(__unused thread_call_param_t p0, __unused thread_call_pa
                      now_ns / 100000000ull % 10, why == SWITCH_PROC_EVENT ? "a SpringBoard stall began or ended" : "heartbeat",
                      npicks, found);
     proc_log(&l, &round_left);
-    quota = switch_proc_thread_quota(npicks);
+    quota = switch_proc_thread_quota(chain);
     for (unsigned int i = 0; i < npicks; i++) {
         const struct proc_target *tg = &targets[picks[i]];
 
-        proc_report_task(tg, quota, switch_proc_extra_cap(npicks, quota), now_ns, &round_left);
+        if (tg->name == SWITCH_PROC_WATCH_FAMILY) {
+            const unsigned int own = switch_proc_quota_in(SWITCH_PROC_WATCH_LINES);
+
+            proc_report_task(tg, own, switch_proc_extras_in(SWITCH_PROC_WATCH_LINES, own), now_ns, &round_left);
+        } else {
+            proc_report_task(tg, quota, switch_proc_extra_cap(chain, quota), now_ns, &round_left);
+        }
         task_deallocate(tg->task);
     }
     if (switch_proc_budget_notice(&proc_budget)) {
