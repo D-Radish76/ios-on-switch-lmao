@@ -69,6 +69,18 @@ const char *xnu_stall_receiver_name(int kind);
 unsigned xnu_stall_most(const uint64_t *tids, const uint64_t *cpus, unsigned n, bool complete, const uint64_t *now_tids,
                         const uint64_t *now_cpus, unsigned now_n, unsigned k, uint64_t *top_tids, uint64_t *top_gains);
 
+// A line buffer of `size` bytes: put `text` (what snprintf would write) after `at` bytes. Returns the new text length.
+// `*cut` is set when the mark replaced the end.
+unsigned xnu_stall_clip(char *buf, unsigned size, unsigned at, const char *text, bool *cut);
+// The same for a snprintf that returned `wrote` (a negative value is an encoding error).
+unsigned xnu_stall_clip_wrote(char *buf, unsigned size, unsigned at, int wrote);
+
+// A line buffer of `size` bytes: put `text` (what snprintf would write) after `at` bytes. Returns the new text length;
+// `*cut` is set when the mark replaced the end.
+unsigned xnu_stall_clip(char *buf, unsigned size, unsigned at, const char *text, bool *cut);
+// The same for a snprintf that returned `wrote` (a negative value is an encoding error).
+unsigned xnu_stall_clip_wrote(char *buf, unsigned size, unsigned at, int wrote);
+
 #ifdef __cplusplus
 }
 #endif

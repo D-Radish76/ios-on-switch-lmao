@@ -52,8 +52,6 @@ void switch_proc_report(thread_call_param_t p0, thread_call_param_t p1);
 
 _Static_assert(SWITCH_PROC_HINT_PARKED == kThreadWaitParkedWorkQueue, "proc.h's hint is block_hint.h's");
 
-static const char *const proc_names[SWITCH_PROC_NAMES] = {"backboardd", "datamigrator", "migrationpluginwrapper", "lsd"};
-
 static SIMPLE_LOCK_DECLARE(proc_lock, 0);
 static thread_call_t proc_call;
 static struct switch_proc_clock proc_clock; /* proc_lock */
@@ -79,18 +77,13 @@ struct proc_thread {
 
 static unsigned int proc_name_index(task_t task)
 {
-    char name[32];
+    char name[2 * SWITCH_PROC_COMM + 1]; /* p_name when set (32), else p_comm (16) */
 
     if (get_bsdtask_info(task) == NULL) {
         return SWITCH_PROC_NAMES;
     }
     switch_task_name(task, name, sizeof(name));
-    for (unsigned int i = 0; i < SWITCH_PROC_NAMES; i++) {
-        if (strcmp(name, proc_names[i]) == 0) {
-            return i;
-        }
-    }
-    return SWITCH_PROC_NAMES;
+    return switch_proc_family(name);
 }
 
 static uint64_t proc_uptime_ns(uint64_t abs)

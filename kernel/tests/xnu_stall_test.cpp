@@ -451,3 +451,44 @@ TEST(XnuStall, AReceiveRightIsNamedByWhereThePortSaysItIs)
     EXPECT_STREQ(xnu_stall_receiver_name(7), "its receive right is in no state the port names");
     EXPECT_STREQ(xnu_stall_receiver_name(0), "its receive right is held by a task");
 }
+
+// A line that does not fit ends in the mark, and nothing after it is written; one that fits is not touched.
+TEST(XnuStall, ClipMarksACutLine)
+{
+    char buf[32];
+    bool cut = false;
+    unsigned at = xnu_stall_clip(buf, sizeof(buf), 0, "short", &cut);
+    EXPECT_FALSE(cut);
+    EXPECT_EQ(at, 5u);
+    EXPECT_STREQ(buf, "short");
+    at = xnu_stall_clip(buf, sizeof(buf), at, "0123456789012345678901234567890123456789", &cut);
+    EXPECT_TRUE(cut);
+    EXPECT_EQ(at, sizeof(buf));
+    EXPECT_EQ(std::string(buf), std::string("short0123456789012345678901") .substr(0, 25) + " [cut]");
+}
+
+TEST(XnuStall, ClipFitsExactlyUpToTheLastCharacter)
+{
+    char buf[16];
+    bool cut = true;
+    const unsigned at = xnu_stall_clip(buf, sizeof(buf), 0, "123456789012345", &cut);  // 15 characters and the NUL
+    EXPECT_FALSE(cut);
+    EXPECT_EQ(at, 15u);
+    xnu_stall_clip(buf, sizeof(buf), 0, "1234567890123456", &cut);  // one more
+    EXPECT_TRUE(cut);
+    EXPECT_EQ(std::string(buf), std::string("123456789") + " [cut]");
+}
+
+TEST(XnuStall, ClipTreatsAFormattingErrorAsACutLine)
+{
+    char buf[16] = {};
+    EXPECT_EQ(xnu_stall_clip_wrote(buf, sizeof(buf), 3, -1), sizeof(buf));
+    EXPECT_EQ(std::string(buf + 9), " [cut]");
+}
+
+TEST(XnuStall, SourceEveryLinePutGoesThroughTheClip)
+{
+    const std::string source = switch_ios::test::SourceText("../switch/diag/stall_snapshot.c");
+    const std::string put = switch_ios::test::Body(source, "void switch_stall_put(struct stall_line *l, const char *fmt, ...)\n{");
+    EXPECT_NE(put.find("switch_stall_clip("), std::string::npos);
+}

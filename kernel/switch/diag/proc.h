@@ -10,8 +10,10 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #define SWITCH_PROC_NAMES            4u  /* backboardd, datamigrator, migrationpluginwrapper, lsd */
+#define SWITCH_PROC_COMM             16u /* MAXCOMLEN: the longest name a process has when it set none (p_comm) */
 #define SWITCH_PROC_CANDIDATES       32u /* matching processes looked at in one round */
 #define SWITCH_PROC_TASKS            6u  /* processes reported in one round */
 #define SWITCH_PROC_THREADS          64u /* threads of one process looked at */
@@ -29,6 +31,43 @@
 #define SWITCH_PROC_SEEN             64u
 #define SWITCH_PROC_PIDS             32u
 #define SWITCH_PROC_HINT_PARKED      15u /* kThreadWaitParkedWorkQueue */
+
+/*
+ * The names a process is told by. A process that set no name has its executable's file name cut to SWITCH_PROC_COMM
+ * characters (com.apple.datami for com.apple.datamigrator), and that is all the kernel can read from a task. So a
+ * name read at that length matches an alias that starts with it; a shorter one must be the whole alias. An alias is
+ * a family: 0 backboardd, 1 datamigrator, 2 migrationpluginwrapper, 3 lsd. Another binary with the same first 16
+ * characters would be taken for it; the process line prints the name as the kernel has it.
+ */
+struct switch_proc_alias {
+    const char *name;
+    unsigned int family;
+};
+
+static const struct switch_proc_alias switch_proc_aliases[] = {
+    {"backboardd", 0},
+    {"datamigrator", 1},
+    {"com.apple.datamigrator", 1},
+    {"migrationpluginwrapper", 2},
+    {"com.apple.migrationpluginwrapper", 2},
+    {"lsd", 3},
+};
+
+/* The family of a process name, SWITCH_PROC_NAMES when it is not one. */
+static inline unsigned int switch_proc_family(const char *name)
+{
+    const size_t len = strlen(name);
+
+    for (size_t i = 0; i < sizeof(switch_proc_aliases) / sizeof(switch_proc_aliases[0]); i++) {
+        const char *alias = switch_proc_aliases[i].name;
+
+        if (strcmp(name, alias) == 0 ||
+            (len == SWITCH_PROC_COMM && strlen(alias) > SWITCH_PROC_COMM && strncmp(name, alias, len) == 0)) {
+            return switch_proc_aliases[i].family;
+        }
+    }
+    return SWITCH_PROC_NAMES;
+}
 
 /* Rounds: an event (a stall of SpringBoard's main thread began or ended) or a slow heartbeat, never closer than the gap. */
 struct switch_proc_clock {

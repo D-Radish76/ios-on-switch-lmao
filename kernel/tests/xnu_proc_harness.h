@@ -49,6 +49,9 @@ bool xnu_proc_should_print(uint64_t tid, uint64_t fingerprint, uint64_t cpu_ns, 
 void xnu_proc_pick(const struct xnu_proc_thread *t, unsigned n, uint64_t now_ns, unsigned quota,
                    struct xnu_proc_picked *out);
 
+// The family of a process name: 0 backboardd, 1 datamigrator, 2 migrationpluginwrapper, 3 lsd, 4 none.
+unsigned xnu_proc_family(const char *name);
+
 // CPU between rounds, by pid.
 struct xnu_proc_delta {
     bool known;

@@ -1,5 +1,6 @@
 #include "xnu_stall_harness.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 
 #include "switch_stall.h"
@@ -219,4 +220,22 @@ int xnu_stall_receiver_kind(bool active, bool in_space, bool in_transit, bool in
 const char *xnu_stall_receiver_name(int kind)
 {
     return switch_stall_receiver_name((enum switch_stall_receiver)kind);
+}
+
+unsigned xnu_stall_clip(char *buf, unsigned size, unsigned at, const char *text, bool *cut)
+{
+    size_t pos = at;
+    const int wrote = snprintf(buf + at, size - at, "%s", text);
+
+    switch_stall_clip(buf, size, &pos, wrote);
+    *cut = pos == size;
+    return (unsigned)pos;
+}
+
+unsigned xnu_stall_clip_wrote(char *buf, unsigned size, unsigned at, int wrote)
+{
+    size_t pos = at;
+
+    switch_stall_clip(buf, size, &pos, wrote);
+    return (unsigned)pos;
 }

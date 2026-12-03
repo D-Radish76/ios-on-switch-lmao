@@ -378,7 +378,7 @@ void switch_stall_put(struct stall_line *l, const char *fmt, ...)
         return;
     }
     va_start(ap, fmt);
-    l->at += (size_t)vsnprintf(l->text + l->at, sizeof(l->text) - l->at, fmt, ap);
+    switch_stall_clip(l->text, sizeof(l->text), &l->at, vsnprintf(l->text + l->at, sizeof(l->text) - l->at, fmt, ap));
     va_end(ap);
 }
 

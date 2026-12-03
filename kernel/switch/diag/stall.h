@@ -8,6 +8,28 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
+
+/*
+ * A line is a fixed buffer. When what a put would write does not fit, the text ends in this mark, so a cut line is
+ * told from one a reader of the log cut.
+ */
+#define SWITCH_STALL_CUT " [cut]"
+
+/* After a snprintf of `wrote` characters (its return value) at text[*at]: advances, or ends the text with the mark. */
+static inline void switch_stall_clip(char *text, size_t size, size_t *at, int wrote)
+{
+    const size_t mark = sizeof(SWITCH_STALL_CUT);
+
+    if (wrote >= 0 && (size_t)wrote < size - *at) {
+        *at += (size_t)wrote;
+        return;
+    }
+    if (size >= mark) {
+        memcpy(text + size - mark, SWITCH_STALL_CUT, mark);
+    }
+    *at = size;
+}
 
 /* A main thread off core this long, other than idle in its run loop, is stalled. */
 #define SWITCH_STALL_NS 2000000000ull

@@ -325,6 +325,42 @@ TEST_F(Proc, PidTableForgetsTheOneReportedLongestAgo)
     EXPECT_EQ(xnu_proc_last_round(500), 40u);
 }
 
+// Names as the kernel has them: a process without a name of its own has its file name cut to 16 characters.
+TEST(ProcNames, FullNamesAndTheirShortForms)
+{
+    EXPECT_EQ(xnu_proc_family("backboardd"), 0u);
+    EXPECT_EQ(xnu_proc_family("datamigrator"), 1u);
+    EXPECT_EQ(xnu_proc_family("com.apple.datamigrator"), 1u);
+    EXPECT_EQ(xnu_proc_family("com.apple.datami"), 1u);  // seen: com.apple.datami[102]
+    EXPECT_EQ(xnu_proc_family("migrationpluginwrapper"), 2u);
+    EXPECT_EQ(xnu_proc_family("migrationpluginw"), 2u);
+    EXPECT_EQ(xnu_proc_family("com.apple.migrationpluginwrapper"), 2u);
+    EXPECT_EQ(xnu_proc_family("com.apple.migrat"), 2u);  // seen: com.apple.migrat[130]
+    EXPECT_EQ(xnu_proc_family("lsd"), 3u);
+}
+
+TEST(ProcNames, NoLookAlikeIsTaken)
+{
+    const char *const others[] = {"",
+                                  "lsd2",
+                                  "lsdx",
+                                  "ls",
+                                  "backboard",
+                                  "backboardd2",
+                                  "datamigratorx",
+                                  "com.apple.datam",         // 15 characters: the whole name, not a cut one
+                                  "com.apple.datamx",        // 16 characters that are not the alias's start
+                                  "com.apple.migrax",
+                                  "com.apple.mobile",
+                                  "installcoordinat",
+                                  "com.apple.datamigratorx", // longer than 16: whole names must be equal
+                                  "SpringBoard",
+                                  "migrationpluginwrapperx"};
+    for (const char *name : others) {
+        EXPECT_EQ(xnu_proc_family(name), 4u) << name;
+    }
+}
+
 // The code that cannot run on the host: what it takes it gives back, and nothing of it is in a release kernel.
 TEST(ProcSource, EveryReferenceTakenIsDropped)
 {

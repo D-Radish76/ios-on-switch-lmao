@@ -934,6 +934,55 @@ So backboardd's other threads (the sentinel's queue, the migration queue), datam
 
 What it can answer: how much CPU datamigrator and each wrapper used between rounds, what backboardd's other threads wait on and for whom, and where the wrappers are in their own calls.
 
+### SwitchProc's first run (Mac 2026-12-03 19:04 JST, `7c19cff74`, run ios17-erista-20261203-183815)
+
+Bazel tests 5/5, XNU built, Erista hold 240 run (16:28.60 wall), no GUI, no Boot Complete. SpringBoard pid 26, backboardd pid 58, 16709 swaps, at most 59.9/s, no restart of a watched process. Rounds 1 to 10 were printed (174 grep hits, duplicates included).
+
+- **101.4 s:** backboardd[58] thread `0x1e8` blocked 88.0 s, CPU 7 ms. Chain: backboardd `0x1e8`, `com.apple.datami[102]` `0x201`, `com.apple.datami[102]` `0x200`, `com.apple.migrat[130]` `0x2d1`, lsd[101] `0x2ae`, then a ulock with no owner. backboardd's extra frames: `dsc 0x1d21d30bc`, `main+0x81e90`, `main+0x22a9c`, `main+0x2277c`, `main+0x22a14`; `main+0x81e90` is the return address right after the call to `DMPerformMigrationIfNeeded`. The same chain at 161.6 s (backboardd `0x1e8` blocked 148.2 s, lsd `0x2ae` 130.0 s).
+- **lsd CPU (process ms, thread `0x20d` ms):** 41.3 s: 2540, 170; 71.4 s: 4895, 2474; 101.4 s: 14187, 11672; 131.5 s: 28687, 26008; 161.6 s: 45898, 43124; 191.2 s: 64418, 61555; then flat: 201.3 s 64442, 211.4 s 64459, 241.5 s 64499. Large container path cache logging at the same time.
+- **191.2 s:** SpringBoard left its first wait (178.7 s long this run); lsd `0x2ae` and `0x3b5` became runnable. At 191.5 s SpringBoard is in the usual check-in wait (NO_LINKAGE, sent no, lost yes).
+- **241.5 s:** backboardd `0x1e8` blocked 228.1 s, CPU 7 ms, still under `main+0x81e90`. The chain now ends differently: `0x1e8`, datami `0x201`, `0x200`, `com.apple.migrat[282]` `0x8ff`, `installcoordinat[297]` `0xa3c` (runnable, pri 46). backboardd `0x1ff` has waited 229.2 s in a ulock with `main+0x30c64` in its frames; its role is not known.
+
+What this supports and does not. The chain from backboardd's migration call down to lsd and then to installcoordination shows who each thread waited on; the end of the chain moved, so a permanent deadlock is not shown (nor excluded). The first SpringBoard wait ended when lsd's CPU use stopped growing (about 64 s of CPU in a guest interval of about 150 s, guest time follows instructions). That fits "lsd was working through a fixed amount of work" better than a timeout; it is a reading of one run and not shown. Nothing here says the migration is the cause of the missing Boot Complete.
+
+### SwitchProc missed two of its four processes: names
+
+`com.apple.datami[102]` and `com.apple.migrat[130]` are what the kernel has for those processes. A process that set no name of its own has `p_comm` as its name, which is its executable's file name cut to `MAXCOMLEN` (16) characters (`bsd/sys/param.h`, `p_comm[MAXCOMLEN + 1]`), and `task_best_name` returns `p_name` only when that is set. `proc.c` compared the name for equality with `datamigrator` and `migrationpluginwrapper`, so neither ever matched: every round said "2 of 2 processes". This is the cause of the missing direct reports, confirmed from the source and from the printed names; the executable file names behind the short names were not read here.
+
+Fix (`proc.h`): an alias table, not a prefix test. A name matches an alias when they are equal, or when the name is exactly 16 characters and an alias longer than 16 starts with it. So `com.apple.datami` is datamigrator and `com.apple.migrat` is migrationpluginwrapper; `lsd2`, `com.apple.datamx`, `com.apple.datam` (15 characters) and `installcoordinat` match nothing. The aliases include `com.apple.datamigrator` and `com.apple.migrationpluginwrapper`; whether those are the real file names is an assumption that the next run checks (the process line prints the name as the kernel has it). Another binary with the same first 16 characters would be taken for it; only the name is available from a task, and the line shows it. The buffer holds 32 characters so a set `p_name` is compared whole. Fairness, references, locks and the line budget are as before.
+
+### Cut lines (investigation)
+
+The saved log is XNU's msgbuf read from guest memory (`tools/emu/msgbuf.py`). `os_log` writes the whole formatted text there (`_os_log_to_msgbuf_internal` has no per-line limit; the firehose record is limited to `OS_LOG_BUFFER_MAX_SIZE`, 256 bytes in KERNEL, and is not what the tool reads). That leaves three places a tail can go:
+
+1. Our own line buffer: `STALL_LINE` is 900 characters and `switch_stall_put` dropped what did not fit, silently. A long chain plus kernel frames plus user frames is written last-first-lost, so the user frames go. This is a kernel-side limit and was invisible.
+2. The msgbuf ring: the oldest part is overwritten, so a line can lose its head, never its tail.
+3. The extraction: `msgbuf.py` reads the ring oldest first; a read taken while the kernel writes can end a line early.
+
+Change (`stall.h`, `stall_snapshot.c`): a line that does not fit now ends in ` [cut]`. After the next run a line that ends in `[cut]` was cut by the kernel buffer (case 1); a line with no mark that stops at 899 characters or less than the text it should hold is cut outside the kernel's formatting (cases 2 or 3). Raising `STALL_LINE` was not done: the tail is carried by the second `more user frames:` line where there is one, and one limit for every line is easier to read than two.
+
+### installcoordination processes (design only, not implemented)
+
+`installcoordinat[297]` (runnable, pri 46) is the end of the chain at 241.5 s and `com.apple.migrat[282]` waits on it. The family could join the fixed list as a fifth name (`installcoordinationd`, 20 characters, so seen as `installcoordinat`; alias `installcoordinationd`, short form by the same rule). What it needs first: the fifth name raises `SWITCH_PROC_NAMES`, the fair choice gives it a place (so 4 of the 6 places go to one process of each name), and the round line budget grows only if the thread quota is rechecked (48 lines, 6 tasks, today's quota is 3). Its use is limited to its chain role: it was runnable, so what it does with its CPU is the question. Waits for approval after the next run shows the direct reports for the other two.
+
+### Mac commands: lsd thread `0x20d` and backboardd `main+0x30c64`
+
+```sh
+LOG=out/emu/ios17-erista-20261203-183815/kernel.log
+# every line SwitchProc wrote for the threads, with their frames
+grep -n "SwitchProc: lsd\[101\] thread 0x20d\|SwitchProc: lsd\[101\] thread 0x2ae\|SwitchProc: backboardd\[58\] thread 0x1ff" "$LOG" | cut -c1-900
+# the dsc addresses of those lines, one by one (unslid, as printed)
+A2S=~/Library/Caches/switch-ios/symbols/21H461-arm64.a2s
+DSC=/tmp/switch-cryptex/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64
+ipsw dyld a2s "$DSC" 0x1d21d30bc --cache "$A2S" -i
+# backboardd: main+0x30c64 is image offset 0x30c64, image base 0x100000000
+BBD=/tmp/switch-system/usr/libexec/backboardd
+ipsw macho disass "$BBD" -a 0x100030c20 -c 24
+nm -n "$BBD" | awk '$1 <= "0000000100030c64"' | tail -1
+```
+
+The calls just before the return address (`0x100030c64`) name what thread `0x1ff` called; the `nm` line gives the function it is in (if the binary is stripped, only the nearest exported or local symbol). For lsd `0x20d` the question is which function the CPU time sits in; a thread that runs cannot show a stack from a block, so use the frames of the line that reports it `running` or `runnable`, if any; otherwise the next run's lines for it (the fixed matching now reports `lsd` as before).
+
 ### Is the sync reply the same thing as the held completion block
 
 Two readings:

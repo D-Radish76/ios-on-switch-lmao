@@ -132,3 +132,8 @@ uint64_t xnu_proc_last_round(int pid)
 {
     return switch_proc_last_round(&pids, pid);
 }
+
+unsigned xnu_proc_family(const char *name)
+{
+    return switch_proc_family(name);
+}
