@@ -1172,6 +1172,43 @@ It writes `proc-wait-report.txt` in the run and prints: the process table (first
 
 What to read in it, in order: (1) the lsd frames: the function that calls `__ulock_wait` and the lsd function above it, which name the wait; (2) rounds 8 to 10 against SpringBoard's lines: what SpringBoard's check-in wait did after lsd's increments fell to 966 and 40 ms (ended, ended and began another, or stayed); (3) `gone` and `new` for the wrapper against a `SwitchCrash` line for 127: none means an exit or a kill the log does not keep. Nothing in the report changes any behaviour, and its results do not show that the migration, lsd's ulock or a deadlock is the cause of the missing Boot Complete.
 
+### What lsd's thread waits for (Mac 2026-12-03 20:41 JST, `proc_wait_report.sh`, run ios17-erista-20261203-193442)
+
+The frames of lsd thread `0x338` resolved, from the top: `___ulock_wait`, `__dlock_wait`, `__dispatch_group_wait_slow`, `_LAUNCH_SERVICES_CLIENTS_ARE_WAITING_FOR_THE_DATABASE_TO_FINISH_SEEDING`, `-[LSDatabaseBlockingFetchClient getServerStoreBlockingWithCompletionHandler:]`, then NSXPCConnection. So the ulock with no owner is a `dispatch_group_wait` (libdispatch's compare-and-wait style lock, which is why the kernel names no owner, as the XNU reading above predicted), and the function names itself: lsd serves an XPC request that needs the Launch Services database and waits for the database's first build ("seeding") to finish. The name `_LAUNCH_SERVICES_CLIENTS_ARE_WAITING_...` is Apple's own marker for that wait.
+
+- **The thread doing the work:** at 202.2 s lsd's process CPU was 64613 ms and thread `0x224` had used 61730 ms of it (95.5%). The CPU table (increments 15256, 16466, 18068, 966, 40 ms) puts the end of that work between rounds 8 and 9. Whether `0x224` is the seeding is a reading: its stack was not yet looked at (below).
+- **SpringBoard:** the first long IPC wait began at 16.6 s and lasted 177.8 s; it ran again at about 194.4 s; the next wait began at 194.7 s, with `sync link 4 NO_LINKAGE`. Its whole record, reply port and frames are in the report's last part (not yet read).
+- **The migration's wait, by round:**
+
+| time | datamigrator waits for |
+| --- | --- |
+| 192.1 s | wrapper pid 127, which waits for lsd `0x338` (the seeding wait above) |
+| 202.2 s | wrapper pid 296 thread `0x945`, in a semaphore wait |
+| 222.2 s | wrapper pid 296 thread `0x945`, which waits for installcoordinat pid 302 thread `0xa8a`, runnable |
+
+At 222.2 s the wrapper's wait is 0.0 s old and installcoordinat is on a run queue, so the chain moved on to new work; this is not an abnormal state. Taken together the waits seen so far are: SpringBoard's first wait on lsd while lsd seeded the Launch Services database, then (after the database work) the migration's calls into the wrapper and installcoordination, and SpringBoard's second wait. That order is an observation of when things happened. It does not show that any of these waits is the reason Boot Complete is missing, that the migration is faulty or stuck, or that the ulock or IPC code is at fault.
+
+#### The report, extended
+
+`proc_wait_report.sh` printed SpringBoard's lines cut and the crash lines cut because it used `grep -o 'SwitchStall: ...[^S]*'`, which stops at the first capital S. `proc_rounds --records PREFIX [--match TEXT] [--since SECONDS]` now writes every such record whole (the same record rules as the SwitchProc ones: a record ends at a newline, a timestamp, another Switch message or its ` [cut]` mark; a repeated record counts once), and the script uses it for SpringBoard (from an uptime, default 190 s, with the lines that follow a record), `SwitchCrash` (all, then those that name `[127]`), `SwitchCPU` and every SwitchProc record that names `installcoordinat`. Two threads by default (`0x338`, `0x224`), each by round with its frames resolved; the dsc frames of the SpringBoard records are resolved too. 25 host tests, mutants killed.
+
+```sh
+tools/emu/proc_wait_report.sh out/emu/ios17-erista-20261203-193442 0x338,0x224 lsd 190
+```
+
+(the third argument is the binary the `main+` frames belong to; the SpringBoard dsc frames need no binary). The crash question for pid 127 is answered by its `[127]` section: a record there is a crash with its reason, the count `0 records` means no crash line exists in the whole log (a clean exit, or a kill that does not dump core, are not logged). The log is searched whole; an earlier line cut at 40 entries was the script's `head`.
+
+How to read `0x224`: a thread that is running on a core has no saved user registers to read, so a `running` line may carry no frames; a `runnable` line (off its core) has them. If no line of `0x224` has frames, the stack of the seeding work is not in this log, and `proc_rounds LOG 0x224` says so (`frames` empty); the next run can catch it only by luck, because SwitchProc looks once a round.
+
+### Next run: tests, build and hold 600
+
+Nothing below was run here.
+
+1. Host tests, cache off: `bazel test //kernel/tests:xnu_proc_test //kernel/tests:xnu_stall_test //tools/emu:proc_rounds_test //tools/emu:gui_test --cache_test_results=no`. Expect `xnu_proc_test` 29, `xnu_stall_test` 24 (the `data` fix is in), `proc_rounds_test` 25.
+2. Kernel and run in one command (the check builds what changed): `bazel run //tools/emu:check -- --kind=ios17 --board=erista --until gui --hold 600 --timeout 7200 --bootargs "switch-no-gpu"`. About 2.6 wall seconds per guest second: 27 minutes in the earlier 600 s run.
+3. `tools/emu/proc_wait_report.sh out/emu/<new run> 0x338,0x224 lsd 190`, the thread ids to be taken from the new run's round lines (they change from run to run; the report's `rounds:` table and the SwitchProc thread lines name them).
+4. What the 600 s hold can show that 240 s could not: whether the migration's chain keeps moving after 222 s or stops at a wait; whether SpringBoard's second wait ends, and with what; whether System Boot Complete comes; whether pids keep changing (`new` and `gone` in the table). SwitchProc stops a minute after Boot Complete, and by its own limits (12 heartbeats at 30 s, 24 event rounds, 600 lines) it covers about the first 360 s by heartbeat and then only SpringBoard stall events: later waits are then seen through SwitchStall alone. If the second wait must be followed past 400 s, the heartbeat limit is the thing to raise, in a separate change.
+
 ### Is the sync reply the same thing as the held completion block
 
 Two readings:

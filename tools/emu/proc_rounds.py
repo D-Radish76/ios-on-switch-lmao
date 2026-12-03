@@ -46,6 +46,34 @@ def records(text: str) -> list[tuple[int, str]]:
     return out
 
 
+SINCE = re.compile(r'\(since ([\d.]+) s of uptime')
+
+
+def tagged(text: str, prefix: str, match: str | None = None, since: float | None = None) -> list[str]:
+    """Every record that starts with `prefix` (SwitchCrash, SwitchStall: SpringBoard, ...) in full, once each, in order.
+
+    `match` keeps the records that contain it; `since` keeps a SwitchStall record that began at or after that uptime
+    (its `since N s of uptime`) and the lines that follow it without one (its frames).
+    """
+    out: list[str] = []
+    seen: set[str] = set()
+    keep = True
+    for start in (m.start() for m in re.finditer(re.escape(prefix), text)):
+        end = BOUNDARY.search(text, start + len(prefix))
+        record = text[start : end.start() if end else len(text)].rstrip()
+        if record in seen:
+            continue
+        seen.add(record)
+        if since is not None:
+            began = SINCE.search(record)
+            keep = float(began[1]) >= since if began else keep
+            if not keep:
+                continue
+        if match is None or match in record:
+            out.append(record)
+    return out
+
+
 def lines(text: str) -> list[str]:
     return [record for _, record in records(text)]
 
@@ -211,9 +239,16 @@ if __name__ == '__main__':
     parser.add_argument('log', type=Path)
     parser.add_argument('thread', nargs='?', help='a thread id such as 0x338: its lines by round')
     parser.add_argument('--rounds', help='FIRST:LAST: every record of those rounds')
+    parser.add_argument('--records', help='every record that starts with this text, in full: SwitchCrash, "SwitchStall: SpringBoard"')
+    parser.add_argument('--match', help='with --records: only records that contain this text, such as [127]')
+    parser.add_argument('--since', type=float, help='with --records: SwitchStall records that began at or after this uptime')
     args = parser.parse_args()
     log = args.log.read_text(errors='replace')
-    if args.rounds:
+    if args.records:
+        found = tagged(log, args.records, args.match, args.since)
+        print(f'{len(found)} records')
+        print('\n'.join(found))
+    elif args.rounds:
         low, _, high = args.rounds.partition(':')
         print(rounds_report(log, int(low), int(high or low)))
     elif args.thread:

@@ -114,6 +114,43 @@ class SeparateFramesTest(unittest.TestCase):
         self.assertEqual(proc_rounds.cpu_by_round(SPLIT), {})
 
 
+STALL_A = (
+    'SwitchStall: SpringBoard[26] main thread 0x10d blocked 177.8 s (since 16.6 s of uptime, pri 47): mach_msg receive '
+    'on port 0x1; sync link 4 NO_LINKAGE; reply port: a message was sent to it no, its link was lost yes; user pc dsc 0x11 '
+    'lr dsc 0x12, frames dsc 0x13 dsc 0x14 [cut]'
+)
+STALL_B = (
+    'SwitchStall: SpringBoard[26] main thread 0x10d blocked 3.0 s (since 194.7 s of uptime, pri 47): mach_msg receive '
+    'on port 0x2; sync link 4 NO_LINKAGE; user pc dsc 0x21 lr dsc 0x22, frames dsc 0x23 S dsc 0x24 Switch'
+)
+STALL_B_MORE = 'SwitchStall: SpringBoard[26] thread 0x10d more user frames: frames after the first 8: dsc 0x25 dsc 0x26'
+CRASH = 'SwitchCrash: com.apple.migrat[127] exit reason namespace 1 code 0x2: Signal 6'
+CRASH2 = 'SwitchCrash: bluetoothd[88] exit reason namespace 1 code 0x3: Something Broke'
+LOGS = stamp(1.0) + STALL_A + stamp(194.7) + STALL_B + STALL_B_MORE + stamp(195.0) + CRASH + '\n' + CRASH2 + '\n'
+
+
+class RecordsOfOtherMessagesTest(unittest.TestCase):
+    def test_a_stall_record_is_whole_and_ends_at_its_cut_mark(self):
+        found = proc_rounds.tagged(LOGS, 'SwitchStall: SpringBoard')
+        self.assertEqual(found[0], STALL_A)
+        self.assertEqual(len(found), 3)
+
+    def test_since_keeps_the_later_waits_with_their_frames_line(self):
+        found = proc_rounds.tagged(LOGS, 'SwitchStall: SpringBoard', since=190.0)
+        self.assertEqual(len(found), 2)
+        self.assertTrue(found[0].startswith('SwitchStall: SpringBoard[26] main thread 0x10d blocked 3.0 s'))
+        self.assertIn('dsc 0x26', found[1])
+
+    def test_a_crash_record_is_whole_even_with_a_capital_s_in_it(self):
+        found = proc_rounds.tagged(LOGS, 'SwitchCrash')
+        self.assertEqual(found, [CRASH, CRASH2])
+        self.assertEqual(proc_rounds.tagged(LOGS, 'SwitchCrash', match='[127]'), [CRASH])
+        self.assertEqual(proc_rounds.tagged(LOGS, 'SwitchCrash', match='[999]'), [])
+
+    def test_a_record_read_twice_counts_once(self):
+        self.assertEqual(len(proc_rounds.tagged(LOGS + LOGS, 'SwitchCrash')), 2)
+
+
 class TablesTest(unittest.TestCase):
     def test_cpu_by_round_per_process(self):
         table = proc_rounds.cpu_by_round(TWICE)
