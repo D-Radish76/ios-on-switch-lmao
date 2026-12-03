@@ -14,6 +14,9 @@
 #   xnu_stall_test           kernel/switch/diag/stall.h's decisions: which samples of a UI main thread are a stall,
 #                            one report and one end per episode, wait names by block_hint.h value, user addresses,
 #                            the frame walk over broken chains, sync link names by ipc_port.h value in both trees
+#   xnu_proc_test            kernel/switch/diag/proc.h: when SwitchProc's rounds are due, the line budget, which
+#                            processes and threads a round looks at (none left out for good), when a thread prints
+#                            again, CPU between rounds; that proc.c drops every reference it takes and is debug only
 #   xnu_render_senders_test  osfmk/ipc/switch_render_senders.h's table and line: the render server's senders by
 #                            process, largest first, with their rates and top ids, the rest as others
 #   xnu_render_senders_source_test  ipc_kmsg_send counts a message under its destination port's lock, only for the
@@ -252,6 +255,38 @@ host_test(
         "//kernel/xnu-12377.121.6/osfmk:ipc/ipc_port.h",
     ],
     deps = [":stall"],
+)
+
+# --- kernel/switch/diag/proc.h ---------------------------------------------------------------------------------------------
+copy_file(
+    name = "switch_proc",
+    src = "//kernel/switch:diag/proc.h",
+    out = "switch_proc.h",
+)
+
+host_library(
+    name = "proc",
+    srcs = [
+        "switch_proc.h",
+        "xnu_proc_harness.c",
+    ],
+    hdrs = ["xnu_proc_harness.h"],
+    copts = [
+        "-std=c11",
+        "-Wconversion",
+        "-Wsign-conversion",
+    ],
+    includes = ["."],
+)
+
+host_test(
+    name = "xnu_proc_test",
+    srcs = ["xnu_proc_test.cpp"],
+    data = [
+        "//kernel/switch:diag/proc.c",
+        "//kernel/switch:diag/stall.c",
+    ],
+    deps = [":proc"],
 )
 
 # --- kernel/switch/sched/stats.h ------------------------------------------------------------------------------------------

@@ -116,6 +116,8 @@ void switch_stall_release(struct stall_snapshot *ss);
 void switch_stall_census(struct stall_cpu cpus[STALL_CPUS]);
 
 bool switch_stall_on_core(thread_t t);
+struct switch_stall_sample;
+void switch_stall_sample_thread(thread_t t, uint64_t now, uint64_t threshold, struct switch_stall_sample *s);
 bool switch_stall_off_core_waiting(int state);
 
 void switch_stall_put(struct stall_line *l, const char *fmt, ...) __printflike(2, 3);

@@ -43,6 +43,8 @@
 
 void switch_stall_exec(thread_t thread);
 void switch_stall_tick(uint64_t now);
+void switch_proc_exec(thread_t thread);
+void switch_proc_tick(uint64_t now, bool event);
 
 #if DEVELOPMENT || DEBUG
 
@@ -90,6 +92,7 @@ void switch_stall_exec(thread_t thread)
     struct stall_snapshot stale = {0};
 
     switch_sched_busy_exec(thread);
+    switch_proc_exec(thread);
     switch_task_name(get_threadtask(thread), name, sizeof(name));
     for (unsigned int i = 0; i < sizeof(stall_slots) / sizeof(stall_slots[0]); i++) {
         struct stall_slot *slot = &stall_slots[i];
@@ -128,7 +131,8 @@ void switch_stall_exec(thread_t thread)
     }
 }
 
-static void stall_sample(thread_t t, uint64_t now, struct switch_stall_sample *s)
+/* The thread's state under its lock (the caller holds it, at splsched). */
+void switch_stall_sample_thread(thread_t t, uint64_t now, uint64_t threshold, struct switch_stall_sample *s)
 {
     const int state = t->state;
     const bool queued = thread_get_runq(t) != PROCESSOR_NULL;
@@ -141,16 +145,17 @@ static void stall_sample(thread_t t, uint64_t now, struct switch_stall_sample *s
     s->now = now;
     s->last_run = t->last_run_time;
     s->made_runnable = t->last_made_runnable_time;
-    s->threshold = stall_threshold;
+    s->threshold = threshold;
 }
 
 /* sched_prim.c sched_timeshare_maintenance_continue, on the scheduler's maintenance thread. */
 void switch_stall_tick(uint64_t now)
 {
-    bool due = false;
+    bool due = false, event = false;
 
     switch_sched_busy_tick();
     if (os_atomic_load(&stall_call, acquire) == NULL || now - stall_last < stall_check) {
+        switch_proc_tick(now, false);
         return;
     }
     stall_last = now;
@@ -172,7 +177,7 @@ void switch_stall_tick(uint64_t now)
             splx(s);
             continue;
         }
-        stall_sample(t, now, &sample);
+        switch_stall_sample_thread(t, now, stall_threshold, &sample);
         if (switch_stall_idle_due(&slot->idle, &sample, stall_idle_after, stall_idle_repeat)) {
             absolutetime_to_nanoseconds(now - sample.last_run, &slot->idle_ns);
             slot->idle_report = due = true;
@@ -183,11 +188,13 @@ void switch_stall_tick(uint64_t now)
                 slot->snap = (struct stall_snapshot){0};
                 switch_stall_take(t, &slot->snap);
                 slot->report = due = began = true;
+                event |= i == 0;
             }
             break;
         case SWITCH_STALL_ENDED:
             absolutetime_to_nanoseconds(now - slot->episode.since, &slot->ended_ns);
             slot->ended = due = true;
+            event |= i == 0;
             break;
         case SWITCH_STALL_QUIET:
         default:
@@ -203,6 +210,7 @@ void switch_stall_tick(uint64_t now)
     if (due) {
         thread_call_enter(stall_call);
     }
+    switch_proc_tick(now, event);
 }
 
 /* Releases the snapshot's references. */

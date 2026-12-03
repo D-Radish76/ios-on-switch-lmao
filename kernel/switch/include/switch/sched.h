@@ -25,6 +25,7 @@ void switch_sched_limit_block(thread_t thread, uint64_t until);
 void switch_sched_limit_asked(uint8_t percentage, uint64_t interval_ns, bool lifted);
 void switch_sched_tick(uint64_t now);
 void switch_sched_boot_complete(void);
+uint64_t switch_sched_boot_complete_ns(void); /* uptime when it was seen, 0 before; debug kernels */
 
 /* render.c: Core Animation's display thread from each vsync to its swap (sched/render.h). The display and the GPU driver
  * declare the last three themselves, with weak empty definitions for a release kernel. */

@@ -329,6 +329,11 @@ void switch_sched_boot_complete(void)
     }
 }
 
+uint64_t switch_sched_boot_complete_ns(void)
+{
+    return os_atomic_load(&boot_complete_ns, relaxed);
+}
+
 /* sched_timeshare_maintenance_continue, on the scheduler's maintenance thread. */
 void switch_sched_tick(uint64_t now)
 {
