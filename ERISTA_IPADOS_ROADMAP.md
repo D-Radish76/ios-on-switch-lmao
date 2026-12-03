@@ -927,7 +927,7 @@ So backboardd's other threads (the sentinel's queue, the migration queue), datam
 - **Which threads:** at most 64 threads of a task are looked at (the line says when there are more). Idle run loops and parked workqueue threads (block hint 15) are counted, not printed. The rest go longest blocked first, then most CPU, then lowest id, up to a per-task quota that leaves room for every task of the round (headers, thread lines and second frame lines of the first 2 threads fit in 48 lines).
 - **What a round prints:** `SwitchProc: round N at T s (why): K of M processes`; per task `SwitchProc: <name>[pid] cpu N ms (+D ms in S s), T threads: I idle in a run loop, P parked, U unchanged, O not shown`; per thread `SwitchProc: <name>[pid] thread 0x<id> <thread name> <state> [<s> s,] cpu N ms, pri P:` then the wait, owner chain and kernel frames of a SwitchStall line, and user frames as `dsc 0x<unslid>` or `main+0x<offset>`; a second `more user frames:` line for the first 2. Task CPU is `recount_task_times`; the `+D ms in S s` is taken against the same pid's previous round, so a long wait shows whether the peer used CPU.
 - **Change only:** a thread prints again when its state, block hint, wait event or last run time changed, when it used 100 ms or more of CPU since it printed, or after 60 s. A 64-entry table keyed by thread id; the entry printed longest ago gives way.
-- **Limits:** 48 lines per round, 600 per boot, then one line says output stops. Lines are capped at 900 characters like SwitchStall's.
+- **Limits:** 48 lines per round, 600 per boot, then one line says output stops. Lines are capped at 900 characters like SwitchStall's; a thread's user frames that do not fit its line get a line of their own, within the process's share of the round (see the cut line design B below).
 - **Locks, in order, none held across another:** `tasks_threads_lock` (walk, one `task_reference` per target); `task_lock` (copy up to 64 `thread_reference`s); one thread lock at splsched at a time for the sample and for `switch_stall_take`; no lock for `switch_stall_take_owner` (try-locks, depth 4) and for the user stack. Nothing sleeps under a lock.
 - **References:** each task reference is dropped at the end of its turn (unpicked ones at once); each thread reference when the process's turn ends, or at once for a terminating thread; each snapshot is released before the next thread. A source test counts these calls.
 - **Not changed:** no IPC, scheduling, migration, check-in or Boot Complete behaviour; no user-space binary. Release kernels compile it to nothing.
@@ -1145,9 +1145,32 @@ DSC=/tmp/switch-cryptex/System/Library/Caches/com.apple.dyld/dyld_shared_cache_a
 
 Read from the bottom: the first frame above the syscall stub is the library function that called `__ulock_wait` (its name tells the opcode, see the ulock note above); the frames above it are lsd's own work through libraries up to a `main+` frame, if any. LR `0x18f558a80` is the return address of the call out of the leaf; PC `0x1cb786bdc` is inside the syscall wrapper. The frame list and its functions are what to send back: they name the wait and the code that has to signal it, and with the next lsd line that is running or runnable the thread that does the work.
 
-### Cut line choice (B or C)
+### The real log through proc_rounds (Mac 2026-12-03 20:23 JST, `44855d92e`)
 
-Held until `proc_rounds` has read the real log: the `cut lines` part lists, for each cut line, how many hops, whether the chain ended and whether user frames were reached; B (frames on their own line only when a line would be cut) if the chain is complete and only frames are lost, C (shorter hops) if chains are cut.
+The fixed `proc_rounds` read all 10 rounds. After removing duplicates there are 23 cut records: all 23 have the chain ended (`chain ends:` written), 20 reached user frames and 3 did not; every one is 911 characters (899 of the buffer plus the 12 character `SwitchProc: ` prefix, so the buffer's own limit). lsd[103] ended at 64653 ms with increments in rounds 6 to 10 of 15256, 16466, 18068, 966 and 40 ms. migrationpluginwrapper[127] was reported in rounds 2 to 8 at 67 ms, [296] in rounds 9 and 10 (last 1948 ms): between 192.1 s and 202.2 s the old pid is no longer reported and the new one appears. datamigrator[104] ended at 865 ms.
+
+Reading: lsd's work was done by about round 8 (the increments fall from 18068 to 966 and 40 ms) and the wrapper's pid changed in the same window. That the two are connected is not shown; the log has the order of rounds and no finer order. What SpringBoard's check-in wait did in that window is in the `SwitchStall` lines; that is the first thing to read (below).
+
+#### Cut lines: design B implemented (`diag/proc.c`, `proc.h`)
+
+All 23 chains ended, so the loss was user frames only; design B was taken, C and a bigger buffer were not.
+
+- The thread's wait and chain line is written as before. Its user frames are built in a buffer of their own and go on the line when the whole text fits (`switch_proc_place_frames`: main text plus frames under the 900 character buffer), else on a line of their own: `<name>[pid] thread 0x<id> user pc ... lr ..., frames ...`. A thread whose frames were not read (no user registers) gets neither: the line is as before, as for backboardd `0x200`.
+- The second `more user frames:` line of the first two threads is such a line too. Both kinds wait in a table until the thread lines of their process are written and are then written while the process's share lasts, in thread order; a thread line is never given up for them.
+- A process's share of a round is (48 less the round line) divided by the processes of the round (7 for 6 processes). The quota now keeps a header, the thread lines, the two second lines and one note (3 thread lines for 6 processes, 6 for 4). If extra lines are left out, the last line of the process's share is `<name>[pid] N frame lines not written (the process's share of the round is spent)`.
+- Unchanged: `STALL_LINE` (900), the 48 lines of a round, the 600 lines of a boot, the fair choice of processes and threads, locks and references (the snapshot is released before the next thread; nothing new is held).
+- `gui.py`: the SwitchStall match (`SwitchStall: SpringBoard[pid] main thread 0x`) does not match any SwitchProc line; a test with the new lines, a chain naming SpringBoard and the note shows no change.
+- `proc_rounds`: the new lines are records of their own; a thread's frame list joins the line and its frames line; the cut table says whether a cut line's frames have their own line; the omitted count is printed by process. Tests: pure decisions (share, extras written, placement at the buffer's edge, the 911 character case, no frames at all), the worst case stays inside the share for 1 to 6 processes, source order (thread lines before the flush), and `proc_rounds` over a fixture with the new lines, the `0x200` shape and a note line.
+
+#### One command for the wait
+
+```sh
+tools/emu/proc_wait_report.sh out/emu/ios17-erista-20261203-193442 0x338 lsd
+```
+
+It writes `proc-wait-report.txt` in the run and prints: the process table (first and last round, CPU by round, `new` and `gone` pids, cut lines); rounds 8 to 10 in full; thread `0x338` by round; its dsc frames resolved with `ipsw dyld a2s` and its `main+` frames with `nm` against the lsd binary under `/tmp/switch-system`; every `SwitchCrash` and `SwitchCPU` line (a wrapper crash would be there; a clean exit or a kill is not logged); and SpringBoard's main thread `SwitchStall` lines, whose own times give the end and the next wait of the check-in. Variables `A2S`, `DSC` and `SYS` override the paths. The frames of the thread include its user PC and LR. It only reads files.
+
+What to read in it, in order: (1) the lsd frames: the function that calls `__ulock_wait` and the lsd function above it, which name the wait; (2) rounds 8 to 10 against SpringBoard's lines: what SpringBoard's check-in wait did after lsd's increments fell to 966 and 40 ms (ended, ended and began another, or stayed); (3) `gone` and `new` for the wrapper against a `SwitchCrash` line for 127: none means an exit or a kill the log does not keep. Nothing in the report changes any behaviour, and its results do not show that the migration, lsd's ulock or a deadlock is the cause of the missing Boot Complete.
 
 ### Is the sync reply the same thing as the held completion block
 

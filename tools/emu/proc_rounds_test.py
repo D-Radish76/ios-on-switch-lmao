@@ -71,6 +71,49 @@ class RecordsTest(unittest.TestCase):
         self.assertEqual(found, ['SwitchProc: lsd[1] thread 0x1 - blocked 1.0 s, cpu 0 ms, pri 1: x'])
 
 
+# What SwitchProc writes once a thread's frames do not fit on its line: the line without them, then a line of its own.
+MAIN_ONLY = 'SwitchProc: backboardd[58] thread 0x1e8 - blocked 88.0 s, cpu 7 ms, pri 31: ulock; chain ends: the wait names no owner thread;'
+FRAMES_LINE = 'SwitchProc: backboardd[58] thread 0x1e8 user pc dsc 0x1d21d30bc lr main+0x81e90, frames main+0x22a9c main+0x2277c'
+MORE_LINE = 'SwitchProc: backboardd[58] thread 0x1e8 more user frames: frames after the first 8: main+0x22a14 main+0x5; the walk ends at the top after 11 frames'
+NOT_REACHED = 'SwitchProc: backboardd[58] thread 0x200 - blocked 9.0 s, cpu 1 ms, pri 31: ulock; chain ends: the wait names no owner thread; [cut]'
+OMITTED_LINE = "SwitchProc: backboardd[58] 3 frame lines not written (the process's share of the round is spent)"
+SPLIT = ''.join([HEAD.format(n=4, t='131.5'), MAIN_ONLY, FRAMES_LINE, MORE_LINE, NOT_REACHED, OMITTED_LINE])
+
+
+class SeparateFramesTest(unittest.TestCase):
+    def test_a_frames_line_is_a_record_of_its_own(self):
+        found = proc_rounds.lines(SPLIT)
+        self.assertEqual(found[1:], [MAIN_ONLY, FRAMES_LINE, MORE_LINE, NOT_REACHED, OMITTED_LINE])
+
+    def test_the_thread_timeline_joins_its_frames(self):
+        (row,) = proc_rounds.thread_timeline(SPLIT, '0x1e8')
+        self.assertEqual(row['seconds'], 88.0)
+        self.assertEqual(row['frames'], ['dsc 0x1d21d30bc', 'main+0x81e90', 'main+0x22a9c', 'main+0x2277c', 'main+0x22a14', 'main+0x5'])
+        self.assertTrue(row['frames_line'])
+
+    def test_a_thread_whose_frames_were_never_read_has_none(self):
+        (row,) = proc_rounds.thread_timeline(SPLIT, '0x200')
+        self.assertEqual(row['frames'], [])
+        self.assertFalse(row['frames_line'])
+        (cut,) = proc_rounds.cut_lines(SPLIT)
+        self.assertEqual(cut['who'], 'backboardd[58] thread 0x200')
+        self.assertFalse(cut['user_frames'])
+        self.assertFalse(cut['frames_line'])
+
+    def test_a_cut_line_whose_frames_have_their_own_line(self):
+        text = SPLIT.replace(MAIN_ONLY, MAIN_ONLY + ' [cut]')
+        cuts = {c['who']: c for c in proc_rounds.cut_lines(text)}
+        self.assertTrue(cuts['backboardd[58] thread 0x1e8']['frames_line'])
+        self.assertFalse(cuts['backboardd[58] thread 0x200']['frames_line'])
+
+    def test_frame_lines_left_out_are_counted_by_process(self):
+        self.assertEqual(proc_rounds.frame_lines_not_written(SPLIT + SPLIT), {'backboardd[58]': 3})
+        self.assertIn('backboardd[58]: 3 frame lines not written', proc_rounds.report(SPLIT))
+
+    def test_the_continuation_lines_are_not_process_lines(self):
+        self.assertEqual(proc_rounds.cpu_by_round(SPLIT), {})
+
+
 class TablesTest(unittest.TestCase):
     def test_cpu_by_round_per_process(self):
         table = proc_rounds.cpu_by_round(TWICE)

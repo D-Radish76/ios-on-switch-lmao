@@ -137,3 +137,23 @@ unsigned xnu_proc_family(const char *name)
 {
     return switch_proc_family(name);
 }
+
+unsigned xnu_proc_share(unsigned tasks)
+{
+    return switch_proc_share(tasks);
+}
+
+unsigned xnu_proc_extra_cap(unsigned tasks, unsigned quota)
+{
+    return switch_proc_extra_cap(tasks, quota);
+}
+
+unsigned xnu_proc_extras_written(unsigned wanted, unsigned cap)
+{
+    return switch_proc_extras_written(wanted, cap);
+}
+
+int xnu_proc_place_frames(unsigned long main_len, unsigned long frames_len, unsigned long line_max)
+{
+    return (int)switch_proc_place_frames(main_len, frames_len, line_max);
+}

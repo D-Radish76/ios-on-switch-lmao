@@ -22,6 +22,8 @@ TASK = re.compile(r'SwitchProc: (\S+)\[(\d+)\] cpu (\d+) ms(?: \(\+(\d+) ms in (
 THREAD = re.compile(r'SwitchProc: (\S+)\[(\d+)\] thread (0x[0-9a-f]+) ')
 STATE = re.compile(r' (blocked|runnable, not run, for|running|idle in its run loop|parked)(?: ([\d.]+) s,)? cpu (\d+) ms')
 FRAME = re.compile(r'dsc 0x[0-9a-f]+|main\+0x[0-9a-f]+')
+CONTINUATION = re.compile(r'SwitchProc: (\S+)\[(\d+)\] thread (0x[0-9a-f]+)(?: user pc| more user frames:)')
+OMITTED = re.compile(r'SwitchProc: (\S+)\[(\d+)\] (\d+) frame lines not written')
 CHAIN_END = re.compile(r'chain ends: ([^;]*);')
 
 
@@ -105,22 +107,37 @@ def round_table(text: str) -> list[str]:
 
 
 def cut_lines(text: str) -> list[dict[str, object]]:
-    """Each cut line with what it still holds: chain hops, whether the chain ended, whether user frames were reached."""
+    """Each cut line with what it still holds: chain hops, whether the chain ended, whether user frames were reached,
+    and whether they are on a line of their own (the same round, the same thread)."""
+    own: set[tuple[int, str]] = set()
+    for number, record in records(text):
+        if found := CONTINUATION.match(record):
+            own.add((number, found[3]))
     out = []
-    for line in lines(text):
-        if not line.endswith(CUT):
+    for number, record in records(text):
+        if not record.endswith(CUT):
             continue
-        found = THREAD.match(line)
+        found = THREAD.match(record)
         out.append(
             {
-                'who': f'{found[1]}[{found[2]}] thread {found[3]}' if found else line[:40],
-                'length': len(line),
-                'hops': line.count(' then waits for '),
-                'chain_ended': ' chain ends:' in line,
-                'user_frames': ', frames' in line or 'dsc 0x' in line or 'main+0x' in line,
+                'who': f'{found[1]}[{found[2]}] thread {found[3]}' if found else record[:40],
+                'length': len(record),
+                'hops': record.count(' then waits for '),
+                'chain_ended': ' chain ends:' in record,
+                'user_frames': ', frames' in record or 'dsc 0x' in record or 'main+0x' in record,
+                'frames_line': bool(found) and (number, found[3]) in own,
             }
         )
     return out
+
+
+def frame_lines_not_written(text: str) -> dict[str, int]:
+    """The processes whose share of a round ran out, with how many frame lines were left out in all."""
+    out: dict[str, int] = defaultdict(int)
+    for _, record in records(text):
+        if found := OMITTED.match(record):
+            out[f'{found[1]}[{found[2]}]'] += int(found[3])
+    return dict(out)
 
 
 def thread_timeline(text: str, tid: str) -> list[dict[str, object]]:
@@ -134,6 +151,10 @@ def thread_timeline(text: str, tid: str) -> list[dict[str, object]]:
         who = THREAD.match(record)
         if not who or who[3] != tid:
             continue
+        if CONTINUATION.match(record) and out:
+            out[-1]['frames'] = [*out[-1]['frames'], *FRAME.findall(record)]  # type: ignore[misc]
+            out[-1]['frames_line'] = True
+            continue
         state = STATE.search(record)
         end = CHAIN_END.search(record)
         out.append(
@@ -146,6 +167,7 @@ def thread_timeline(text: str, tid: str) -> list[dict[str, object]]:
                 'chain_end': end[1] if end else None,
                 'frames': FRAME.findall(record),
                 'cut': record.endswith(CUT),
+                'frames_line': False,
             }
         )
     return out
@@ -177,7 +199,10 @@ def report(text: str) -> str:
         out.append(
             f"  {entry['who']}: {entry['length']} characters, {entry['hops']} hops, "
             f"chain ended {'yes' if entry['chain_ended'] else 'no'}, user frames {'yes' if entry['user_frames'] else 'no'}"
+            + (', frames on their own line' if entry['frames_line'] else '')
         )
+    for who, count in frame_lines_not_written(text).items():
+        out.append(f'{who}: {count} frame lines not written')
     return '\n'.join(out)
 
 

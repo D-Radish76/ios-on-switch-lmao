@@ -120,12 +120,57 @@ TEST_F(Proc, ThreadQuotaKeepsEveryProcessOfARoundInsideIt)
     for (unsigned tasks = 1; tasks <= lim.tasks; tasks++) {
         const unsigned quota = xnu_proc_thread_quota(tasks);
         const unsigned more = std::min(quota, lim.more_frames);
+        const unsigned cap = xnu_proc_extra_cap(tasks, quota);
         EXPECT_GE(quota, 1u);
         EXPECT_LE(quota, lim.thread_lines);
-        // the round line, then for each process its header, its threads and their second lines of frames
-        EXPECT_LE(1 + tasks * (1 + quota + more), lim.lines_round);
+        // the round line, then for each process its header, its thread lines and its extra lines, the note included
+        EXPECT_LE(1 + tasks * (1 + quota + cap), lim.lines_round);
+        // room for the second lines of frames and the note, whatever else wants a line
+        EXPECT_GE(cap, more + 1);
     }
     EXPECT_EQ(xnu_proc_thread_quota(lim.lines_round), 0u);
+}
+
+TEST_F(Proc, ExtraLinesAreWrittenWhileTheyFitAndTheLastLineCountsTheRest)
+{
+    EXPECT_EQ(xnu_proc_extras_written(0, 3), 0u);
+    EXPECT_EQ(xnu_proc_extras_written(3, 3), 3u);  // all fit: no note
+    EXPECT_EQ(xnu_proc_extras_written(4, 3), 2u);  // two lines and the note
+    EXPECT_EQ(xnu_proc_extras_written(12, 3), 2u);
+    EXPECT_EQ(xnu_proc_extras_written(5, 1), 0u);  // only the note
+    EXPECT_EQ(xnu_proc_extras_written(5, 0), 0u);
+    for (unsigned cap = 0; cap < 8; cap++) {
+        for (unsigned wanted = 0; wanted < 16; wanted++) {
+            const unsigned written = xnu_proc_extras_written(wanted, cap);
+            EXPECT_LE(written + (written < wanted && cap > 0 ? 1u : 0u), std::max(cap, written));
+            EXPECT_LE(written, wanted);
+        }
+    }
+}
+
+TEST_F(Proc, WholeProcessStaysInItsShareWhateverTheThreadsWant)
+{
+    // Worst case for each task count: every picked thread wants a frames line and the first ones a second one.
+    for (unsigned tasks = 1; tasks <= lim.tasks; tasks++) {
+        const unsigned quota = xnu_proc_thread_quota(tasks);
+        const unsigned wanted = quota + std::min(quota, lim.more_frames);
+        const unsigned cap = xnu_proc_extra_cap(tasks, quota);
+        const unsigned written = xnu_proc_extras_written(wanted, cap);
+        const unsigned note = written < wanted && cap > 0 ? 1u : 0u;
+        EXPECT_LE(1 + quota + written + note, xnu_proc_share(tasks));
+    }
+}
+
+TEST_F(Proc, UserFramesGoOnTheLineOnlyWhenTheWholeTextFits)
+{
+    constexpr unsigned long kMax = 900;  // a line's buffer, with its end
+    EXPECT_EQ(xnu_proc_place_frames(300, 0, kMax), 0);  // none read (a thread that never reached user space)
+    EXPECT_EQ(xnu_proc_place_frames(kMax, 0, kMax), 0);
+    EXPECT_EQ(xnu_proc_place_frames(300, 200, kMax), 1);
+    EXPECT_EQ(xnu_proc_place_frames(300, kMax - 300 - 1, kMax), 1);  // fills the buffer but for its end
+    EXPECT_EQ(xnu_proc_place_frames(300, kMax - 300, kMax), 2);      // one more would be cut
+    EXPECT_EQ(xnu_proc_place_frames(kMax, 200, kMax), 2);            // the line itself was cut
+    EXPECT_EQ(xnu_proc_place_frames(880, 200, kMax), 2);             // 911 characters: the cut lines seen
 }
 
 TEST_F(Proc, SelectGivesEveryNamePresentAPlaceFirst)
@@ -378,6 +423,20 @@ TEST(ProcSource, EveryReferenceTakenIsDropped)
     EXPECT_EQ(count("thread_deallocate("), 2u);  // a thread that is going away, then each one at the end of its process
     EXPECT_EQ(count("switch_stall_release("), 1u);
     EXPECT_EQ(count("switch_stall_take("), 1u);
+}
+
+TEST(ProcSource, ThreadLinesComeBeforeTheExtraLinesOfTheirProcess)
+{
+    const std::string source = switch_ios::test::SourceText("../switch/diag/proc.c");
+    const std::string task = switch_ios::test::Body(source, "static void proc_report_task(");
+    EXPECT_LT(task.find("proc_report_thread("), task.find("proc_flush_extras("));
+    const std::string thread = switch_ios::test::Body(source, "static void proc_report_thread(");
+    // the thread's own line is logged by proc_log; the extra lines only wait in the table until the flush
+    EXPECT_EQ(thread.find("proc_log(&proc_extras"), std::string::npos);
+    EXPECT_NE(thread.find("switch_proc_place_frames("), std::string::npos);
+    const std::string flush = switch_ios::test::Body(source, "static void proc_flush_extras(");
+    EXPECT_NE(flush.find("switch_proc_extras_written("), std::string::npos);
+    EXPECT_NE(flush.find("frame lines not written"), std::string::npos);
 }
 
 TEST(ProcSource, DebugOnlyAndNothingHeldAcrossTheSleepingCalls)

@@ -241,12 +241,32 @@ static const char *proc_state_name(enum switch_proc_state state)
     return "?";
 }
 
-/* One thread's line (and its second line of frames, for the longest waits), the snapshot released before returning. */
+/* Lines that wait until every thread line of the process is written; they are written while its share lasts. */
+struct proc_extras {
+    unsigned int n;
+    struct stall_line line[2 * SWITCH_PROC_THREAD_LINES];
+};
+
+static struct proc_extras proc_extras;
+
+static struct stall_line *proc_extra_line(const char *process, int pid, uint64_t tid)
+{
+    struct stall_line *l = &proc_extras.line[proc_extras.n++];
+
+    *l = (struct stall_line){.at = 0};
+    switch_stall_put(l, "%s[%d] thread 0x%llx", process, pid, tid);
+    return l;
+}
+
+/*
+ * One thread's line, the snapshot released before returning. Its user frames follow on the line when the whole text
+ * fits, else they are an extra line (a long chain leaves no room); so is the second line of frames of the longest waits.
+ */
 static void proc_report_thread(const struct proc_target *tg, struct proc_thread *pt, bool more_frames,
                                unsigned int *round_left)
 {
     thread_t t = pt->thread;
-    struct stall_line l = {.at = 0}, rest = {.at = 0};
+    struct stall_line l = {.at = 0}, frames = {.at = 0}, rest = {.at = 0};
     char thread_name[64]; /* thread_get_thread_name copies MAXTHREADNAMESIZE bytes */
     char process[STALL_NAME];
     uint64_t ms = pt->info.blocked_ns / 1000000ull;
@@ -274,21 +294,50 @@ static void proc_report_thread(const struct proc_target *tg, struct proc_thread 
         switch_stall_put_wait(&l, &proc_snap);
         switch_stall_put_kernel(&l, "kernel", &proc_snap.wait);
     }
-    switch_stall_put_user(&l, &proc_snap);
+    switch_stall_put_user(&frames, &proc_snap);
     if (more_frames) {
         more = switch_stall_put_user_more(&rest, &proc_snap);
     }
     switch_stall_release(&proc_snap);
+    switch (switch_proc_place_frames(l.at, frames.at, sizeof(l.text))) {
+    case SWITCH_PROC_PLACE_INLINE:
+        switch_stall_put(&l, "%s", frames.text);
+        break;
+    case SWITCH_PROC_PLACE_SEPARATE:
+        switch_stall_put(proc_extra_line(process, tg->pid, pt->info.tid), "%s", frames.text);
+        break;
+    case SWITCH_PROC_PLACE_NONE:
+        break;
+    }
     proc_log(&l, round_left);
     if (more) {
-        struct stall_line m = {.at = 0};
-
-        switch_stall_put(&m, "%s[%d] thread 0x%llx more user frames:%s", process, tg->pid, pt->info.tid, rest.text);
-        proc_log(&m, round_left);
+        switch_stall_put(proc_extra_line(process, tg->pid, pt->info.tid), " more user frames:%s", rest.text);
     }
 }
 
-static void proc_report_task(const struct proc_target *tg, unsigned int quota, uint64_t now_ns, unsigned int *round_left)
+/* The extra lines that fit the process's share, then one line that counts the ones left out. */
+static void proc_flush_extras(const struct proc_target *tg, unsigned int cap, unsigned int *round_left)
+{
+    const unsigned int wanted = proc_extras.n;
+    const unsigned int written = switch_proc_extras_written(wanted, cap);
+    char process[STALL_NAME];
+
+    for (unsigned int i = 0; i < written; i++) {
+        proc_log(&proc_extras.line[i], round_left);
+    }
+    if (written < wanted && cap > 0) {
+        struct stall_line l = {.at = 0};
+
+        switch_task_name(tg->task, process, sizeof(process));
+        switch_stall_put(&l, "%s[%d] %u frame lines not written (the process's share of the round is spent)", process,
+                         tg->pid, wanted - written);
+        proc_log(&l, round_left);
+    }
+    proc_extras.n = 0;
+}
+
+static void proc_report_task(const struct proc_target *tg, unsigned int quota, unsigned int extra_cap, uint64_t now_ns,
+                             unsigned int *round_left)
 {
     static struct proc_thread threads[SWITCH_PROC_THREADS];
     struct switch_proc_thread infos[SWITCH_PROC_THREADS];
@@ -334,6 +383,7 @@ static void proc_report_task(const struct proc_target *tg, unsigned int quota, u
         proc_report_thread(tg, &threads[k], i < SWITCH_PROC_MORE_FRAMES, round_left);
         switch_proc_mark(&proc_seen, infos[k].tid, infos[k].fingerprint, infos[k].cpu_ns, now_ns);
     }
+    proc_flush_extras(tg, extra_cap, round_left);
     for (unsigned int i = 0; i < used; i++) {
         thread_deallocate(threads[i].thread);
     }
@@ -371,7 +421,7 @@ void switch_proc_report(__unused thread_call_param_t p0, __unused thread_call_pa
     for (unsigned int i = 0; i < npicks; i++) {
         const struct proc_target *tg = &targets[picks[i]];
 
-        proc_report_task(tg, quota, now_ns, &round_left);
+        proc_report_task(tg, quota, switch_proc_extra_cap(npicks, quota), now_ns, &round_left);
         task_deallocate(tg->task);
     }
     if (switch_proc_budget_notice(&proc_budget)) {

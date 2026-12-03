@@ -27,6 +27,13 @@ unsigned xnu_proc_budget_take(unsigned want);
 bool xnu_proc_budget_notice(void);
 unsigned xnu_proc_thread_quota(unsigned tasks);
 
+// A process's lines: the share of a round for each of `tasks`, the extra lines it may write beyond header and thread
+// lines, how many of `wanted` extra lines are written, and where user frames go (0 nowhere, 1 on the line, 2 own line).
+unsigned xnu_proc_share(unsigned tasks);
+unsigned xnu_proc_extra_cap(unsigned tasks, unsigned quota);
+unsigned xnu_proc_extras_written(unsigned wanted, unsigned cap);
+int xnu_proc_place_frames(unsigned long main_len, unsigned long frames_len, unsigned long line_max);
+
 // Which processes: candidate i has pid[i], name[i], last[i]; returns how many are picked, indexes in picks.
 unsigned xnu_proc_select(const int *pid, const unsigned *name, const uint64_t *last, unsigned n, unsigned *picks,
                          unsigned max);

@@ -149,27 +149,62 @@ static inline bool switch_proc_budget_notice(struct switch_proc_budget *b)
 }
 
 /*
- * Thread lines for each of `tasks` processes, so that the round line, every header, every thread line and the second
- * line of frames of the first SWITCH_PROC_MORE_FRAMES threads fit in one round: the last process of a round gets as
- * many as the first.
+ * A process's lines in a round, out of its share of the round (SWITCH_PROC_LINES_ROUND less the round line, split by
+ * tasks): its header, `quota` thread lines, and the rest for extra lines, which are second lines of a thread's user
+ * frames. The thread lines come first and are never given up for an extra line. One line of the share is kept for the
+ * note that says extra lines were left out, so the quota leaves at least the second frames lines of
+ * SWITCH_PROC_MORE_FRAMES threads and that note.
  */
+static inline unsigned int switch_proc_share(unsigned int tasks)
+{
+    return tasks == 0 || tasks >= SWITCH_PROC_LINES_ROUND ? 0 : (SWITCH_PROC_LINES_ROUND - 1) / tasks;
+}
+
 static inline unsigned int switch_proc_thread_quota(unsigned int tasks)
 {
-    unsigned int avail, quota;
+    const unsigned int share = switch_proc_share(tasks);
+    unsigned int quota;
 
-    if (tasks == 0 || tasks >= SWITCH_PROC_LINES_ROUND) {
-        return 0;
-    }
-    avail = (SWITCH_PROC_LINES_ROUND - 1) / tasks;
-    avail = avail > 0 ? avail - 1 : 0;
     for (quota = SWITCH_PROC_THREAD_LINES; quota > 0; quota--) {
         const unsigned int more = quota < SWITCH_PROC_MORE_FRAMES ? quota : SWITCH_PROC_MORE_FRAMES;
 
-        if (quota + more <= avail) {
+        if (share > 0 && 1 + quota + more + 1 <= share) {
             break;
         }
     }
     return quota;
+}
+
+/* Lines a process may write beyond its header and thread lines, the note included. */
+static inline unsigned int switch_proc_extra_cap(unsigned int tasks, unsigned int quota)
+{
+    const unsigned int share = switch_proc_share(tasks);
+
+    return share > 1 + quota ? share - 1 - quota : 0;
+}
+
+/* How many of `wanted` extra lines are written: all that fit, else one less than the cap, the note taking the last line. */
+static inline unsigned int switch_proc_extras_written(unsigned int wanted, unsigned int cap)
+{
+    if (wanted <= cap) {
+        return wanted;
+    }
+    return cap > 0 ? cap - 1 : 0;
+}
+
+/* Where a thread's user frames go: on its line when the whole text fits, else a line of their own. */
+enum switch_proc_place {
+    SWITCH_PROC_PLACE_NONE = 0, /* no user frames were read: nothing to place */
+    SWITCH_PROC_PLACE_INLINE,
+    SWITCH_PROC_PLACE_SEPARATE,
+};
+
+static inline enum switch_proc_place switch_proc_place_frames(size_t main_len, size_t frames_len, size_t line_max)
+{
+    if (frames_len == 0) {
+        return SWITCH_PROC_PLACE_NONE;
+    }
+    return main_len + frames_len < line_max ? SWITCH_PROC_PLACE_INLINE : SWITCH_PROC_PLACE_SEPARATE;
 }
 
 /*

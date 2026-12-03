@@ -336,6 +336,18 @@ class GuiPointsTest(unittest.TestCase):
         self.assertEqual(found[0], 'direct')
         self.assertIn('2 lines, last at 41 s: idle in its run loop for 10.2 s', found[1])
 
+    def test_switchproc_lines_are_not_stall_lines(self):
+        blocked = '[    13.000000] SwitchStall: SpringBoard[26] main thread 0x10d blocked 2.1 s (since 11.0 s of uptime, pri 47): x'
+        proc = [
+            '[    13.000200] SwitchProc: backboardd[58] thread 0x1e8 - blocked 88.0 s, cpu 7 ms, pri 31: ulock; chain ends: x; [cut]',
+            '[    13.000300] SwitchProc: backboardd[58] thread 0x1e8 user pc dsc 0x1 lr main+0x2, frames dsc 0x3',
+            '[    13.000400] SwitchProc: backboardd[58] thread 0x1e8 more user frames: frames after the first 8: dsc 0x4',
+            "[    13.000500] SwitchProc: backboardd[58] 2 frame lines not written (the process's share of the round is spent)",
+            '[    13.000600] SwitchProc: lsd[103] thread 0x338 - blocked 3.0 s, cpu 0 ms, pri 47: then waits for SpringBoard[26] thread 0x10d (x);',
+        ]
+        found = gui.judge([*log(), blocked, *proc], None)['springboard-wait']
+        self.assertIn('1 lines, last at 13 s: blocked 2.1 s', found[1])
+
     def test_the_frames_line_after_a_stall_line_is_not_a_stall_line(self):
         blocked = '[    13.000000] SwitchStall: SpringBoard[26] main thread 0x10d blocked 2.1 s (since 11.0 s of uptime, pri 47): x'
         more = '[    13.000100] SwitchStall: SpringBoard[26] thread 0x10d more user frames: frames after the first 8: dsc 0x1 dsc 0x2'
