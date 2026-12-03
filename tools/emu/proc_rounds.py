@@ -1,45 +1,111 @@
-"""SwitchProc's rounds read back from a kernel log: the CPU of each process by round, and which lines were cut."""
+"""SwitchProc's rounds read back from a kernel log: CPU by round, which processes came and went, cut lines, one thread.
 
+os_log writes into the msgbuf with no newline, so the records of one log run together: SwitchProc's lines, other
+messages and, when the msgbuf has been read twice, the same records again. A record here starts at `SwitchProc: ` and
+ends at a newline, a timestamp, the next record, another Switch* message, or the ` [cut]` mark that ends a cut line.
+Any other message run straight onto a record that was not cut stays at its end; it changes no field read here unless it
+begins with a hex digit right after a frame.
+"""
+
+import argparse
 import re
-import sys
 from collections import defaultdict
 from pathlib import Path
 
+PREFIX = 'SwitchProc: '
+CUT = ' [cut]'
+BOUNDARY = re.compile(
+    r'\n|\[\s*\d+\.\d+\]: |' + re.escape(PREFIX) + r'|Switch(?:Stall|Crash|CPU|Sched|Busy|Display)\b'
+)
 ROUND = re.compile(r'SwitchProc: round (\d+) at ([\d.]+) s \(([^)]*)\): (\d+) of (\d+) processes')
 TASK = re.compile(r'SwitchProc: (\S+)\[(\d+)\] cpu (\d+) ms(?: \(\+(\d+) ms in ([\d.]+) s\)| \(first look\)), (\d+) threads')
 THREAD = re.compile(r'SwitchProc: (\S+)\[(\d+)\] thread (0x[0-9a-f]+) ')
-CUT = ' [cut]'
+STATE = re.compile(r' (blocked|runnable, not run, for|running|idle in its run loop|parked)(?: ([\d.]+) s,)? cpu (\d+) ms')
+FRAME = re.compile(r'dsc 0x[0-9a-f]+|main\+0x[0-9a-f]+')
+CHAIN_END = re.compile(r'chain ends: ([^;]*);')
+
+
+def records(text: str) -> list[tuple[int, str]]:
+    """(round, record) once each, in order. Within one round a record seen twice is one record."""
+    out: list[tuple[int, str]] = []
+    seen: set[tuple[int, str]] = set()
+    current = 0
+    for start in (m.start() for m in re.finditer(re.escape(PREFIX), text)):
+        end = BOUNDARY.search(text, start + len(PREFIX))
+        record = text[start : end.start() if end else len(text)].rstrip()
+        cut = record.find(CUT)
+        if cut >= 0:
+            record = record[: cut + len(CUT)]
+        if found := ROUND.match(record):
+            current = int(found[1])
+        if (current, record) not in seen:
+            seen.add((current, record))
+            out.append((current, record))
+    return out
 
 
 def lines(text: str) -> list[str]:
-    """The SwitchProc lines once each, in order: the log can hold a line twice (a replayed msgbuf)."""
-    seen: set[str] = set()
-    out = []
-    for raw in text.splitlines():
-        at = raw.find('SwitchProc: ')
-        if at < 0 or raw[at:] in seen:
-            continue
-        seen.add(raw[at:])
-        out.append(raw[at:])
-    return out
+    return [record for _, record in records(text)]
 
 
 def cpu_by_round(text: str) -> dict[tuple[str, int], list[tuple[int, float, int, int | None]]]:
     """(name, pid) -> [(round, uptime s, cpu ms, ms used since the last round or None)]."""
     table: dict[tuple[str, int], list[tuple[int, float, int, int | None]]] = defaultdict(list)
-    current, uptime = 0, 0.0
-    for line in lines(text):
-        if found := ROUND.match(line):
-            current, uptime = int(found[1]), float(found[2])
-        elif found := TASK.match(line):
+    uptime = 0.0
+    for current, record in records(text):
+        if found := ROUND.match(record):
+            uptime = float(found[2])
+        elif found := TASK.match(record):
             table[(found[1], int(found[2]))].append(
                 (current, uptime, int(found[3]), int(found[4]) if found[4] is not None else None)
             )
     return table
 
 
+def round_times(text: str) -> dict[int, tuple[float, str]]:
+    return {int(m[1]): (float(m[2]), m[3]) for _, r in records(text) if (m := ROUND.match(r))}
+
+
+def lifetimes(text: str) -> list[str]:
+    """Each (name, pid) with the first and last round that reported it, in the order they first appeared."""
+    times = round_times(text)
+    out = []
+    for (name, pid), rows in cpu_by_round(text).items():
+        first, last = rows[0], rows[-1]
+        out.append(
+            f'{name}[{pid}] rounds {first[0]} to {last[0]} ({times.get(first[0], (0.0,))[0]:.1f} to '
+            f'{times.get(last[0], (0.0,))[0]:.1f} s), last cpu {last[2]} ms'
+        )
+    return out
+
+
+def round_table(text: str) -> list[str]:
+    """Per round: the time, and each process's CPU used since the round before; who appeared and who is gone."""
+    times = round_times(text)
+    by_round: dict[int, dict[tuple[str, int], int | None]] = defaultdict(dict)
+    for key, rows in cpu_by_round(text).items():
+        for number, _, _, delta in rows:
+            by_round[number][key] = delta
+    out = []
+    previous: set[tuple[str, int]] = set()
+    for number in sorted(by_round):
+        here = set(by_round[number])
+        parts = [
+            f'{name}[{pid}] {"first" if d is None else "+" + str(d) + " ms"}'
+            for (name, pid), d in sorted(by_round[number].items(), key=lambda kv: kv[0][1])
+        ]
+        notes = [f'new {n}[{p}]' for n, p in sorted(here - previous, key=lambda k: k[1])] if previous else []
+        notes += [f'gone {n}[{p}]' for n, p in sorted(previous - here, key=lambda k: k[1])]
+        out.append(
+            f'round {number:2d} at {times.get(number, (0.0, ""))[0]:7.1f} s: ' + ', '.join(parts)
+            + (f'   <{"; ".join(notes)}>' if notes else '')
+        )
+        previous = here
+    return out
+
+
 def cut_lines(text: str) -> list[dict[str, object]]:
-    """Each cut line with what it still holds: chain hops, whether user frames were reached."""
+    """Each cut line with what it still holds: chain hops, whether the chain ended, whether user frames were reached."""
     out = []
     for line in lines(text):
         if not line.endswith(CUT):
@@ -57,24 +123,19 @@ def cut_lines(text: str) -> list[dict[str, object]]:
     return out
 
 
-STATE = re.compile(r' (blocked|runnable, not run, for|running|idle in its run loop|parked)(?: ([\d.]+) s,)? cpu (\d+) ms')
-FRAME = re.compile(r'dsc 0x[0-9a-f]+|main\+0x[0-9a-f]+')
-CHAIN_END = re.compile(r'chain ends: ([^;]*);')
-
-
 def thread_timeline(text: str, tid: str) -> list[dict[str, object]]:
     """One thread's lines in round order: uptime, state, seconds blocked, cpu, where its chain ends, its frames."""
     out = []
     uptime = 0.0
-    for line in lines(text):
-        if found := ROUND.match(line):
+    for _, record in records(text):
+        if found := ROUND.match(record):
             uptime = float(found[2])
             continue
-        who = THREAD.match(line)
+        who = THREAD.match(record)
         if not who or who[3] != tid:
             continue
-        state = STATE.search(line)
-        end = CHAIN_END.search(line)
+        state = STATE.search(record)
+        end = CHAIN_END.search(record)
         out.append(
             {
                 'who': f'{who[1]}[{who[2]}]',
@@ -83,8 +144,8 @@ def thread_timeline(text: str, tid: str) -> list[dict[str, object]]:
                 'seconds': float(state[2]) if state and state[2] else None,
                 'cpu_ms': int(state[3]) if state else None,
                 'chain_end': end[1] if end else None,
-                'frames': FRAME.findall(line),
-                'cut': line.endswith(CUT),
+                'frames': FRAME.findall(record),
+                'cut': record.endswith(CUT),
             }
         )
     return out
@@ -103,14 +164,13 @@ def timeline_report(text: str, tid: str) -> str:
     return '\n'.join(out)
 
 
+def rounds_report(text: str, first: int, last: int) -> str:
+    """Every record of rounds first to last, as written."""
+    return '\n'.join(record for number, record in records(text) if first <= number <= last)
+
+
 def report(text: str) -> str:
-    out = []
-    for (name, pid), rows in sorted(cpu_by_round(text).items(), key=lambda kv: kv[0][1]):
-        out.append(f'{name}[{pid}]')
-        out.extend(
-            f'  round {r:3d} at {t:7.1f} s  cpu {cpu:7d} ms  ' + (f'+{d} ms' if d is not None else 'first look')
-            for r, t, cpu, d in rows
-        )
+    out = ['processes:'] + ['  ' + line for line in lifetimes(text)] + ['rounds:'] + ['  ' + r for r in round_table(text)]
     cut = cut_lines(text)
     out.append(f'{len(cut)} cut lines')
     for entry in cut:
@@ -122,5 +182,16 @@ def report(text: str) -> str:
 
 
 if __name__ == '__main__':
-    log = Path(sys.argv[1]).read_text(errors='replace')
-    print(timeline_report(log, sys.argv[2]) if len(sys.argv) > 2 else report(log))
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('log', type=Path)
+    parser.add_argument('thread', nargs='?', help='a thread id such as 0x338: its lines by round')
+    parser.add_argument('--rounds', help='FIRST:LAST: every record of those rounds')
+    args = parser.parse_args()
+    log = args.log.read_text(errors='replace')
+    if args.rounds:
+        low, _, high = args.rounds.partition(':')
+        print(rounds_report(log, int(low), int(high or low)))
+    elif args.thread:
+        print(timeline_report(log, args.thread))
+    else:
+        print(report(log))

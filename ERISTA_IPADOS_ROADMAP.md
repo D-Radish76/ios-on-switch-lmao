@@ -1089,6 +1089,66 @@ From the same three outputs: lsd's CPU delta per round, the wrapper `0x2ce` seco
 
 The opcode and the lock address are the two facts the log lacks. `thread->wait_event` of a ulock waiter is its `ull_t` and stays valid while the thread waits (the waiter holds a reference); `ull->ull_opcode`, `ull->ull_key.ulk_addr` and `thread_tid(ull->ull_owner)` could be read under the waiter's thread lock, and printed as `ulock opcode N addr 0x...` by `switch_stall_put_blocked`. `ull_t` is private to `sys_ulock.c`, so it needs one DEBUG accessor there (like `kdp_ulock_find_owner`), and one per tree: the structs match today, which a test would pin. It is held back until the symbol analysis says whether it is needed: if the lowest frame already names the library function, the opcode is known without a run.
 
+### lsd's CPU, the ulock wait and the wrapper's pid (Mac 2026-12-03 20:04 JST, run ios17-erista-20261203-193442)
+
+- **lsd[103] process CPU:** 45578, 63647, 64613, 64653 ms; the increments over the last rounds 18068, 966, 40 ms.
+- **lsd thread `0x338`:** blocked 16.4, 76.5, 136.6 s, thread CPU 0 ms; the ulock's turnstile and event are the same in every line. User PC `0x1cb786bdc`, LR `0x18f558a80`; first eight frames `0x18f558e40`, `0x187d7cb08`, `0x187d7ca24`, `0x186ed0490`, `0x186ecf460`, `0x186ece7e4`, `0x186ece6c0`, `0x1dd674ee8`. 19 frames are the same as those of `0x2ae` in the earlier run: the same wait site in two runs.
+- **migrationpluginwrapper:** PID 127 stays at 67 ms, thread `0x2ce` at 22 ms, waiting up to 140 s. Later a PID 296 is seen, CPU 566 then 1948 ms.
+- **datamigrator thread `0x21c`:** blocked time 140.3 s, then 4.1 s; CPU 105 then 107 ms; same IPC port and stack.
+
+Reading, from these numbers only: lsd's CPU stopped growing between the later rounds; the datamigrator thread then had a new, short wait at the same port and stack, with 2 ms of CPU between: it was woken, ran, and waited again at the same place (blocked time counts from the last time the thread ran). A wrapper with a new pid appears. These happen in the same stretch of rounds; that they are one chain of cause is not shown, the order within a 30 s round is not known, and nothing here says the migration is faulty, a deadlock exists or the ulock code is wrong.
+
+### proc_rounds and the real log format
+
+The first `proc_rounds` assumed one record per line and printed "0 cut lines" on the real log. `os_log` writes into the msgbuf with no newline (`_os_log_with_args_internal(..., addcr FALSE)`; only `printf` lines such as `SwitchCrash` end in one), so records run together, the msgbuf can be read twice, and another message can follow a cut line directly. `proc_rounds.py` now takes a record from `SwitchProc: ` to a newline, a timestamp, the next record, another `SwitchStall`, `SwitchCrash`, `SwitchCPU`, `SwitchSched`, `SwitchBusy` or `SwitchDisplay` message, or the ` [cut]` mark; a record seen twice in one round counts once. 15 host tests over a fixture with those shapes; mutants of each rule killed. A different message that directly follows an uncut record stays at its end, which changes no field unless it begins with a hex digit right after a frame. The real log was not available here: the fixture shapes follow the kernel source and the Mac's description, so run it once on `kernel.log` before trusting the counts.
+
+```sh
+LOG=out/emu/ios17-erista-20261203-193442/kernel.log
+python3 -m tools.emu.proc_rounds "$LOG"                    # processes with their first and last round, CPU by round, who came and went, cut lines
+python3 -m tools.emu.proc_rounds "$LOG" --rounds 8:10      # every SwitchProc record of rounds 8 to 10 (192.1 to 222.2 s)
+python3 -m tools.emu.proc_rounds "$LOG" 0x338              # one thread by round (also its "more user frames" lines)
+```
+
+If the output still says `0 cut lines` while `grep -a -c '\[cut\]' "$LOG"` is 45, send 600 characters around one `[cut]` (`grep -a -o '.\{300\}\[cut\].\{300\}' "$LOG" | head -1`): the boundary is then something this version does not know.
+
+### Rounds 8 to 10, in order
+
+1. `--rounds 8:10`: for each round its time and why (heartbeat or a SpringBoard stall event), the four process lines with their CPU increments, and the thread lines that changed.
+2. In the `rounds:` table the line of each round ends in `<new ...; gone ...>` where a pid appears or disappears: that gives the round in which 127 was last reported and 296 first.
+3. The lsd increments (18068, 966, 40 ms) put the end of its work between two rounds; `0x338`'s next line after that (state, seconds blocked) and the wrapper `0x2ce` line show what changed in the round after.
+4. SpringBoard's side: the end of its check-in wait is a `SwitchStall` line, not a SwitchProc one: `grep -a -o 'SwitchStall: SpringBoard\[[0-9]*\] main thread[^S]\{0,160\}' "$LOG"` and read the times in those lines (the log has no timestamps of its own).
+
+### Wrapper pid 127 to 296: what it was
+
+The kernel log keeps only what the diagnostics write. A crash is logged (`SwitchCrash`, with the exit reason), a normal exit or a kill that is not a core-dump signal is not, and the arguments (which plugin) are not recorded at all.
+
+```sh
+python3 -m tools.emu.proc_rounds "$LOG" | grep -a "migrat"                       # lifetimes of both pids
+grep -a -o 'SwitchCrash: [^S]*\[\(127\|296\)\][^S]*' "$LOG"                   # a crash of either
+grep -a -o 'SwitchCPU[^S]*\[\(127\|296\)\][^S]*' "$LOG"                       # a CPU limit event
+python3 -m tools.emu.proc_rounds "$LOG" 0x2ce | tail -6                       # its last lines before it was gone
+python3 -m tools.emu.proc_rounds "$LOG" | grep -a "round\|<" | head -30       # the round of the change
+```
+
+What each outcome means: a `SwitchCrash` line for 127 is a crash with its reason; none, with `gone` in a later round, is an exit or a kill that does not dump core (the log cannot say which); a 296 with the same name and a few seconds of difference is another instance of the same binary, and which plugin it serves is not in the log. The exit status, the parent and the first argument would settle it: a DEV/DEBUG line for the four families in `switch_diag_proc_exit` (the status `rv`, `p_exit_reason`, the parent's pid and name) and in the exec hook (the first argument). Not implemented; it changes kernel code, which was held back this time.
+
+### lsd's 19 frames
+
+The eight addresses above are cache addresses; the rest are in the `more user frames` line. Symbols (the Mac has the cache and the a2s file; this environment has neither):
+
+```sh
+A2S=~/Library/Caches/switch-ios/symbols/21H461-arm64.a2s
+DSC=/tmp/switch-cryptex/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64
+{ python3 -m tools.emu.proc_rounds "$LOG" 0x338 | grep -o 'dsc 0x[0-9a-f]*'; echo "dsc 0x1cb786bdc"; echo "dsc 0x18f558a80"; } |
+  awk '!seen[$0]++' | while read -r _ a; do echo "== $a"; ipsw dyld a2s "$DSC" "$a" --cache "$A2S" -i; done
+```
+
+Read from the bottom: the first frame above the syscall stub is the library function that called `__ulock_wait` (its name tells the opcode, see the ulock note above); the frames above it are lsd's own work through libraries up to a `main+` frame, if any. LR `0x18f558a80` is the return address of the call out of the leaf; PC `0x1cb786bdc` is inside the syscall wrapper. The frame list and its functions are what to send back: they name the wait and the code that has to signal it, and with the next lsd line that is running or runnable the thread that does the work.
+
+### Cut line choice (B or C)
+
+Held until `proc_rounds` has read the real log: the `cut lines` part lists, for each cut line, how many hops, whether the chain ended and whether user frames were reached; B (frames on their own line only when a line would be cut) if the chain is complete and only frames are lost, C (shorter hops) if chains are cut.
+
 ### Is the sync reply the same thing as the held completion block
 
 Two readings:

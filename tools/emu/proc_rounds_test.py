@@ -1,67 +1,122 @@
-"""proc_rounds.py over lines in the form SwitchProc writes them."""
+"""proc_rounds.py over the form the kernel log really has: os_log writes no newlines, so records run together."""
 
 import unittest
 
 from tools.emu import proc_rounds
 
-LOG = '\n'.join(
+HEAD = 'SwitchProc: round {n} at {t} s (heartbeat): 4 of 4 processes'
+LSD = 'SwitchProc: lsd[103] cpu {cpu} ms (+{d} ms in 30.0 s), 12 threads: 9 idle in a run loop, 2 parked, 0 unchanged, 1 not shown;'
+LSD_FIRST = 'SwitchProc: lsd[103] cpu 45578 ms (first look), 12 threads: 9 idle in a run loop, 2 parked, 0 unchanged, 1 not shown;'
+THREAD = 'SwitchProc: lsd[103] thread 0x338 - blocked {s} s, cpu 0 ms, pri 47: ulock; chain ends: the wait names no owner thread; dsc 0x18f558e40 dsc 0x187d7cb08 main+0x2277c'
+WRAP = 'SwitchProc: com.apple.migrat[{pid}] cpu {cpu} ms (+{d} ms in 30.0 s), 4 threads: 2 idle in a run loop, 0 parked, 0 unchanged, 2 not shown;'
+CUT_LINE = 'SwitchProc: com.apple.datami[104] thread 0x21c - blocked 80.2 s, cpu 3 ms, pri 31: a then waits for lsd[103] thread 0x2ae (x); then waits for a[1] thread 0x1 (y); dsc 0x1 [cut]'
+
+
+def stamp(seconds: float) -> str:
+    return f'[{seconds:10.6f}]: '
+
+
+# One run together: timestamps in front of some records, none before others, a different message straight after a cut
+# line and straight after a normal one, and a SpringBoard line in between.
+RUN = ''.join(
     [
-        '[ 41.3]: SwitchProc: round 1 at 41.3 s (heartbeat): 2 of 2 processes',
-        '[ 41.3]: SwitchProc: lsd[101] cpu 2540 ms (first look), 12 threads: 9 idle in a run loop, 2 parked, 0 unchanged, 1 not shown;',
-        '[ 71.4]: SwitchProc: round 2 at 71.4 s (a SpringBoard stall began or ended): 2 of 2 processes',
-        '[ 71.4]: SwitchProc: lsd[101] cpu 4895 ms (+2355 ms in 30.1 s), 12 threads: 9 idle in a run loop, 2 parked, 0 unchanged, 1 not shown',
-        '[ 71.4]: SwitchProc: lsd[101] cpu 4895 ms (+2355 ms in 30.1 s), 12 threads: 9 idle in a run loop, 2 parked, 0 unchanged, 1 not shown',
-        '[ 71.4]: SwitchProc: com.apple.datami[102] cpu 55 ms (first look), 4 threads: 2 idle in a run loop, 0 parked, 0 unchanged, 2 not shown',
-        '[ 71.4]: SwitchProc: com.apple.datami[102] thread 0x21c - blocked 80.2 s, cpu 3 ms, pri 31: a then waits for lsd[101] thread 0x2ae (x); then waits for a[1] thread 0x1 (y); chain ends: no owner; dsc 0x1 [cut]',
-        '[ 71.4]: SwitchProc: lsd[101] thread 0x2ae - blocked 3.0 s, cpu 3 ms, pri 31: ulock, frames dsc 0x1 main+0x2',
+        stamp(41.3) + HEAD.format(n=1, t='41.3'),
+        stamp(41.3) + LSD_FIRST,
+        THREAD.format(s='16.4'),
+        stamp(71.4) + HEAD.format(n=2, t='71.4'),
+        LSD.format(cpu=63647, d=18069),
+        CUT_LINE + stamp(71.5) + 'SwitchStall: SpringBoard[26] main thread 0x10e blocked 2.3 s',
+        WRAP.format(pid=127, cpu=67, d=0),
+        THREAD.format(s='76.5') + 'SwitchSched 1/2 something',
+        stamp(101.4) + HEAD.format(n=3, t='101.4'),
+        LSD.format(cpu=64613, d=966),
+        WRAP.format(pid=296, cpu=566, d=566),
+        THREAD.format(s='136.6') + 'IOKit message with no newline',
     ]
 )
+TWICE = RUN + '\n' + RUN
 
 
-class ProcRoundsTest(unittest.TestCase):
-    def test_a_line_found_twice_counts_once(self):
-        self.assertEqual(len([x for x in proc_rounds.lines(LOG) if 'cpu 4895' in x]), 1)
+class RecordsTest(unittest.TestCase):
+    def test_records_run_together_are_split(self):
+        found = proc_rounds.lines(RUN)
+        self.assertEqual(sum(1 for r in found if r.startswith('SwitchProc: round')), 3)
+        self.assertEqual(len(found), 12)
+        self.assertTrue(all(r.startswith('SwitchProc: ') for r in found))
 
+    def test_a_cut_line_ends_at_its_mark_whatever_follows(self):
+        (cut,) = proc_rounds.cut_lines(RUN)
+        self.assertEqual(cut['who'], 'com.apple.datami[104] thread 0x21c')
+        self.assertEqual(cut['hops'], 2)
+        self.assertFalse(cut['chain_ended'])
+        self.assertTrue(cut['user_frames'])
+        self.assertTrue(all(not r.endswith('SwitchStall') for r in proc_rounds.lines(RUN)))
+        self.assertTrue([r for r in proc_rounds.lines(RUN) if '[cut]' in r][0].endswith('[cut]'))
+
+    def test_a_cut_line_followed_by_anything_ends_at_its_mark(self):
+        found = proc_rounds.lines(CUT_LINE + 'IOKit: some other message' + 'x' * 5)
+        self.assertEqual(found, [CUT_LINE])
+
+    def test_other_switch_messages_and_newlines_end_a_record(self):
+        for text in (THREAD.format(s='1.0') + 'SwitchSched 1/2 x', THREAD.format(s='1.0') + '\nplain line', THREAD.format(s='1.0') + 'SwitchStall: SpringBoard'):
+            self.assertEqual(proc_rounds.lines(text), [THREAD.format(s='1.0')])
+        self.assertFalse(any('SwitchSched' in r or 'SwitchStall' in r for r in proc_rounds.lines(RUN)))
+
+    def test_a_log_read_twice_gives_the_same_records(self):
+        self.assertEqual(proc_rounds.lines(TWICE), proc_rounds.lines(RUN))
+        self.assertEqual(len(proc_rounds.cut_lines(TWICE)), 1)
+
+    def test_timestamps_end_a_record(self):
+        found = proc_rounds.lines('SwitchProc: lsd[1] thread 0x1 - blocked 1.0 s, cpu 0 ms, pri 1: x' + stamp(5.0) + 'other')
+        self.assertEqual(found, ['SwitchProc: lsd[1] thread 0x1 - blocked 1.0 s, cpu 0 ms, pri 1: x'])
+
+
+class TablesTest(unittest.TestCase):
     def test_cpu_by_round_per_process(self):
-        table = proc_rounds.cpu_by_round(LOG)
-        self.assertEqual(table[('lsd', 101)], [(1, 41.3, 2540, None), (2, 71.4, 4895, 2355)])
-        self.assertEqual(table[('com.apple.datami', 102)], [(2, 71.4, 55, None)])
+        table = proc_rounds.cpu_by_round(TWICE)
+        self.assertEqual(table[('lsd', 103)], [(1, 41.3, 45578, None), (2, 71.4, 63647, 18069), (3, 101.4, 64613, 966)])
+        self.assertEqual(table[('com.apple.migrat', 127)], [(2, 71.4, 67, 0)])
 
     def test_thread_lines_are_not_process_lines(self):
-        self.assertEqual(len(proc_rounds.cpu_by_round(LOG)), 2)
+        self.assertEqual(len(proc_rounds.cpu_by_round(RUN)), 3)
 
-    def test_cut_line_shows_what_it_still_holds(self):
-        (cut,) = proc_rounds.cut_lines(LOG)
-        self.assertEqual(cut['who'], 'com.apple.datami[102] thread 0x21c')
-        self.assertEqual(cut['hops'], 2)
-        self.assertTrue(cut['chain_ended'])
-        self.assertTrue(cut['user_frames'])
+    def test_a_process_that_goes_and_one_that_comes(self):
+        text = '\n'.join(proc_rounds.round_table(RUN))
+        self.assertIn('round  3 at   101.4 s', text)
+        self.assertIn('new com.apple.migrat[296]', text)
+        self.assertIn('<new com.apple.migrat[296]; gone com.apple.migrat[127]>', text)
+        self.assertIn('+966 ms', text)
 
-    def test_report_names_every_process_and_the_cut_count(self):
-        text = proc_rounds.report(LOG)
-        self.assertIn('lsd[101]', text)
-        self.assertIn('1 cut lines', text)
+    def test_lifetimes_name_first_and_last_round(self):
+        found = proc_rounds.lifetimes(RUN)
+        self.assertIn('com.apple.migrat[127] rounds 2 to 2 (71.4 to 71.4 s), last cpu 67 ms', found)
+        self.assertIn('com.apple.migrat[296] rounds 3 to 3 (101.4 to 101.4 s), last cpu 566 ms', found)
+
+    def test_report_has_every_part(self):
+        text = proc_rounds.report(TWICE)
+        for part in ('processes:', 'rounds:', '1 cut lines', 'lsd[103]'):
+            self.assertIn(part, text)
 
     def test_empty_log(self):
-        self.assertEqual(proc_rounds.report('nothing'), '0 cut lines')
+        self.assertEqual(proc_rounds.report('nothing'), 'processes:\nrounds:\n0 cut lines')
 
+
+class ThreadTest(unittest.TestCase):
     def test_one_threads_lines_across_rounds(self):
-        log = LOG + '\n' + '\n'.join(
-            [
-                'SwitchProc: round 3 at 101.4 s (heartbeat): 2 of 2 processes',
-                'SwitchProc: lsd[101] thread 0x2ae - blocked 80.5 s, cpu 3 ms, pri 31: ulock; chain ends: the wait names no owner thread; dsc 0x5 main+0x9',
-            ]
-        )
-        rows = proc_rounds.thread_timeline(log, '0x2ae')
-        self.assertEqual([r['uptime'] for r in rows], [71.4, 101.4])
-        self.assertEqual(rows[1]['seconds'], 80.5)
+        rows = proc_rounds.thread_timeline(TWICE, '0x338')
+        self.assertEqual([r['uptime'] for r in rows], [41.3, 71.4, 101.4])
+        self.assertEqual([r['seconds'] for r in rows], [16.4, 76.5, 136.6])
         self.assertEqual(rows[1]['chain_end'], 'the wait names no owner thread')
-        self.assertEqual(rows[1]['frames'], ['dsc 0x5', 'main+0x9'])
-        self.assertIsNone(rows[0]['chain_end'])
-        self.assertIn('thread 0x2ae: 2 lines', proc_rounds.timeline_report(log, '0x2ae'))
+        self.assertEqual(rows[0]['frames'], ['dsc 0x18f558e40', 'dsc 0x187d7cb08', 'main+0x2277c'])
+        self.assertIn('thread 0x338: 3 lines', proc_rounds.timeline_report(RUN, '0x338'))
 
     def test_a_thread_that_is_not_there(self):
-        self.assertEqual(proc_rounds.thread_timeline(LOG, '0x999'), [])
+        self.assertEqual(proc_rounds.thread_timeline(RUN, '0x999'), [])
+
+    def test_records_of_chosen_rounds(self):
+        text = proc_rounds.rounds_report(TWICE, 3, 3)
+        self.assertTrue(text.startswith('SwitchProc: round 3'))
+        self.assertNotIn('round 2', text)
 
 
 if __name__ == '__main__':
