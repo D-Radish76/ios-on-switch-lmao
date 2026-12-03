@@ -22,29 +22,7 @@ if [ "$TIDS" = auto ]; then TIDS=$($PR "$LOG" --threads "$PROC"); echo "threads 
 FRAME=${5:-main+0x81e90}
 ROUNDS=${ROUNDS:-last:8}
 
-resolve() { # dsc and main+ addresses on stdin, one per line; $1 is the binary the main+ frames belong to (default PROCESS)
-  WHICH=${1:-$PROC}
-  BIN=$(find "$SYS" -name "$WHICH" -type f 2>/dev/null | head -1)
-  sort -u | while read -r kind addr; do
-    [ -n "$kind" ] || continue
-    case "$kind" in
-    dsc)
-      if command -v ipsw >/dev/null 2>&1 && [ -f "$A2S" ]; then
-        printf '  dsc %s  ' "$addr"; ipsw dyld a2s "$DSC" "$addr" --cache "$A2S" -i 2>&1 | tail -1
-      else
-        echo "  dsc $addr  (no ipsw or symbol cache here)"
-      fi ;;
-    *)
-      off=${kind#main+}
-      if [ -n "$BIN" ] && command -v nm >/dev/null 2>&1; then
-        at=$(printf '%016x' $((0x100000000 + off)))
-        printf '  %s  ' "$kind"; nm -n "$BIN" | awk -v a="$at" '$1 <= a' | tail -1
-      else
-        echo "  $kind  (no $WHICH binary under $SYS)"
-      fi ;;
-    esac
-  done
-}
+. "$(dirname "$0")/resolve_frames.sh"
 
 {
   echo "== run verdict (gui.json, points.json, files, hashes of the kernel files in the run)"
@@ -59,15 +37,18 @@ resolve() { # dsc and main+ addresses on stdin, one per line; $1 is the binary t
   $PR "$LOG"
   echo; echo "== rounds $ROUNDS, whole records"
   $PR "$LOG" --rounds "$ROUNDS"
-  WRAPPERS="$($PR "$LOG" --pids com.apple.migrat) $($PR "$LOG" --pids migrationplugin)"
+  WRAPPERS="$($PR "$LOG" --pids migrat)"
+  WRAPBIN=$(find "$SYS" -type f \( -name migrationpluginwrapper -o -name 'com.apple.migrationpluginwrapper' -o -name '*migrationplugin*' \) 2>/dev/null | head -3)
+  echo "wrapper binary search under $SYS (names migrationpluginwrapper, com.apple.migrationpluginwrapper, *migrationplugin*): ${WRAPBIN:-nothing found}"
+  [ -n "$WRAPBIN" ] && ls -l $WRAPBIN
   echo; echo "== plugin wrapper pids: $WRAPPERS"
   for pid in $WRAPPERS; do
     echo; echo "== wrapper [$pid]: every record of rounds $ROUNDS"
     $PR "$LOG" --rounds "$ROUNDS" --match "[$pid]"
-    echo "-- whole frames of wrapper [$pid]"
-    $PR "$LOG" --rounds "$ROUNDS" --match "[$pid]" --addresses | resolve migrationpluginwrapper
-    echo "-- SwitchCrash records naming [$pid]"
-    $PR "$LOG" --records SwitchCrash --match "[$pid]"
+    echo "-- whole frames of wrapper [$pid] (main+ means within 256 MB above the main executable's header: a plug-in loaded after it can be there, so a main+ offset past the end of $WRAPBIN is not in it)"
+    $PR "$LOG" --rounds "$ROUNDS" --match "[$pid]" --addresses | resolve '*migrationplugin*'
+    echo "-- crashes of [$pid]"
+    $PR "$LOG" --crashes "[$pid]"
   done
   for tid in $(echo "$TIDS" | tr ',' ' '); do
     echo; echo "== thread $tid by round"
@@ -75,17 +56,20 @@ resolve() { # dsc and main+ addresses on stdin, one per line; $1 is the binary t
     echo "-- whole frames of thread $tid (an address cut by the line's end is left out)"
     $PR "$LOG" "$tid" --addresses | resolve
   done
-  for name in datamigrator backboardd; do
-    echo; echo "== $name: every record of rounds $ROUNDS"
-    $PR "$LOG" --rounds "$ROUNDS" --match "$name"
+  for name in datami backboardd; do
+    for pid in $($PR "$LOG" --pids "$name"); do
+      echo; echo "== $name [$pid]: every record of rounds $ROUNDS (pid search: the kernel's name is com.apple.datami for the long one)"
+      $PR "$LOG" --rounds "$ROUNDS" --match "[$pid]"
+    done
   done
   echo; echo "== every SwitchProc record that names installcoordinat (file order is round order)"
   $PR "$LOG" --records 'SwitchProc: ' --match installcoordinat
-  echo; echo "== SwitchCrash records: all, by process, then iconservicesagent with its frames resolved"
-  $PR "$LOG" --records SwitchCrash
-  $PR "$LOG" --records SwitchCrash | sed -n 's/^SwitchCrash: \([^[]*\)\[.*/\1/p' | sort | uniq -c | sort -rn
-  $PR "$LOG" --records SwitchCrash --match iconservices
-  $PR "$LOG" --records SwitchCrash --match iconservices --addresses | resolve iconservicesagent
+  echo; echo "== SwitchCrash: one group per crash (the pc, lr, register and frame lines have no pid; they follow their header)"
+  $PR "$LOG" --crashes
+  echo "-- by process"
+  $PR "$LOG" --crashes | grep -v 'more user frames' | sed -n 's/^SwitchCrash: \([^[]*\)\[.*/\1/p' | sort | uniq -c | sort -rn
+  echo "-- iconservicesagent: whole addresses of every crash group, resolved"
+  $PR "$LOG" --crashes iconservices --addresses | resolve iconservicesagent
   echo; echo "== SwitchCPU records"
   $PR "$LOG" --records SwitchCPU
   echo; echo "== SpringBoard main thread records since ${SINCE} s, whole (wait chain, reply port, frames)"
@@ -108,9 +92,12 @@ resolve() { # dsc and main+ addresses on stdin, one per line; $1 is the binary t
     if [ -n "${IMP:-}" ]; then
       xcrun llvm-objdump -d --no-show-raw-insn --start-address="$IMP" --stop-address=$((IMP + 0x180)) "$BBD" | head -120
     else
-      echo "(no imp address: the method name is not in the metadata dump above; the earlier static address 0x100022a48 is the call site, disassemble around it)"
-      xcrun llvm-objdump -d --no-show-raw-insn --start-address=0x100022a00 --stop-address=0x100022a80 "$BBD" | head -50
+      echo "(no imp address: the method name is not in the metadata dump above)"
     fi
+    echo "-- the block that holds 0x100022a48, from its start 0x1000229e4 (the address was an instruction inside it, or a function start: read it before calling it a call site)"
+    xcrun llvm-objdump -d --no-show-raw-insn --start-address=0x1000229e4 --stop-address=0x100022ac0 "$BBD" | head -80
+    echo "-- the symbol at or before 0x100022a48"
+    nm -n "$BBD" | awk '$1 <= "0000000100022a48"' | tail -1
   fi
 } 2>&1 | tee "$OUT"
 echo "written to $OUT"

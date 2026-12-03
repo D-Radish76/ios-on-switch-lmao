@@ -320,8 +320,50 @@ def rounds_report(text: str, first: int, last: int, match: str | None = None) ->
 
 
 def pids_of(text: str, name: str) -> list[int]:
-    """Process ids, in the order first reported, of the processes whose name starts with `name`."""
-    return [pid for (who, pid) in cpu_by_round(text) if who.startswith(name)]
+    """Process ids, in the order first reported, of the processes whose name contains `name`.
+
+    A name is the kernel's: at most 16 characters, so `datami` finds both datamigrator and com.apple.datami.
+    """
+    return [pid for (who, pid) in cpu_by_round(text) if name in who]
+
+
+CRASH_HEAD = re.compile(r'SwitchCrash: ?(\S+)\[(\d+)\] (?!more user frames)')
+CRASH_MORE = re.compile(r'SwitchCrash: ?(\S+)\[(\d+)\] more user frames')
+
+
+def crash_groups(text: str) -> list[list[str]]:
+    """Each crash with every SwitchCrash record that belongs to it.
+
+    The kernel prints the header (`name[pid] signal ...`), then the registers, the frames and the `far` address with no
+    pid, then `more user frames` with it. A record without a pid belongs to the header before it, a `more user frames`
+    record to the open crash of the same pid. The records of two processes that crash together can interleave, which
+    this cannot tell apart.
+    """
+    groups: list[list[str]] = []
+    for record in tagged(text, 'SwitchCrash'):
+        more = CRASH_MORE.match(record)
+        if CRASH_HEAD.match(record) or (more and not (groups and f'[{more[2]}]' in groups[-1][0])):
+            groups.append([record])
+        elif groups:
+            groups[-1].append(record)
+    return groups
+
+
+def crash_report(text: str, match: str | None = None) -> list[str]:
+    """The crashes whose header contains `match` (all when None), each with its records, a blank line between."""
+    chosen = [g for g in crash_groups(text) if match is None or match in g[0]]
+    return ['\n'.join(g) + '\n' for g in chosen]
+
+
+def mentions(text: str, name: str) -> list[str]:
+    """Which pids of `name` appear in any Switch record, as `name[pid]`, and in how many records of which kind."""
+    kinds: dict[int, dict[str, int]] = {}
+    for segment in re.split(r'\n|(?=Switch(?:Proc|Stall|Crash|CPU|Sched|Busy|Display)\b)', text):
+        kind = segment.split(':', 1)[0] if segment.startswith('Switch') else 'other'
+        for pid in {int(m[1]) for m in re.finditer(rf'{re.escape(name)}\S*?\[(\d+)\]', segment)}:
+            by = kinds.setdefault(pid, {})
+            by[kind] = by.get(kind, 0) + 1
+    return [f'{name}[{pid}]: ' + ', '.join(f'{k} {n}' for k, n in sorted(by.items())) for pid, by in kinds.items()]
 
 
 def report(text: str) -> str:
@@ -346,6 +388,8 @@ if __name__ == '__main__':
     parser.add_argument('--rounds', help='FIRST:LAST, FIRST: or last:N: every record of those rounds (with --match, only those that contain it)')
     parser.add_argument('--records', help='every record that starts with this text, in full: SwitchCrash, "SwitchStall: SpringBoard"')
     parser.add_argument('--match', help='with --records: only records that contain this text, such as [127]')
+    parser.add_argument('--crashes', nargs='?', const='', metavar='NAME', help='every crash whose header has NAME (all when empty) with the records that follow it; with --addresses, the addresses of those')
+    parser.add_argument('--mentions', help='NAME: which pids of NAME appear in any record, and in how many')
     parser.add_argument('--pids', help='NAME: the process ids of the processes whose name starts with it, in the order first reported')
     parser.add_argument('--threads', help='NAME: the thread ids of that process worth looking at (longest waits, most CPU)')
     parser.add_argument('--addresses', action='store_true', help='print only the whole addresses of the records chosen, once each')
@@ -353,7 +397,12 @@ if __name__ == '__main__':
     parser.add_argument('--since', type=float, help='with --records: SwitchStall records that began at or after this uptime')
     args = parser.parse_args()
     log = args.log.read_text(errors='replace')
-    if args.pids:
+    if args.crashes is not None:
+        shown = crash_report(log, args.crashes or None)
+        print('\n'.join(addresses(shown)) if args.addresses else f'{len(shown)} crashes\n' + '\n'.join(shown))
+    elif args.mentions:
+        print('\n'.join(mentions(log, args.mentions)) or f'no record names {args.mentions}')
+    elif args.pids:
         print(' '.join(map(str, pids_of(log, args.pids))))
     elif args.threads:
         print(','.join(interesting_threads(log, args.threads)))

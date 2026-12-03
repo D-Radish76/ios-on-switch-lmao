@@ -913,7 +913,7 @@ So backboardd's other threads (the sentinel's queue, the migration queue), datam
 - Two routes, branch at `0x100071444` (`cbz w25` goes straight on to `0x100071458`). The `ldrb [x19,#0x51]` and `ldrb [x19,#0x50]` tests after it are read as systemAppBlocked and migratorDidComplete; the ivar offsets are not checked against the class metadata.
 - Immediate route: the wrapper block is executed at `0x1000714d8` (`blr x8`). Pending route: `self+0x48` is loaded at `0x100071554`, the wrapper block is copied at `0x10007155c` and stored with `setObject:forKey:` at `0x100071570`. Both routes call `_lock_updatePrimarySystemApp` at `0x10007157c` and unlock at `0x100071584`.
 - The wrapper block's invoke function is at `0x100071f1c`. It calls `BKOrientationManager` code at `0x10001c13c`, then `dispatch_async`, a client state update, an `NSDate` time record and the watchdog type handling. Its tail (`0x100072010` to `0x100072030`) loads the original completion block from `[x19,#0x30]` and, if it is not nil, calls it with a nil argument. That supports the "same thing" reading below, and does not prove it.
-- Migration: the block at `0x1000229e4` passes "Data Migration" and "Bootstrap system shells" to `0x1000226ac`. `0x100022a48` calls `[BKSystemShellSentinel sharedInstance]` and `dataMigratorDidComplete`. `0x100022a7c` runs `[[BKMigrator alloc] init]` and `migrateIfNecessary`. Which global block descriptor goes with which invoke function is not checked. `-[BKMigrator migrateIfNecessary]` at `0x100081e50` calls `DMProgressHostIsReady`, `_migrateBackBoard`, `DMPerformMigrationIfNeeded`, then logs the end.
+- Migration: the block at `0x1000229e4` passes "Data Migration" and "Bootstrap system shells" to `0x1000226ac`. The call to `[BKSystemShellSentinel sharedInstance]` and `dataMigratorDidComplete` was placed at `0x100022a48`; the Mac later read that address as a function prologue, so it is not a checked call site. The report disassembles the whole block `0x1000229e4` to `0x100022ac0` to settle it. `0x100022a7c` runs `[[BKMigrator alloc] init]` and `migrateIfNecessary`. Which global block descriptor goes with which invoke function is not checked. `-[BKMigrator migrateIfNecessary]` at `0x100081e50` calls `DMProgressHostIsReady`, `_migrateBackBoard`, `DMPerformMigrationIfNeeded`, then logs the end.
 - From the saved logs: the end lines of the 174.1 s and the 171.4 s waits carry no "CPU top 4 threads" text. Near 189 s in the hold 600 run SwitchDisplay logs 42 commits in 5008 ms from datamigrator[98]; that is not a drawing success and not a completed migration. datamigrator[98] ran at 11.89 and 11.96 s; migrationpluginwrapper at 20.7 and 21.6 s, again at 193.7 and 192.9 s (and 337.9 s in the hold 600 run), 173.0 and 171.2 s apart, close to the 174 s wait. The pid jumps from 127 to 283 between those two starts. None of this is read as a cause.
 - `ipsw macho disass` accepts a writable `--cache` (6 disassemblies, 12964 symbols).
 
@@ -1257,6 +1257,30 @@ Open questions and what answers them, all from the saved run with `tools/emu/hol
 - Crash records for each wrapper pid (the earlier fixed `[127]` search is gone; every wrapper pid is searched).
 - The static `dataMigratorDidComplete` lookup now prints why it fails: whether the backboardd binary is under `SYS`, whether `xcrun` and `llvm-objdump` exist, how many metadata lines and name matches there are, and a disassembly around the earlier call site `0x100022a48` when the metadata has no entry.
 - `ROUNDS` (default `last:8`, or `14:21`) picks the rounds; `--pids NAME` lists a name's pids; `--rounds` takes `--match` and `--addresses`.
+
+### Wrapper pid 327 waits in Core Location (Mac 2026-12-03 23:05 JST report; static work here, unbuilt)
+
+**Measured (from the Mac report, not re-read here).**
+- GUI: display-active, 48489 swaps, best 59.9 per second; SpringBoard started; Boot Complete missing; pixels missing; last screen the boot logo. A plain text match for "System Boot Complete" is not a success test.
+- Wrapper 327 thread `0xc6c`, frames from the user side: `main+0x3bfe0c`, `_CLInternalPerformMigration+224`, `func_1943c5f14+120`, NSXPCConnection, `_xpc_connection_send_message_with_reply_sync`. Special reply port `0xd45b0b823cdab34d`, NO_LINKAGE, sent no, lost yes. Blocked 18.4 s at 372.6 s, 78.5 s at 432.8 s, 138.6 s at 492.8 s, 198.7 s at 553.0 s, CPU 8 ms each time. At 583 s the chain is backboardd `0x20a`, datamigrator `0x22d`, datamigrator `0x22c`, wrapper 327 `0xc6c`, a synchronous Core Location reply.
+- Other wrapper threads ran image work: `ATXWritePlugin::writeASTCData`, `IIOWritePlugin::createLZFSECompressedData`, `lzfseEncodeMatches`, ISIcon, XBLaunchImageProvider, `ColorSyncProfileGetMD5`. That is the 73 s of CPU and it is not the wait of `0xc6c`.
+- iconservicesagent[114] crashed in CoreUI vector glyph rasterization. At 372.6 s wrapper `0xc5f` waited on iconservicesagent[341] `0xe0d`, and image work kept going afterwards, so it is the second line to follow.
+
+**Read from the stack, not shown.**
+- `_CLInternalPerformMigration` is a frame in the shared cache (dsc), and `func_1943c5f14` is an unnamed cache function that makes the sync NSXPC call. The caller `main+0x3bfe0c` is within 256 MB above the main header, which is what `main+` means (`switch_stall_user_where`), so it need not be in the wrapper binary: the wrapper's earlier offsets were under 0x100000, this one is about 3.9 MB. A plug-in loaded after the executable can sit there. Which image it is has to be read on the Mac; `clmig_report.sh` lists the binaries that import `_CLInternalPerformMigration`.
+- The port state says a server took the request and has not replied, as for SpringBoard. It does not name the server. That the server is locationd is a guess until the service name from the disassembly says so.
+
+**Not known and not claimed:** the service name, selector and protocol of the call; whether locationd runs, crashed or restarted in this run; what Core Location's migration needs to finish; whether the SpringBoard check-in depends on this chain.
+
+**Decision conditions for the report.**
+- The disassembly names a Mach service: look that service up in the launchd plists on the volume and in the log. If no plist registers it, the missing job is the first finding. If one does and the process never appears, look at how launchd starts it here. If it appears and has no CPU and no chain, it holds the reply or is itself waiting; read its threads.
+- The service is not locationd: drop locationd from the plan.
+- locationd appears with a crash or pid changes: read its crash group first.
+- Nothing in the log names locationd at all: SwitchProc does not watch it, and SwitchStall chains only name processes they reach. Adding a family is a small change (alias, `SWITCH_PROC_NAMES` 6, tests) but only for a confirmed destination.
+
+**Emulator and Erista differences.** The repo overlay has no Core Location, location or locationd entry, so nothing in our own tree changes its behaviour. No concrete fix is proposed: without the service, the responder and the failing step, any candidate would be a guess about hardware or state.
+
+**Tooling.** `tools/emu/clmig_report.sh out/emu/<run>` (reads files only) runs the wrapper report for rounds 14 to 21, then the frames of `0xc6c` resolved, the disassembly around its Core Location frames, the binaries that import `_CLInternalPerformMigration` with their call sites, locationd in the log and on the volume. `proc_rounds`: `--crashes [NAME]` groups the pc, lr, register and frame lines (no pid) under their header; `--mentions NAME`; `--pids` matches a part of a name, which fixed the empty datamigrator section (the kernel name is `com.apple.datami`).
 
 ### Is the sync reply the same thing as the held completion block
 

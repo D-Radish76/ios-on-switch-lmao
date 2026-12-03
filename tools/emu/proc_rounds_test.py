@@ -265,6 +265,65 @@ class RoundSelectionTest(unittest.TestCase):
         self.assertEqual(proc_rounds.pids_of(self.TEXT, 'lsd'), [])
 
 
+CRASH_LOG = '\n'.join(
+    [
+        'SwitchCrash: iconservicesagent[114] signal 11 exception 1 code 0x1 subcode 0x0',
+        'SwitchCrash: pc 0x0 lr 0x1976faac4 sp 0x16d1 fp 0x16d2 far 0x0 esr 0x82000006 cpsr 0x80001000 slide 0x1000',
+        'SwitchCrash: x0 0x1 x1 0x2 x2 0x3 x3 0x4 x4 0x5 x5 0x6 x6 0x7 x7 0x8',
+        'SwitchCrash: user pc 0x0 lr dsc 0x1976faac4, frames dsc 0x1976fb000 dsc 0x1976fb100; far 0x0',
+        'SwitchCrash: iconservicesagent[114] more user frames: frames after the first 8: dsc 0x197700000',
+        'SwitchCrash: bluetoothd[88] signal 6 exception 0 code 0x0 subcode 0x0',
+        'SwitchCrash: pc 0x1 lr 0x2 sp 0x3',
+        'SwitchCrash: com.apple.migrat[327] exit reason namespace 1 code 0x2: Signal 6',
+        '',
+    ]
+)
+
+
+class CrashGroupsTest(unittest.TestCase):
+    def test_the_lines_without_a_pid_belong_to_the_header_before_them(self):
+        groups = proc_rounds.crash_groups(CRASH_LOG)
+        self.assertEqual([len(g) for g in groups], [5, 2, 1])
+        self.assertIn('x0 0x1', groups[0][2])
+        self.assertIn('more user frames', groups[0][4])
+        self.assertNotIn('pc 0x1', ' '.join(groups[0]))
+
+    def test_a_crash_is_chosen_by_its_header_and_gives_its_whole_addresses(self):
+        (one,) = proc_rounds.crash_report(CRASH_LOG, 'iconservices')
+        self.assertEqual(
+            proc_rounds.addresses(one.split('\n')),
+            ['dsc 0x1976faac4', 'dsc 0x1976fb000', 'dsc 0x1976fb100', 'dsc 0x197700000'],
+        )
+        self.assertEqual(len(proc_rounds.crash_report(CRASH_LOG)), 3)
+        self.assertEqual(proc_rounds.crash_report(CRASH_LOG, 'locationd'), [])
+
+    def test_a_more_line_of_another_pid_starts_its_own_group(self):
+        text = CRASH_LOG.replace('bluetoothd[88] signal', 'bluetoothd[88] signal') + 'SwitchCrash: lsd[9] more user frames: x dsc 0x5\n'
+        self.assertEqual(len(proc_rounds.crash_groups(text)), 4)
+
+
+class MentionsTest(unittest.TestCase):
+    def test_which_pids_of_a_name_appear_in_what(self):
+        text = (
+            'SwitchStall: SpringBoard[26] main thread 0x1 blocked 3.0 s: chain locationd[71] 0x5\n'
+            'SwitchProc: locationd[71] thread 0x5 - blocked 1.0 s, cpu 1 ms\n'
+            'SwitchCrash: locationd[88] signal 11\n'
+        )
+        self.assertEqual(
+            proc_rounds.mentions(text, 'locationd'),
+            ['locationd[71]: SwitchProc 1, SwitchStall 1', 'locationd[88]: SwitchCrash 1'],
+        )
+        self.assertEqual(proc_rounds.mentions(text, 'lsd'), [])
+
+    def test_records_of_one_kind_are_counted(self):
+        text = 'SwitchProc: locationd[7] thread 0x1 - x\nSwitchProc: locationd[7] thread 0x2 - y\n'
+        self.assertEqual(proc_rounds.mentions(text, 'locationd'), ['locationd[7]: SwitchProc 2'])
+
+    def test_a_short_name_finds_the_long_and_the_short_form(self):
+        text = HEAD.format(n=1, t='1.0') + 'SwitchProc: datamigrator[104] cpu 1 ms (first look), 2 threads: x;SwitchProc: com.apple.datami[102] cpu 1 ms (first look), 2 threads: x;'
+        self.assertEqual(proc_rounds.pids_of(text, 'datami'), [104, 102])
+
+
 class TablesTest(unittest.TestCase):
     def test_cpu_by_round_per_process(self):
         table = proc_rounds.cpu_by_round(TWICE)
