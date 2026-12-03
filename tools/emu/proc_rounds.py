@@ -57,6 +57,52 @@ def cut_lines(text: str) -> list[dict[str, object]]:
     return out
 
 
+STATE = re.compile(r' (blocked|runnable, not run, for|running|idle in its run loop|parked)(?: ([\d.]+) s,)? cpu (\d+) ms')
+FRAME = re.compile(r'dsc 0x[0-9a-f]+|main\+0x[0-9a-f]+')
+CHAIN_END = re.compile(r'chain ends: ([^;]*);')
+
+
+def thread_timeline(text: str, tid: str) -> list[dict[str, object]]:
+    """One thread's lines in round order: uptime, state, seconds blocked, cpu, where its chain ends, its frames."""
+    out = []
+    uptime = 0.0
+    for line in lines(text):
+        if found := ROUND.match(line):
+            uptime = float(found[2])
+            continue
+        who = THREAD.match(line)
+        if not who or who[3] != tid:
+            continue
+        state = STATE.search(line)
+        end = CHAIN_END.search(line)
+        out.append(
+            {
+                'who': f'{who[1]}[{who[2]}]',
+                'uptime': uptime,
+                'state': state[1] if state else '?',
+                'seconds': float(state[2]) if state and state[2] else None,
+                'cpu_ms': int(state[3]) if state else None,
+                'chain_end': end[1] if end else None,
+                'frames': FRAME.findall(line),
+                'cut': line.endswith(CUT),
+            }
+        )
+    return out
+
+
+def timeline_report(text: str, tid: str) -> str:
+    rows = thread_timeline(text, tid)
+    out = [f'thread {tid}: {len(rows)} lines']
+    for r in rows:
+        waited = f"{r['seconds']} s" if r['seconds'] is not None else '-'
+        out.append(
+            f"  {r['who']} at {r['uptime']:7.1f} s  {r['state']} {waited}  cpu {r['cpu_ms']} ms"
+            f"  chain ends: {r['chain_end'] or 'not written'}{'  [cut]' if r['cut'] else ''}"
+        )
+        out.append('    ' + ' '.join(r['frames']))  # type: ignore[arg-type]
+    return '\n'.join(out)
+
+
 def report(text: str) -> str:
     out = []
     for (name, pid), rows in sorted(cpu_by_round(text).items(), key=lambda kv: kv[0][1]):
@@ -76,4 +122,5 @@ def report(text: str) -> str:
 
 
 if __name__ == '__main__':
-    print(report(Path(sys.argv[1]).read_text(errors='replace')))
+    log = Path(sys.argv[1]).read_text(errors='replace')
+    print(timeline_report(log, sys.argv[2]) if len(sys.argv) > 2 else report(log))

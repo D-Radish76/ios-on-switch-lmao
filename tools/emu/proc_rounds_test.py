@@ -45,6 +45,24 @@ class ProcRoundsTest(unittest.TestCase):
     def test_empty_log(self):
         self.assertEqual(proc_rounds.report('nothing'), '0 cut lines')
 
+    def test_one_threads_lines_across_rounds(self):
+        log = LOG + '\n' + '\n'.join(
+            [
+                'SwitchProc: round 3 at 101.4 s (heartbeat): 2 of 2 processes',
+                'SwitchProc: lsd[101] thread 0x2ae - blocked 80.5 s, cpu 3 ms, pri 31: ulock; chain ends: the wait names no owner thread; dsc 0x5 main+0x9',
+            ]
+        )
+        rows = proc_rounds.thread_timeline(log, '0x2ae')
+        self.assertEqual([r['uptime'] for r in rows], [71.4, 101.4])
+        self.assertEqual(rows[1]['seconds'], 80.5)
+        self.assertEqual(rows[1]['chain_end'], 'the wait names no owner thread')
+        self.assertEqual(rows[1]['frames'], ['dsc 0x5', 'main+0x9'])
+        self.assertIsNone(rows[0]['chain_end'])
+        self.assertIn('thread 0x2ae: 2 lines', proc_rounds.timeline_report(log, '0x2ae'))
+
+    def test_a_thread_that_is_not_there(self):
+        self.assertEqual(proc_rounds.thread_timeline(LOG, '0x999'), [])
+
 
 if __name__ == '__main__':
     unittest.main()

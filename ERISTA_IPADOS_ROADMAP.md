@@ -1043,6 +1043,52 @@ Options, with their cost in lines:
 
 Nothing is implemented. Which of B or C: after the `proc_rounds` table of the 45 lines (if most have `chain ended` yes and `user frames` no, B alone is enough; if the chain is cut, C first). `tools/emu/gui.py`'s stall line match is on `main thread 0x`, which neither adds.
 
+### The wrapper's wait on lsd (Mac 2026-12-03 20:00 JST, run ios17-erista-20261203-193442)
+
+migrationpluginwrapper[127] thread `0x2ce`: CPU 22 ms throughout, blocked 3.0 s, 79.9 s, 140.0 s, the same IPC port in every line. Early lines: the port's receive right is in transit, queued at a port that lsd[103] receives. Later lines: a turnstile wait on lsd[103] thread `0x338`, which is blocked in a ulock at priority 47; `chain ends: the wait names no owner thread`; lsd's kernel continuation `0xfffffff00791c41c`. So the wrapper to lsd wait seen in the earlier run (lsd[101] `0x2ae`) is seen again, this time with lsd[103] `0x338`; the pids and thread ids differ between runs.
+
+Not shown: a deadlock, a fault in the ulock code, a migration fault, or that `0x338` is stuck rather than slow: the ulock wait has no recorded owner, so what would wake it is not in the log.
+
+#### Why a ulock wait can end a chain with no owner (xnu-10063 `bsd/kern/sys_ulock.c`; xnu-12377 has the same code)
+
+- The turnstile's inheritor is set from `owner_thread` (`turnstile_update_inheritor` in `sys_ulock_wait2`). `owner_thread` is non-null only for opcode `UL_UNFAIR_LOCK` (2), the one that sets `set_owner`: the owner is the thread whose port name is in the lock word, looked up in the waiter's own task (`ulock_resolve_owner`, `PORT_INTRANS_THREAD_IN_CURRENT_TASK`).
+- `UL_COMPARE_AND_WAIT`, `UL_COMPARE_AND_WAIT_SHARED`, `UL_COMPARE_AND_WAIT64` and its shared form (1, 3, 5, 6) never set an owner (`kdp_ulock_find_owner` reports owner 0 for them). A thread blocked there has no owner in any kernel view; who wakes it is known only from the user code that calls `__ulock_wake`.
+- A `UL_UNFAIR_LOCK` wait also shows no owner when the lock word names a thread that has died (`MACH_PORT_DEAD`: the wait goes on with no owner, "to avoid blowing up the no-tsd pthread lock"). A word that is not a thread port of this task (0, or another task's) does not wait at all (`EOWNERDEAD`, the call returns).
+- `UL_UNFAIR_LOCK64_SHARED` (4) is listed in `kdp_ulock_find_owner` but `sys_ulock_wait2` does not accept it (`EINVAL`).
+- The log records "ulock" (block hint) and the waitq's turnstile, not the opcode or the lock address, so from the log alone `0x338` is either a compare-and-wait wait (no owner by design) or an unfair lock with a dead owner. The first is the likelier shape for a wait that lasts 140 s with a living process, but nothing here shows it. The user frames decide (below).
+
+#### Symbols for lsd `0x338`, and what could finish its wait
+
+All from the saved log; no new emulator run.
+
+```sh
+RUN=out/emu/ios17-erista-20261203-193442; LOG=$RUN/kernel.log
+python3 -m tools.emu.proc_rounds "$LOG" 0x338      # its lines by round: state, seconds blocked, chain end, frames
+python3 -m tools.emu.proc_rounds "$LOG" 0x2ce      # the wrapper's
+python3 -m tools.emu.proc_rounds "$LOG"            # CPU of every process by round, cut lines
+SYS=/tmp/switch-system; LSD=$(find "$SYS" -name lsd -type f | head -1)
+A2S=~/Library/Caches/switch-ios/symbols/21H461-arm64.a2s
+DSC=/tmp/switch-cryptex/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64
+python3 -m tools.emu.proc_rounds "$LOG" 0x338 | grep -o 'dsc 0x[0-9a-f]*' | sort -u | while read -r _ a; do
+  echo "== $a"; ipsw dyld a2s "$DSC" "$a" --cache "$A2S" -i; done
+python3 -m tools.emu.proc_rounds "$LOG" 0x338 | grep -o 'main+0x[0-9a-f]*' | sort -u | while read -r m; do
+  off=${m#main+}; at "$LSD" "$off"; done            # `at` is the function from the symbol notes above
+```
+
+Reading it: the lowest `dsc` frame is the wrapper around `__ulock_wait` (`_os_unfair_lock_lock_slow`, `_dispatch_thread_event_wait_slow`, `_pthread_...`); that name settles the opcode: os_unfair_lock and the dispatch gate use the unfair lock, the dispatch thread event and the pthread condition variable use compare-and-wait. The first `main+` frame above the dsc frames is the lsd function that waits; its disassembly and the strings near it (log text, selector names) say what it waits for. Who can finish it: the other lsd thread that calls the matching signal (`_dispatch_thread_event_signal`, `os_unfair_lock_unlock`). The candidate in the log is the thread whose CPU grew while this one waited: the thread lines of lsd with `running` or `runnable` and a large `cpu` (in the earlier run thread `0x20d`, 61.5 s of 64.4 s); its frames name the work (`proc_rounds` on its id), and the code that signals `0x338`'s event is in the function that those frames sit under. That link is a reading from the call graph, not shown by the log.
+
+#### Same stack as the earlier run
+
+`python3 -m tools.emu.proc_rounds out/emu/ios17-erista-20261203-183815/kernel.log 0x2ae` and the same for `0x338` in this run; compare the `dsc` lists (cache addresses are the same for the same cache, so equal addresses are equal frames) and the `main+` lists (the same lsd binary). The same lowest frames and the same `main+` return addresses mean the same wait site; different ones mean two sites that both end in a ulock with no owner.
+
+#### Does the wrapper's wait end when lsd's CPU stops growing
+
+From the same three outputs: lsd's CPU delta per round, the wrapper `0x2ce` seconds blocked and chain end per round, and datamigrator's. The check is the round in which lsd's `+D ms` falls to near 0, and whether `0x2ce`'s state, its chain end or its seconds blocked (a reset) change in that round or the next one. A run in which the wrapper is still blocked after lsd's CPU has stopped is evidence against "waiting for lsd's work" for that run; one in which it unblocks fits it and does not prove it. The run has 10 rounds over 240 s, so the resolution is one round (30 s).
+
+#### A kernel diagnostic for the ulock opcode (design only; not implemented)
+
+The opcode and the lock address are the two facts the log lacks. `thread->wait_event` of a ulock waiter is its `ull_t` and stays valid while the thread waits (the waiter holds a reference); `ull->ull_opcode`, `ull->ull_key.ulk_addr` and `thread_tid(ull->ull_owner)` could be read under the waiter's thread lock, and printed as `ulock opcode N addr 0x...` by `switch_stall_put_blocked`. `ull_t` is private to `sys_ulock.c`, so it needs one DEBUG accessor there (like `kdp_ulock_find_owner`), and one per tree: the structs match today, which a test would pin. It is held back until the symbol analysis says whether it is needed: if the lowest frame already names the library function, the opcode is known without a run.
+
 ### Is the sync reply the same thing as the held completion block
 
 Two readings:
