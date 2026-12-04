@@ -63,6 +63,20 @@ def misses(result: dict[str, dict[str, float]]) -> list[str]:
     expect('heartbeat_start_clears_irq', 'reset', -1, -1)
     expect('linux_like_no_beat', 'reset', 19.75, 20.0)
     expect('linux_like_beats_10s', 'reset', -1, -1)
+    # T4-A1's own arm and stop (the model's behaviour with no action bit; the console's is unmeasured).
+    for name in ('t4a1_stopped', 't4a1_left_armed'):
+        for key in ('irq', 'fiq', 'reset'):
+            expect(name, key, -1, -1)
+    expect('t4a1_stopped', 'enabled', 0, 0)
+    expect('t4a1_disable_without_unlock', 'enabled', 1, 1)
+    expect('t4a1_disable_with_unlock', 'enabled', 0, 0)
+    # Releasing the reset enabled heartbeat word: a stop before the fourth expiry ends the run for good.
+    for name in ('heartbeat_released_early', 'heartbeat_released_after_irq', 'heartbeat_released_start_first',
+                 'heartbeat_released_after_three_expiries'):
+        expect(name, 'reset', -1, -1)
+    expect('heartbeat_released_early', 'irq', -1, -1)
+    expect('heartbeat_released_after_irq', 'irq_level', 1, 1)  # a bare disable leaves the interrupt asserted
+    expect('heartbeat_released_start_first', 'irq_level', 0, 0)
     expect('plain_timer', 'raises', 10, 10)
     expect('plain_timer', 'level', 0, 0)
     return found

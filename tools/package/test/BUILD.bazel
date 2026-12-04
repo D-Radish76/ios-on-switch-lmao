@@ -531,6 +531,18 @@ py_test(
     ],
 )
 
+# The T4-A1 screen judge against the screen the loader logic draws on a model console (boot/diag/t4a1-expected-screen.txt).
+py_test(
+    name = "t4a1_screen_test",
+    srcs = ["t4a1_screen_test.py"],
+    data = [
+        "t4a1_screen_driver.c",
+        "//boot:all_sources",
+        "//boot:diag/t4a1-expected-screen.txt",
+    ],
+    deps = ["//tools/package:t4a1_screen"],
+)
+
 # Removes each refusal of the T4-A1 logic in a copy of the sources; the host tests must fail without it.
 py_test(
     name = "diag_t4a1_mutation_test",

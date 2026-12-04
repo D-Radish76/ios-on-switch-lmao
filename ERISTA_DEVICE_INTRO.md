@@ -137,4 +137,4 @@ Nothing below is requested as done. Each is a written yes from the owner, one at
 | D | First XNU run to VM done and the timed `SYSTEM_RESET` (section 7) | the kernel's own, with `boot` 1 for the Erista row only if the owner sets it | no fan, no hang recovery until B and C are done | the person's POWER hold; the stop path | returns to hekate by the timed reset, case temperature under the owner's limit |
 | E | Lock screen on the device | none beyond D | heat over a long boot | as D | the lock screen drawn |
 
-A is the next one. Whether `diag_t4a1` is the right first step, or a shorter armed time first, is the owner's call; its limits are from the T4-A1-R measurements (read latency about 3 us, clock deviation under 1 permille).
+A is the next one; its preparation is `ERISTA_T4A1_PREP.md` (owner approved the preparation 2026-12-04 11:04 JST, not the run). Whether `diag_t4a1` is the right first step, or a shorter armed time first, is the owner's call; its limits are from the T4-A1-R measurements (read latency about 3 us, clock deviation under 1 permille).

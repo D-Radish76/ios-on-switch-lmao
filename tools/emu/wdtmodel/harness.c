@@ -167,6 +167,19 @@ static void linux_like_arm(void)
     wdt_w(0x8, 1);
 }
 
+static void t4a1_arm(void)
+{
+    tmr_w(0, 0xc003d090u);
+    wdt_w(0x0, 0x00000785u);
+    wdt_w(0x8, 1);
+}
+
+static void t4a1_stop(void)
+{
+    wdt_w(0xc, 0xc45a); wdt_w(0x8, 2);
+    tmr_w(0, 0);
+}
+
 static void beats(int every, int until)
 {
     for (int t = every; t <= until && reset_at < 0; t += every) { run_until(t); wdt_w(0x8, 1); }
@@ -216,6 +229,61 @@ int main(void)
     beats(10, 120);
     run_until(120);
     report("linux_like_beats_10s");
+
+    /* T4-A1 (boot/diag/loader/t4a1.h): timer 5 at 250000 us periodic, CONFIG 0x785 (period 120, bits 12 to 15 clear), START;
+     * the stop is UNLOCK, DISABLE, PTV 0. The model, not the console, says nothing fires with no action bit. */
+    setup(5, 0);
+    t4a1_arm();
+    run_until(0.5);
+    t4a1_stop();
+    run_until(200);
+    report("t4a1_stopped");
+    printf("t4a1_stopped enabled=%d\n", wdt->status.enabled);
+
+    setup(5, 0);
+    t4a1_arm();
+    run_until(200);
+    report("t4a1_left_armed");
+
+    /* DISABLE without the unlock word is ignored by the model, as Linux's driver needs the unlock first. */
+    setup(5, 0);
+    t4a1_arm();
+    run_until(0.5);
+    wdt_w(0x8, 2);
+    printf("t4a1_disable_without_unlock enabled=%d\n", wdt->status.enabled);
+    wdt_w(0xc, 0xc45a); wdt_w(0x8, 2);
+    printf("t4a1_disable_with_unlock enabled=%d\n", wdt->status.enabled);
+
+    /* Release: the heartbeat's reset enabled word, disarmed the same way before its first expiry and after the interrupt. */
+    setup(6, 0);
+    heartbeat_arm();
+    run_until(5);
+    t4a1_stop();
+    run_until(200);
+    report("heartbeat_released_early");
+
+    setup(6, 0);
+    heartbeat_arm();
+    run_until(13);
+    t4a1_stop();
+    run_until(200);
+    report("heartbeat_released_after_irq");
+
+    /* The interrupt stays asserted after a bare disable; START first clears it (heartbeat.h's stop order). */
+    setup(6, 0);
+    heartbeat_arm();
+    run_until(13);
+    wdt_w(0x8, 1);
+    t4a1_stop();
+    run_until(200);
+    report("heartbeat_released_start_first");
+
+    setup(6, 0);
+    heartbeat_arm();
+    run_until(40);
+    t4a1_stop();
+    run_until(200);
+    report("heartbeat_released_after_three_expiries");
 
     /* A timer no watchdog uses: periodic 100 ms, the interrupt cleared by PCR each time. */
     setup(1, 0);

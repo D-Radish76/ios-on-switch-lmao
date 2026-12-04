@@ -1,0 +1,143 @@
+# T4-A1: preparation for the device run
+
+Written 2026-12-04. The owner approved the preparation on 2026-12-04 11:04 JST. The run itself is not approved: the owner gives a final written approval after reading this and the Mac results. Nothing here copies a file to a card, starts the console or touches a register. `boot` stays 0, the feature mask stays 0, T3 and T4 are not waived.
+
+Marks: **measured** (on the console), **model** (host model, not hardware), **read** (from sources), **unknown**.
+
+## What T4-A1 does
+
+Arms timer 5 and WDT0 with no expiry action bit, reads the status count across 0.5 s, stops the timer, shows the result, waits 15 s and returns to hekate with PSCI `SYSTEM_RESET`. Details and limits: `ERISTA_T4A1_RUN.md`. Reads before it: T4-A1-R ran once on the console (2026-11-30) and read the five registers 37236 times, no hang, all state words zero (**measured**).
+
+## Final audit of the six writes (2026-12-04, source reading plus the saved audit)
+
+All six go to the TKE block `0x60005000` and nowhere else. Each is one 32 bit store through one function.
+
+| # | Register | Address | Word | Meaning | Checked |
+| --- | --- | --- | --- | --- | --- |
+| W1 | TMR5 PTV | `0x60005060` | `0xC003D090` | enable, periodic, 250000 us | static assertions in `t4a1_regs.c`: bits 31 and 30 set, low 29 bits are 250000 |
+| W2 | WDT0 CONFIG | `0x60005100` | `0x00000785` | timer 5, period 120, bits 12 to 15 clear | static assertions: no action bit, source 5, period 120 |
+| W3 | WDT0 COMMAND | `0x60005108` | `0x1` | start counter | the one start word in the allowlist |
+| W4 | WDT0 UNLOCK | `0x6000510C` | `0xC45A` | the unlock pattern | the pattern of Linux's `tegra_wdt.c` and the kernel heartbeat |
+| W5 | WDT0 COMMAND | `0x60005108` | `0x2` | disable counter | after W4 only |
+| W6 | TMR5 PTV | `0x60005060` | `0x0` | timer stopped | after W5 |
+
+Findings:
+
+- The allowlist holds exactly these six (register, value) pairs. Any other write, including any CONFIG with a bit in `0xF000`, is refused before the address is formed (`switch_t4a1_may_write`; host test, 63 mutants).
+- The saved audit (`boot/diag/erista-t4a1-mmio-audit.txt`) lists one store to a device address in the whole image, `switch_t4a1_write32`, called only by the gate. The only other device addresses formed in code are two reads of the prelude (`0x70000804` HIDREV, `0x7000F9D8` the fuse word). No PMIC, PMC, GPIO, CAR, SD or I2C address is formed.
+- START, PTV and CONFIG are sent once; a second send, or any send after the stop began, is refused at run time.
+- The order matches Linux's driver: PTV, CONFIG, START to arm; UNLOCK, DISABLE, PTV 0 to stop. The model refuses a DISABLE without the unlock (**model**, `wdtmodel_test`).
+- W2 stays in the register after the stop (`0x785`). hekate's own start clears the watchdog state it uses; T4-R after hekate's init read zero (**measured**), and this state is not cleared by T4-A1 itself. The next run's before-check (step 2) would show it if it persisted.
+- Not established: that bits 12 to 15 clear means nothing fires. The model says so; no source or measurement on this console does. The period is 30 s and the armed limit 5 s, so a reset inside the run would be a hardware finding.
+- The wait is a poll of 0.5 s on TMRUS with a 2 s CNTPCT deadline, a departure from the project's interrupt rule, accepted in the run sheet and bounded by count and time.
+
+Result: nothing in the image writes outside the six words above. The audit does not make the run safe: a bus read that never returns is not left by any software limit.
+
+## Host checks run for this preparation
+
+| Check | Result |
+| --- | --- |
+| `diag_t4a1_test` (allowlists, inspection, link, audit record, hashes) | 30 of 30 |
+| `diag_mmio_audit_test` | 13 of 13 |
+| `diag_t4a1_mutation_test` | 3 of 3 (about 265 s) |
+| `diag_loader_test` | 46 of 46 |
+| `t4a1_screen_test` (new, section "The screen") | 6 of 6 |
+| `wdtmodel_test` with the new T4-A1 and release scenarios | 2 of 2 on the patched model |
+
+Bazel, the Mac clang hashes and any device are not part of these.
+
+## Build and hashes (Mac, from the repository root)
+
+```
+git pull
+git rev-parse HEAD
+bazel build --config=ios17 //boot:diag_t4a1
+bazel test --config=ios17 //boot/diag/loader/test:t4a1_test //tools/package/test:diag_t4a1_test //tools/package/test:diag_t4a1_mutation_test //tools/package/test:diag_mmio_audit_test //tools/package/test:t4a1_screen_test
+python3 tools/package/diag_images.py > /tmp/mac_hashes.txt; echo $?
+PKG=<the path bazel prints for //boot:diag_t4a1, ending in package/>
+(cd "$PKG" && find . -type f | sort | xargs shasum -a 256) | tee ~/t4a1-pkg.txt
+```
+
+The list must have four lines: `switchroot/ios-diag-t4a1/bl31.bin`, `bl33.bin`, `script.txt` and `bootloader/ini/ios-diag-t4a1.ini`. `audit` must end with `AUDIT PASSED (T4-A1)` and `diag_images` must report 14 inspections with the thirteen other hashes unchanged against the Mac build of an earlier commit (the Mac clang gives hashes that differ from the Linux file). Record the commit, `loader.uboot.bin` SHA-256 and `~/t4a1-pkg.txt` together. The Linux flat hash of `diag_t4a1` is `90627fb4...` for reference only. The commit that is run is the one whose hashes are recorded: a later commit means a new record.
+
+## The card
+
+Every step before the copy only reads. The copy waits for the written final approval. The owner's card must hold no root partition for XNU and no `ios.ini` for this run.
+
+```
+CARD=/Volumes/"NO NAME"
+(cd "$CARD" && find bootloader switchroot -type f | sort | xargs shasum -a 256) > ~/t4a1-before.txt
+ls "$CARD"/bootloader/ini/ios-diag-t4a1.ini "$CARD"/switchroot/ios-diag-t4a1 2>&1     # both must not exist
+grep -ril "diag-t4a1\|diag t4a1" "$CARD"/bootloader/ini                               # must print nothing
+rsync -rtvn --ignore-existing "$PKG"/ "$CARD"/                                         # dry run: exactly the four paths
+```
+
+If the T4-A1-R entry or any other diagnostic ini shows in hekate's menu, the owner moves it into `"$CARD"/_ini_stash` (outside `bootloader`), checks the moved files by hash against `~/t4a1-before.txt` and puts them back afterwards. After approval:
+
+```
+rsync -rtv --ignore-existing "$PKG"/ "$CARD"/
+sync
+(cd "$CARD" && shasum -a 256 -c ~/t4a1-pkg.txt)
+(cd "$CARD" && find bootloader switchroot _ini_stash -type f 2>/dev/null | sort | xargs shasum -a 256) > ~/t4a1-after.txt
+diff ~/t4a1-before.txt ~/t4a1-after.txt | grep -c '^<'      # must print 0
+```
+
+The `-c` check prints four `OK`; the diff against the before list shows exactly the four added hashes and no change to an old line. Eject, re-insert, and check the menu: one new entry, `iOS Diag T4A1`.
+
+## Starting it
+
+Console state: Erista HAC-001, hekate 6.5.5 started by payload injection, Nyx "More configs", Auto Boot off, battery charged, nothing on USB, both Joy-Con attached or detached as for T4-R (not a condition here: no rail is switched), fan free, the person holding the console with a free finger on POWER, a phone ready for photographs. Note the case temperature before. Select the entry once. Do not start any other diagnostic in the same sitting.
+
+## What the screen shows
+
+Normal (**model**: the lines the real loader logic draws on a model console, `boot/diag/t4a1-expected-screen.txt`; the console's numbers will differ in the read counts, the CNTPCT figure and the calibration; the structure and the words do not):
+
+```
+T4A1 START. TIMER 5 AND WDT0. COUNTER ONLY. NO EXPIRY ACTION BIT
+1 CLOCKS. 1920 READS. TMRUS 10000 US. CNTPCT 10000 US. WAIT CAP 384000
+2 BEFORE. TMR7 00000000 TMR5 00000000 CONFIG 00000000 STATUS 00000000
+3 PTV. TMR5 PTV SENT. READBACK C003D090 OK
+4 CONFIG. WDT0 CONFIG SENT. READBACK 00000785 OK
+5 START. SENT. THE COUNTER RUNS. PTV AND CONFIG READ BACK AS WRITTEN
+6 CONFIRM. STATUS 00000781 TO 00000761. COUNT 120 TO 118. TMRUS 500000 US. CNTPCT 499994 US. READS 95999
+7 STOP. PTV 00000000 STATUS 00000000. STOPPED AND CONFIRMED BY READ
+RESULT PASS: STATUS COUNT FELL ACROSS THE INTERVAL. STOP 0000. WRITES 6. READS 97933
+```
+
+Then the loader's `RESET IN 15 S` line and, after 15 s, hekate's menu. The whole run before the 15 s is a few seconds. Count 120 falls by about 2 in 0.5 s (two 0.25 s ticks); on the console the CNTPCT figure and read counts come from its own rates (T4-A1-R measured 2.6 to 3.5 us per read).
+
+Judge the photograph: transcribe the nine lines to a text file and run
+
+```
+python3 tools/package/t4a1_screen.py screen.txt
+```
+
+It prints a run record (`verdict=CLEAN_PASS` or `NOT_CLEAN` with each problem) and exits 0 only for a clean pass. It reads words, so the transcription is the owner's to check against the photograph.
+
+## Stop conditions and recovery
+
+The person acts without waiting for the owner's reply.
+
+| Seen | Meaning | Do |
+| --- | --- | --- |
+| No new line for 30 s | a bus read may have hung; the timer may be armed | hold POWER for 12 s or more (Nintendo's figure for an unresponsive console), keep holding past the moment the screen goes dark |
+| A red `STOP NOT CONFIRMED` or `7 STOP ... NOT IDLE ... HOLD POWER` | the stop writes did not read idle; the timer may still count; the loader halts and does not reset | hold POWER as above, no photograph before the console is off |
+| The console resets or goes dark by itself during the run | a reset inside the armed 5 s: a hardware finding, not an expected outcome | do not retry; wait one minute; RCM with the jig and inject hekate; photograph whatever is on the screen; write down where it landed (hekate, stock, dark) |
+| An exception line | an unexpected fault | do not rerun; photograph it (the loader stops the timer first, then draws) |
+| `NO PASS` with a stop code | the check failed and the timer was stopped and read idle | photograph, do not rerun, send the photograph |
+| Hekate does not come back 60 s after `RESET IN 15 S` | the PSCI path did not return | hold POWER, then RCM and hekate from the Mac |
+
+After any recovery: one minute off, then RCM with the jig and a hekate injection from the Mac. If hekate does not come back, do not retry the run; charge through the dock and keep the console off. A POWER hold with an armed timer has never been rehearsed (**unknown**); the plan is the best one known, not a guaranteed exit.
+
+After the run, whatever the result: put the stashed inis back, repeat the `~/t4a1-after.txt` command and check it against `~/t4a1-before.txt` plus the four lines, and write the run record (`boot/diag/erista-t4a1-run1.txt`, in the style of `erista-t4r-run1.txt`, with the temperatures, the time to hekate's menu and the photograph's reading).
+
+## The screen judge and the model scenarios
+
+- `tools/package/t4a1_screen.py`: pure parser and judge, tested against the screen the real loader code draws for a pass, a count that stays flat (stop `0B07`) and a stop that does not take (stop `0B0B`, `HOLD POWER`), and twelve tampered copies of the normal screen.
+- `tools/emu/wdtmodel`: the WDT model now runs T4-A1's own arm and stop (nothing fires, **model**), shows that a DISABLE without the unlock is ignored, and that a heartbeat-style reset-enabled arm is released for good by UNLOCK, DISABLE, PTV 0 before the fourth expiry, including after the interrupt and after three expiries. A bare disable leaves the interrupt asserted; START first clears it. These are properties of the model, not of the console.
+
+## Open
+
+- Whether clearing bits 12 to 15 prevents every reset on this console.
+- Whether a POWER hold ends an armed timer or a hung read.
+- Which registers keep their values across the PSCI reset that returns to hekate (the before-check of any later run reads them).
