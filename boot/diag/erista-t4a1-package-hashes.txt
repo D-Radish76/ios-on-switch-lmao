@@ -1,0 +1,7 @@
+# The T4-A1 package as the Mac verified it (owner, 2026-12-04 11:23 JST, commit 97931839f; checked again at f85e53302 with
+# diag_package_check.py: IDENTICAL). Built with Bazel, the loader linked by its toolchain. No card was written.
+73a26a1d6f5835ac693882c517ba930d7a5c5a7bc160518220b31f47d2154ff2  bootloader/ini/ios-diag-t4a1.ini
+dea0ecd406cd110b8d475641900ed23223d24d32dd5cef4d8a9ea2459c34e2b4  switchroot/ios-diag-t4a1/bl31.bin
+7fca8c427ccfc430d8a63e74bfef8bc43644aa3fbb8d14029492278f811a13fb  switchroot/ios-diag-t4a1/bl33.bin
+f762d2a30ce57ee1a4f38a96f7e2c2bc8e347669814dedb07d615dec48da01ef  switchroot/ios-diag-t4a1/script.txt
+6294963c2c628b7d46463825e99c36c58b6051181bfcd17d76bfdb243220b8a4  loader.uboot.bin

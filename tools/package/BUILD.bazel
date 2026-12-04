@@ -279,6 +279,14 @@ py_binary(
     deps = [":diag_loader"],
 )
 
+# Read only check of an SD card and a diagnostic package before the copy (ERISTA_T4A1_PREP.md).
+py_binary(
+    name = "card_precheck",
+    srcs = ["card_precheck.py"],
+    data = ["//boot:diag/erista-t4a1-package-hashes.txt"],
+    imports = ["."],
+)
+
 # Compares two diag_images.py runs from the same compiler (ERISTA_T4A1_PREP.md).
 py_binary(
     name = "diag_hash_compare",

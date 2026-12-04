@@ -557,6 +557,13 @@ py_test(
 )
 
 py_test(
+    name = "card_precheck_test",
+    srcs = ["card_precheck_test.py"],
+    data = ["//boot:diag/erista-t4a1-package-hashes.txt"],
+    deps = ["//tools/package:card_precheck"],
+)
+
+py_test(
     name = "diag_hash_compare_test",
     srcs = ["diag_hash_compare_test.py"],
     deps = ["//tools/package:diag_hash_compare"],

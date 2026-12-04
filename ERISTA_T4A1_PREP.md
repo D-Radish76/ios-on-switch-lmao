@@ -125,6 +125,71 @@ Pass: `IDENTICAL`, with the four package hashes above printed. Any `problem:` li
 
 Compare the four lines with the table above; the list must have exactly four lines.
 
+## Mac record of the final checks at `f85e53302` (owner, 2026-12-04 11:31 JST)
+
+| Check | Result |
+| --- | --- |
+| 13 other images, rebuilt at `1127102f9` and at HEAD with the same Homebrew clang | `13 images compared`, `SAME` |
+| T4-A1 MMIO audit on the `loader.dis` made from the Mac's `loader.elf` with Homebrew `llvm-objdump` | exit 0, `AUDIT PASSED (T4-A1)`; the one store is `switch_t4a1_write32: str w1, [x8]`, its caller is `switch_t4a1_access`; the seven timer register addresses confirmed |
+| `cmp` of that `.dis` with Bazel's `loader.dis` | **differs at char 2 of line 2**; the cause is not yet known (open, below) |
+| `diag_package_check.py` | `IDENTICAL`; the four recorded package hashes match; `loader.uboot.bin` `6294963c...` sits at `bl33.bin` offset `0x80000` |
+
+The verified package is kept as it is: no rebuild. The recorded hashes are in `boot/diag/erista-t4a1-package-hashes.txt`.
+
+The `cmp` difference: line 2 of an `llvm-objdump -d` listing is normally the `path: file format ...` header, which holds the path the tool was given. Bazel gives it a `bazel-out/...` path and the Mac command above gave `$O/loader.elf`. That is the likely cause, but it is not shown. Settle it without rebuilding:
+
+```
+diff <(tail -n +3 /tmp/t4a1.dis) <(tail -n +3 $O/loader.dis) | head
+head -3 /tmp/t4a1.dis; head -3 $O/loader.dis
+```
+
+No `diff` output after the first two lines means the instructions are the same and only the header differs. Any other difference means Bazel disassembled with another objdump; send the first lines of it. The audit and the inspection both passed on their own files, so this decides whether the two files are the same listing, not whether either passed.
+
+## Safety items still open before a run
+
+Each is the owner's to accept or close. Nothing here is a software guarantee.
+
+| # | Item | State | What closes it |
+| --- | --- | --- | --- |
+| 1 | The first write to the TKE block on this console. Clearing bits 12 to 15 prevents every reset: no source or measurement says so | **unknown** | accept it, or ask for a shorter armed time (the image's limits are fixed; a change is a new build and a new verification) |
+| 2 | A POWER hold ends an armed timer or a hung read | **unknown**, never rehearsed | accept it. The rehearsal that exists is a hold on a running hekate (screen dark in 3 to 4 s, RCM returned); an armed timer cannot be rehearsed without arming it |
+| 3 | The way back from a bad landing: RCM with the jig and a hekate injection from the Mac | works from the owner's cold start (reported 2026-11-27) | do it once on the day before the copy, with the same card, and write the time down |
+| 4 | The card as it is now | file level list only | the read-only pre-check below writes the hash list; the owner may also keep a full image of the card (a read of the whole card; the owner's call) |
+| 5 | The loader the Bazel link used after Homebrew LLVM was put on PATH | **unverified** that the Bazel actions did not change tools | read only: `bazel aquery 'mnemonic("DiagLoaderLink", //boot:diag_t4a1)' --output=text \| grep -iE "clang\|lld\|objcopy\|objdump"` shows the tool paths of the action that made the kept package. It builds nothing |
+| 6 | The `cmp` difference above | open | the two commands above |
+| 7 | Console state on the day: battery charged, nothing on USB, hekate 6.5.5 by injection, Auto Boot off, fan free, a person holding the console, a phone for photographs, the case temperature noted before | procedure | the owner |
+| 8 | Only one diagnostic entry in the menu | the pre-check lists the others | stash them with a hash check, as in the card section |
+| 9 | The wording of the final approval | pending | it should name the commit `f85e53302`, the package hashes in `boot/diag/erista-t4a1-package-hashes.txt`, and the one run with no retry |
+
+Keeping the verified package safe: Bazel's `bazel-out` directory changes with the next build, so copy the package once, now, to a place the next build does not touch, make it read only, and use that copy for the card.
+
+```
+cp -R "$PKG" ~/t4a1-verified-97931839f
+chmod -R a-w ~/t4a1-verified-97931839f
+cp "$O/loader.uboot.bin" ~/t4a1-verified-97931839f.loader.uboot.bin
+python3 tools/package/diag_package_check.py --package ~/t4a1-verified-97931839f --loader ~/t4a1-verified-97931839f.loader.uboot.bin
+```
+
+The last line must say `IDENTICAL` again. From here on `PKG=~/t4a1-verified-97931839f` replaces `$O/package` in the card commands.
+
+## Read only check of the card (no write to the card)
+
+With the card in the Mac and mounted, before any approval:
+
+```
+python3 tools/package/card_precheck.py --card "/Volumes/NO NAME" --package ~/t4a1-verified-97931839f --before ~/t4a1-before.txt
+```
+
+It reads the card and the package and writes one file, `~/t4a1-before.txt` (the card's hash list, outside the card; a path on the card is refused). It reports:
+
+- the package against the recorded hashes (exactly the four files, each hash equal);
+- the card has `bootloader` and `switchroot`, `ios-diag-t4a1.ini` and `switchroot/ios-diag-t4a1` do not exist, and no ini names the entry (`T4A1R` is another name and is not a hit);
+- `decide:` lines for other diagnostic entries and for any iOS entry (the card for this run must not boot iOS);
+- free space against the package size plus 8 MiB;
+- `the copy would add:` the four paths and nothing else.
+
+`READY FOR THE OWNER` with exit 0 means nothing blocks the copy. `BLOCKED` lists why. A `decide:` line is not a block: the owner stashes that ini (hash checked) or accepts it. The same check is `rsync -rtvn --ignore-existing` in the card section below. Nothing in the pre-check, and nothing in this document, copies a file to the card.
+
 ## The card
 
 Every step before the copy only reads. The copy waits for the written final approval. The owner's card must hold no root partition for XNU and no `ios.ini` for this run.
