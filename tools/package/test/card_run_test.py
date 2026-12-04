@@ -64,6 +64,13 @@ class CardRun(unittest.TestCase):
         (self.card / f'switchroot/{ENTRY}').mkdir()
         self.assertNotEqual(self.run_script('check').returncode, 0)
 
+    def test_the_t4a3_record_names_the_four_package_files_and_the_loader(self):
+        lines = [l.split() for l in Path('boot/diag/erista-t4a3-package-hashes.txt').read_text().splitlines() if not l.startswith('#')]
+        names = sorted(n for _, n in lines)
+        want = sorted(f'{d}/ios-diag-t4a3{x}' for d, x in (('bootloader/ini', '.ini'),)) + [f'switchroot/ios-diag-t4a3/{f}' for f in ('bl31.bin', 'bl33.bin', 'script.txt')] + ['loader.uboot.bin']
+        self.assertEqual(names, sorted(want))
+        self.assertTrue(all(len(h) == 64 for h, _ in lines))
+
     def test_apply_without_the_approval_or_with_another_entry_writes_nothing(self):
         before = self.card_files()
         for extra in ((), ('--approved', 'ios-diag-t4a2')):

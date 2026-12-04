@@ -1107,7 +1107,10 @@ py_test(
 py_test(
     name = "card_run_test",
     srcs = ["card_run_test.py"],
-    data = ["//tools/package:card_run.sh"],
+    data = [
+        "//boot:diag/erista-t4a3-package-hashes.txt",
+        "//tools/package:card_run.sh",
+    ],
 )
 
 # The VM done stop sits before serial, the platform expert, the timebase and the STARTUP chain (iOS 17's arm_init.c; iOS 27's has none).

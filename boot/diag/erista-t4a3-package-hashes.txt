@@ -1,0 +1,8 @@
+# C2 package (ios-diag-t4a3), Mac Bazel build of //boot:diag_t4a3 at 7f9aa2956 (owner report 2026-12-04 17:54 JST). MMIO audit PASS,
+# diag_package_check IDENTICAL, derived_check exit 0. The ini, bl31.bin and script.txt do not depend on the compiler; bl33.bin and
+# loader.uboot.bin hold the Mac's compiled loader. card_run.sh check compares the Mac package with this record before the card is touched.
+fdac0afaf135d022421f08fa504c2d3c3bb2a7512a12adb8f0f880ab04bc2a6a  bootloader/ini/ios-diag-t4a3.ini
+dea0ecd406cd110b8d475641900ed23223d24d32dd5cef4d8a9ea2459c34e2b4  switchroot/ios-diag-t4a3/bl31.bin
+57123b15f51cdddd07c7a5e1cc53c4f45d0392cdc2bdbb98b722cc9f29808041  switchroot/ios-diag-t4a3/bl33.bin
+f762d2a30ce57ee1a4f38a96f7e2c2bc8e347669814dedb07d615dec48da01ef  switchroot/ios-diag-t4a3/script.txt
+28b4051bdca834df1dfd3758fe83d2b0f81126b19f2e97507912348a59377767  loader.uboot.bin

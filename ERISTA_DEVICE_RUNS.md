@@ -10,7 +10,7 @@ Nothing here is approved or done. Each run needs its own written approval (opera
 | --- | --- | --- | --- |
 | T2-L | `//boot:diag_t2l`, `ios-diag-t2l`, `iOS Diag T2L`, `iDiagT2L` | `erista-t2l-mac-hashes.txt` (candidate A, placeholder status) | Mac build, audit and package check passed. The status flag is not part of the image, so setting `OWNER_SET` leaves the hashes as they are |
 | C1 | `//boot:diag_t4a2`, `ios-diag-t4a2`, `iOS Diag T4A2`, `iDiagA2` | `erista-t4a2-package-hashes-mac.txt` | Mac build, audit, package check and tests passed |
-| C2 | `//boot:diag_t4a3`, `ios-diag-t4a3`, `iOS Diag T4A3`, `iDiagA3` | the Mac has not sent the package hashes (Linux flat `6473e00b…ee31`) | Mac at `b7ffa0677`: Bazel binary audit PASS, `derived_check` exit 0 with all five images passing and C2's register accesses equal to T4-A1's, 117 of 117 tests |
+| C2 | `//boot:diag_t4a3`, `ios-diag-t4a3`, `iOS Diag T4A3`, `iDiagA3` | Mac package hashes recorded in `boot/diag/erista-t4a3-package-hashes.txt` (Linux flat `6473e00b…ee31`); `card_run.sh ios-diag-t4a3 check` reads them | Mac at `b7ffa0677`: Bazel binary audit PASS, `derived_check` exit 0 with all five images passing and C2's register accesses equal to T4-A1's, 117 of 117 tests |
 
 ## Card steps, one script for T2-L and C1
 

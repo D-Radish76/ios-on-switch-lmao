@@ -1,2 +1,2 @@
-# C2 (diag_t4a3), Linux clang 18.1.3, host only. The Mac's hash is not recorded yet.
+# C2 (diag_t4a3), Linux clang 18.1.3, host only. The Mac package hashes are in erista-t4a3-package-hashes.txt.
 diag_t4a3 6473e00b6d414f0a4c41b587bb4daebce88791ab5e96894a81eb0a70d329ee31

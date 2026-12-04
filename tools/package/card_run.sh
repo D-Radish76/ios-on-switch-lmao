@@ -5,7 +5,7 @@
 #     tools/package/card_run.sh ENTRY apply   PKG CARD --approved ENTRY
 #     tools/package/card_run.sh ENTRY restore PKG CARD
 #
-# ENTRY is ios-diag-t2l or ios-diag-t4a2 (or another with RECORDS="file ..." set). PKG is the package directory Bazel built, CARD the
+# ENTRY is ios-diag-t2l, ios-diag-t4a2 or ios-diag-t4a3 (or another with RECORDS="file ..." set). PKG is the package directory Bazel built, CARD the
 # mounted card. check only reads: it compares the package with the recorded hashes, lists the card, looks for a name collision and
 # shows the copy as a dry run. apply writes the card and needs the owner's written approval, repeated on the command line as
 # --approved ENTRY. restore puts the stashed inis back. Nothing is ever deleted except the emptied _ini_stash.
@@ -15,6 +15,7 @@ here="$(cd "$(dirname "$0")/../.." && pwd)"
 case "$entry" in
   ios-diag-t2l)  records="${RECORDS:-$here/boot/diag/erista-t2l-package-hashes.txt}" ;;
   ios-diag-t4a2) records="${RECORDS:-$here/boot/diag/erista-t4a2-package-hashes.txt $here/boot/diag/erista-t4a2-package-hashes-mac.txt}" ;;
+  ios-diag-t4a3) records="${RECORDS:-$here/boot/diag/erista-t4a3-package-hashes.txt}" ;;
   *) records="${RECORDS:?no hash record for this entry: set RECORDS}" ;;
 esac
 if command -v shasum >/dev/null; then SHA="shasum -a 256"; else SHA=sha256sum; fi
