@@ -1634,3 +1634,5 @@ Resume when the owner asks. The state at the freeze:
 ## Not allowed from this plan
 
 Real-device runs, SD copies, `boot` 1, feature bits, and any unconditional waiver of the T3 and T4 safety conditions. Each stays with the owner.
+
+Final approval (owner, 2026-12-04 11:51 JST): T4-A1 once on the 2017 Erista HAC-001. Binary from `97931839f`, audit `f85e53302`, hashes in `boot/diag/erista-t4a1-package-hashes.txt`, package `~/t4a1-verified-97931839f`, procedure `85931ecda` (`ERISTA_T4A1_APPROVAL.md`). No rebuild, one run, no retry after an abnormal result. Scope is T4-A1 only; T3, T4 and XNU stay unapproved. The owner accepts that a POWER hold with an armed timer, the reset behaviour and the registers after the PSCI reset are unverified. The package hashes are checked again before the card is written; on any abnormal result the run stops and recovery and cause analysis come first. The card is written and the run is done by the owner on the Mac and the console; nothing has been run yet when this was recorded.

@@ -1,6 +1,6 @@
 # T4-A1 final approval sheet
 
-Nothing on this page has been done. The card is not written and T4-A1 has not run. The owner's written approval opens it, once.
+The owner approved one run on 2026-12-04 11:51 JST (see the end of `ERISTA_T4A1_PREP.md`). Nothing below has been done when this was written.
 
 ## What is approved when the owner signs
 
