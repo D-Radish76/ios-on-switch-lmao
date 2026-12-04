@@ -267,6 +267,17 @@ py_binary(
     ],
 )
 
+# Builds C1 and T2-L beside T4-A1 and T2, audits all four and compares the audits (ERISTA_C1_MAC_CHECK.md). Run from the repository root.
+py_binary(
+    name = "derived_check",
+    srcs = ["derived_check.py"],
+    imports = ["."],
+    deps = [
+        ":diag_images",
+        ":diag_mmio_audit",
+    ],
+)
+
 # Judges a transcribed T4-A1 screen (ERISTA_T4A1_PREP.md): python3 tools/package/t4a1_screen.py screen.txt
 py_binary(
     name = "t4a1_screen",

@@ -134,3 +134,20 @@ TEST(T2l, TheHighestReadingAndTheHighestDutyFollowTheWholeRunNotTheFirstPass)
     EXPECT_EQ(r.highest_millicelsius, 55000);
     EXPECT_EQ(r.highest_duty, 102u);
 }
+
+TEST(T2l, ThirtyThirtyFiveThirtyTwoFortyEndsWithFortyAsTheHighest)
+{
+    Rising rig;
+    rig.plan = {30, 35, 32, 40};
+    rig.model.conversion_us = 20000;
+    rig.model.sensor = {{0xfe, 0x55}, {0x03, 0xc0}, {0x11, 0}, {0x12, 0}, {0x02, 0}, {0x01, 30}, {0x10, 0}, {0x00, 31}, {0x15, 0}};
+    rig.model.after_conversion = {{0x01, 30}, {0x10, 0}, {0x02, 0}};
+    switch_t2_io io{&rig, SWITCH_T2_TIMING_0_PIN, SWITCH_T2_TIMING_1_PIN, Rising::read, Rising::write, Rising::now};
+    switch_t2l_result r;
+    switch_t2l_run_with(&io, &kLimits, 4, 1000000, &r);
+    EXPECT_EQ(r.stop, T2L_STOP_NONE);
+    EXPECT_EQ(r.taken, 4u);
+    EXPECT_EQ(r.first_millicelsius, 30000);
+    EXPECT_EQ(r.last_millicelsius, 40000);
+    EXPECT_EQ(r.highest_millicelsius, 40000);
+}

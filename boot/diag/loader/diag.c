@@ -28,6 +28,9 @@
 #endif
 #ifdef SWITCH_DIAG_T2
 #include "t2_report.h"
+#ifdef SWITCH_DIAG_T2L
+#include "t2l_report.h"
+#endif
 #endif
 #ifdef SWITCH_DIAG_S2
 #include "s2_report.h"
@@ -96,6 +99,14 @@ enum {
     D_T1V3_ID_STATUS,
 #endif
 #ifdef SWITCH_DIAG_T2
+#ifdef SWITCH_DIAG_T2L
+    D_T2L_STOP,
+    D_T2L_WRITES_TRANSFERS,
+    D_T2L_DIVISOR,
+    D_T2L_PASSES,
+    D_T2L_TEMPERATURES,
+    D_T2L_HIGHEST_DUTY,
+#else
     D_T2_STOP,
     D_T2_WRITES_TRANSFERS,
     D_T2_DIVISOR,
@@ -103,6 +114,7 @@ enum {
     D_T2_OLD_SAMPLE,
     D_T2_NEW_SAMPLE,
     D_T2_TIMES,
+#endif
 #endif
 #ifdef SWITCH_DIAG_S2
     D_S2_STOP_READS,
@@ -170,7 +182,11 @@ _Static_assert(D_T1T_I2C5_TIMING < R_RECORD_WORDS, "T1-T results fit the probe r
 _Static_assert(D_T1V3_ID_STATUS < R_RECORD_WORDS, "T1 v3 results fit the probe record");
 #endif
 #ifdef SWITCH_DIAG_T2
+#ifdef SWITCH_DIAG_T2L
+_Static_assert(D_T2L_HIGHEST_DUTY < R_RECORD_WORDS, "T2-L results fit the probe record");
+#else
 _Static_assert(D_T2_TIMES < R_RECORD_WORDS, "T2 results fit the probe record");
+#endif
 #endif
 #ifdef SWITCH_DIAG_S2
 _Static_assert(D_S2_SDMMC1 < R_RECORD_WORDS, "S2 results fit the probe record");
@@ -611,6 +627,24 @@ static void report_t1v3(void)
 #endif
 
 #ifdef SWITCH_DIAG_T2
+#ifdef SWITCH_DIAG_T2L
+static void report_t2(void)
+{
+    struct switch_t2l_result result;
+    switch_t2l_run_on_hardware(&result);
+    struct switch_t2l_line lines[SWITCH_T2L_LINES];
+    switch_t2l_lines(&result, lines);
+    for (unsigned i = 0; i < SWITCH_T2L_LINES; ++i)
+        if (lines[i].text.length)
+            put(LEFT, 9 + i, &lines[i].text, lines[i].bad ? DISPLAY_RED : DISPLAY_WHITE);
+    probe_record[D_T2L_STOP] = (uint64_t)result.stop;
+    probe_record[D_T2L_WRITES_TRANSFERS] = (uint64_t)result.writes << 32 | result.transfers;
+    probe_record[D_T2L_DIVISOR] = (uint64_t)result.probe.divisor << 32 | result.probe.divisor_after;
+    probe_record[D_T2L_PASSES] = (uint64_t)result.passes << 32 | result.taken;
+    probe_record[D_T2L_TEMPERATURES] = (uint64_t)(uint32_t)result.first_millicelsius << 32 | (uint32_t)result.last_millicelsius;
+    probe_record[D_T2L_HIGHEST_DUTY] = (uint64_t)(uint32_t)result.highest_millicelsius << 32 | result.highest_duty;
+}
+#else
 static void report_t2(void)
 {
     struct switch_t2_image_result result;
@@ -632,6 +666,7 @@ static void report_t2(void)
                                     (uint64_t)s->new_sample.local_high << 8 | s->new_sample.local_low;
     probe_record[D_T2_TIMES] = (uint64_t)s->busy_first_us << 32 | s->done_us;
 }
+#endif
 #endif
 
 #ifdef SWITCH_DIAG_S2
@@ -870,7 +905,11 @@ void switch_diag_after_transition(void)
 #elif defined(SWITCH_DIAG_T1V3)
     put_text(0, "LOAD DIAG T1V3. I2C1 DIVISOR WRITE AND ONE TMP451 ID READ. NO CAR WRITE. NO KERNEL. NO BOOT", DISPLAY_GREEN);
 #elif defined(SWITCH_DIAG_T2)
+#ifdef SWITCH_DIAG_T2L
+    put_text(0, "LOAD DIAG T2L. I2C1 DIVISOR WRITE AND TMP451 ONE-SHOTS. NO FAN. NO CAR WRITE. NO KERNEL. NO BOOT", DISPLAY_RED);
+#else
     put_text(0, "LOAD DIAG T2. I2C1 DIVISOR WRITE AND ONE TMP451 ONE-SHOT CONVERSION. NO CAR WRITE. NO KERNEL. NO BOOT", DISPLAY_GREEN);
+#endif
 #elif defined(SWITCH_DIAG_T4R)
     put_text(0, "LOAD DIAG T4R. FOUR TKE REGISTER READS ONLY. EACH READ SHOWN FIRST. NO WRITE. NO KERNEL. NO BOOT", DISPLAY_GREEN);
 #elif defined(SWITCH_DIAG_T3R)

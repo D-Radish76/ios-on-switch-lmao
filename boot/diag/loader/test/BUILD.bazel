@@ -396,12 +396,14 @@ py_test(
     data = ["//boot:all_sources"],
 )
 
-# T2-L: the prelude once and a fixed number of temperature passes (no fan register); a host module, no image links it yet.
+# T2-L: the prelude once and a fixed number of temperature passes (no fan register); the //boot:diag_t2l image links it.
 host_library(
     name = "t2l",
     srcs = [
         "//boot:diag/loader/t2l.c",
         "//boot:diag/loader/t2l.h",
+        "//boot:diag/loader/t2l_report.c",
+        "//boot:diag/loader/t2l_report.h",
     ],
     copts = ["-O1"],
     deps = [":t2_loop"],
@@ -416,3 +418,8 @@ host_test(
     deps = [":t2l"],
 )
 
+host_test(
+    name = "t2l_report_test",
+    srcs = ["t2l_report_test.cpp"],
+    deps = [":t2l"],
+)
