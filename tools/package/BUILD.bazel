@@ -360,24 +360,28 @@ py_binary(
 py_binary(
     name = "bpmpfw_scan",
     srcs = ["bpmpfw_scan.py"],
+    imports = ["."],
 )
 
 # Checks a hekate release binary against the source (ERISTA_HEKATE_BINARY.md); the binaries are never stored here.
 py_binary(
     name = "hekate_bin_check",
     srcs = ["hekate_bin_check.py"],
+    imports = ["."],
 )
 
 # Expands the two LZ77 streams of a hekate release binary on the host (ERISTA_HEKATE_BINARY.md); nothing is stored here.
 py_binary(
     name = "hekate_unpack",
     srcs = ["hekate_unpack.py"],
+    imports = ["."],
 )
 
 # Lists clock controller stores and clock_enable callers in an unpacked hekate image (ERISTA_HEKATE_BOOTPATH.md).
 py_binary(
     name = "hekate_car_scan",
     srcs = ["hekate_car_scan.py"],
+    imports = ["."],
 )
 
 # Offline reader for the pinned BL31 and U-Boot, which looks for device accesses and call arguments (ERISTA_BOOTCHAIN_CAR.md).
@@ -385,6 +389,7 @@ py_binary(
     name = "a64_scan",
     srcs = ["a64_scan.py"],
     deps = [":bpmpfw_scan"],
+    imports = ["."],
 )
 
 # The read only memory diagnostic (boot/diag/memory): two hekate entries that print what U-Boot says about memory.

@@ -1,0 +1,5 @@
+# Mac Bazel build of //boot:diag_t2l with candidate A and status PLACEHOLDER, at 62a2176d6 (owner report 2026-12-04 14:55 JST).
+# Build, MMIO audit and package check passed. These hash a build that is not for a run: OWNER_SET and a written approval are still open.
+d23e7181d46e9f9ae7cca5cf8ec1c54c182830aa5cc63ae1915a5042e7d0ab21  flat image
+42f7a7f162894f6b252013b561efd9e32a09bd7ffa10101cf7a03b9855b80eb5  switchroot/ios-diag-t2l/bl33.bin
+7fda7184045aa01526b94d8ce6e45f237604b394b1a67f74c7113219f879b0f8  loader.uboot.bin

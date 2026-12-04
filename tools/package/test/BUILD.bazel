@@ -1103,6 +1103,16 @@ py_test(
     deps = ["//tools/package:first_xnu_check_lib"],
 )
 
+# The VM done stop sits before serial, the platform expert, the timebase and the STARTUP chain (iOS 17's arm_init.c; iOS 27's has none).
+py_test(
+    name = "vm_done_order_test",
+    srcs = ["vm_done_order_test.py"],
+    data = [
+        "//kernel/xnu-10063.141.1/osfmk:arm/arm_init.c",
+        "//kernel/xnu-12377.121.6/osfmk:arm/arm_init.c",
+    ],
+)
+
 # The per-install Erista seed (erista_seed.py): generation, refusals, and the seeded target's cache and git hygiene.
 py_test(
     name = "erista_seed_test",

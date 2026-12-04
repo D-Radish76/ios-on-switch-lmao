@@ -18,7 +18,7 @@ Blockers 2 to 6 are decisions, not work. The fastest route is the written waiver
 ## Kernel side, no device needed
 
 - Apple only system registers and the Apple architecture macros in `kernel/xnu-10063.141.1/osfmk/arm64` outside `start.s` (`machine_routines_asm.s`, `caches_asm.s`, `locore.s`, `cswitch.s`, `sleh.c`, `cpu.c`, `machine_routines.c`, `pcb.c`, `status.c`) were scanned for `S3_*_c11/c15` encodings, `ARM64_REG_*HID/LSU/CYC/ACC/APCTL/KERNKEY/IPI/VMSA` and `APPLE_ARM64_ARCH_FAMILY`/`HAS_APPLE*`. Every use is under a preprocessor guard except two feature flag definitions in `cswitch.s` (`CSWITCH_ROP_KEYS`, `CSWITCH_JOP_KEYS`), which are macros, not instructions. That closes the first half of item A7 of `ERISTA_FIRST_XNU_REMAINING.md` for the 10063 tree. The scan is a text scan with a simple guard tracker, so a use hidden behind a macro is not covered.
-- Still open on the kernel side: macro generated STARTUP entries past stage 13, and `ml_init_timebase` when `pe_arm_init_timer` is skipped (`ERISTA_XNU_EARLY_INIT.md`).
+- The other two A7 items, macro generated STARTUP entries and `ml_init_timebase` without `pe_arm_init_timer`, do not lie on the path to VM done: in `arm_init.c` the stop follows `arm_vm_init` and precedes `serial_init`, `kernel_startup_initialize_upto`, `PE_init_platform(TRUE)` and `machine_startup`. `vm_done_order_test` keeps that order. They matter for the run after VM done, not for this one. iOS 27's tree has no stop and is not changed.
 
 ## What only the device can answer
 
