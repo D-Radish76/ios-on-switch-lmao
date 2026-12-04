@@ -90,7 +90,7 @@ class T4a1ScreenTest(unittest.TestCase):
         expected = {
             'calibrate_tmrus_us': '10002', 'calibrate_cnt_us': '10002', 'ptv_readback': 'C003D090', 'config_readback': '00000785',
             'status_before': '00000771', 'status_after': '00000751', 'count_before': '119', 'count_after': '117',
-            'interval_tmrus_us': '500007', 'stop_ptv': '00000000', 'stop_status': '00000740', 'screen_stop_code': '0000',
+            'interval_tmrus_us': '500007', 'stop_ptv': '00000000', 'stop_status': '00000740', 'stop_count': '116', 'screen_stop_code': '0000',
             'screen_writes': '6', 'screen_reads': '69067',
         }  # fmt: skip
         for key, value in expected.items():
@@ -103,6 +103,7 @@ class T4a1ScreenTest(unittest.TestCase):
             'expiry counted at the stop': ('STATUS 00000740', 'STATUS 00001740'),
             'stop still active': ('STATUS 00000740', 'STATUS 00000741'),
             'status not active': ('STATUS 00000771 TO 00000751', 'STATUS 00000770 TO 00000750'),
+            'count rose after the interval': ('STATUS 00000740', 'STATUS 00000780'),
             'seven writes': ('WRITES 6', 'WRITES 7'),
             'interval short': ('TMRUS 500007 US', 'TMRUS 499999 US'),
         }  # fmt: skip

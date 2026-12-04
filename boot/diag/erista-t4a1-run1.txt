@@ -2,7 +2,7 @@
 # Source: the owner's reports of 2026-12-04 12:14, 12:22 and 12:31 JST. The nine screen lines, transcribed from the photograph by the owner, are in
 # boot/diag/erista-t4a1-run1-screen.txt; the owner's Mac judge gave CLEAN_PASS and the same judge was run on that file here (CLEAN_PASS, exit 0).
 # Not recorded: the temperature before, the time to hekate's menu.
-# Observed and not explained: the stop row reads STATUS 00000740 (bit 0 clear, no expiry count, but not zero); the model expected 00000000.
+# The stop row reads STATUS 00000740: count 116 (bits 4 to 11), inactive, no expiry (bits 12 and 13); the count stayed after DISABLE (one run).
 # Not shown by this run: that a WDT reset works, that bits 12 to 15 clear prevents every reset, a POWER hold with an armed timer,
 # the registers after the PSCI reset, anything about XNU.
 result=CLEAN_PASS

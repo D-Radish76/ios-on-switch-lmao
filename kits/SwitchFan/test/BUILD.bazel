@@ -1,6 +1,7 @@
 # kits/SwitchFan on the host: the PWM word, the curve, the tachometer figure, the TMP451 words and the stop rules.
 #
 #   bazel test //kits/SwitchFan/test:all
+load("@rules_python//python:py_test.bzl", "py_test")
 load("//bazel/lint:defs.bzl", "lint_files")
 load("//bazel/testing:defs.bzl", "host_test")
 
@@ -11,5 +12,33 @@ host_test(
     srcs = [
         "switch_fan_test.cpp",
         "//kits/SwitchFan:SwitchFan.h",
+    ],
+)
+
+host_test(
+    name = "switch_fan_control_test",
+    srcs = [
+        "switch_fan_control_test.cpp",
+        "//kits/SwitchFan:SwitchFan.h",
+        "//kits/SwitchFan:SwitchFanControl.h",
+    ],
+)
+
+host_test(
+    name = "switch_fan_allowlist_test",
+    srcs = [
+        "switch_fan_allowlist_test.cpp",
+        "//kits/SwitchFan:SwitchFan.h",
+        "//kits/SwitchFan:SwitchFanAllowlist.h",
+    ],
+)
+
+# The union allowlist against the T2 and T3 register tables it unites.
+py_test(
+    name = "allowlist_sources_test",
+    srcs = ["allowlist_sources_test.py"],
+    data = [
+        "//boot:all_sources",
+        "//kits/SwitchFan:SwitchFanAllowlist.h",
     ],
 )

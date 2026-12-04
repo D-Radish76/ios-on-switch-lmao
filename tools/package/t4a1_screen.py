@@ -83,6 +83,9 @@ def judge(lines: list[str]) -> tuple[dict[str, str], list[str]]:
             problems.append('the stop did not read idle')
         if (int(m[2], 16) >> 12) & 3:
             problems.append('an expiry was counted by the time of the stop')
+        record['stop_count'] = str((int(m[2], 16) >> 4) & 0xFF)
+        if 'count_after' in record and int(record['stop_count']) > int(record['count_after']):
+            problems.append('the count at the stop is above the last count of the interval')
     elif '7' in rows:
         problems.append('row 7 shows no PTV and STATUS words')
     if '7' in rows and 'STOPPED AND CONFIRMED BY READ' not in rows['7']:
