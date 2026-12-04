@@ -47,6 +47,7 @@ py_library(
         "qtest.py",
         "report.py",
         "sdcard.py",
+        "verify_run.py",
     ],
     data = glob(
         ["patches/*.patch"],
@@ -199,11 +200,9 @@ py_binary(
 
 py_test(
     name = "verify_run_test",
-    srcs = [
-        "verify_run.py",
-        "verify_run_test.py",
-    ],
+    srcs = ["verify_run_test.py"],
     data = ["known_good.json"],
+    deps = [":emu_lib"],
 )
 
 py_test(

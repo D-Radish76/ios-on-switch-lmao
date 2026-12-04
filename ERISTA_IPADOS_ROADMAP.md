@@ -1487,6 +1487,8 @@ Timing: the board is read from HIDREV, ODM4 and the device tree compatible list.
 
 Effect on the stack with Bluetooth off (the pinned run had the same): bluetoothd's job is disabled, its HCI variable is dropped, audiomxd is disabled (it follows Bluetooth), and the BlueTool stand-in is hidden from the overlay. On iOS 17 the stand-in is also the only start of `switch-appregd` and the shader compiler, so they do not start. Audio and those two need another launch path before the Erista has them. With Bluetooth off the kernel prints `SwitchRawBoot: bluetoothd stays disabled: the board has no WIRELESS feature`.
 
+Bazel on the Mac found two build file errors in the first version (14 of 16 targets passed): the test includes `SwitchBluetoothPolicy.c` as one unit, so it is an `additional_compiler_inputs` entry, and `verify_run_test` imports `tools.emu.verify_run` with `emu_lib` as its dependency. Both are fixed in the build files only; the policy and the hash comparison are unchanged.
+
 Tests: `switch_board_test` has a truth table, the OLED unchanged, the Erista row, the unknown board and an unreadable board. `bluetooth_policy_source_test.py` checks that the arg is parsed in one helper in both trees, that the trees agree, and the gate. They pass on the host shim here. Whether the Erista without the arg now matches the pinned run is the Mac's emulator comparison, using `verify_run`.
 
 ### What the lock screen needs, and the gap to the device

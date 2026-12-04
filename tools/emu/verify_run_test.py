@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import verify_run
+from tools.emu import verify_run
 
 
 def sha(b):
