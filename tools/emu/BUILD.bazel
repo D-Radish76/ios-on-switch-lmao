@@ -41,6 +41,7 @@ py_library(
         "screen.py",
         "msgbuf.py",
         "proc_rounds.py",
+        "pin_run.py",
         "points.py",
         "qemu.py",
         "qtest.py",
@@ -106,6 +107,12 @@ py_binary(
     name = "check",
     srcs = ["check.py"],
     deps = [":boot_lib"],
+)
+
+# bazel run //tools/emu:pin_run -- out/emu/<run>: the manifest of a run kept as a known good configuration.
+py_binary(
+    name = "pin_run",
+    srcs = ["pin_run.py"],
 )
 
 py_test(
@@ -175,6 +182,12 @@ py_test(
         "//boot:defs.bzl",
         "//kits/SwitchBoard:SwitchBoard.h",
     ],
+)
+
+py_test(
+    name = "pin_run_test",
+    srcs = ["pin_run_test.py"],
+    deps = [":emu_lib"],
 )
 
 py_test(

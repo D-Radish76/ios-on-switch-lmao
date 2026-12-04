@@ -1384,6 +1384,73 @@ Read: the instruction that sets `w25` (from `w2`, `x2`, or a load), the address 
 
 That the wrapper block's call of the original completion block is the sync XPC reply; that migration is the cause; that the migration is incomplete; that backboardd is the process the kernel would have named (the plist says so, the kernel did not record it); that the immediate and pending routes are what the offsets name; that the wrapper starts and the SpringBoard waits are linked. No IPC, migration, check-in or Boot Complete behaviour was changed, and no user-space binary.
 
+## M6 reached on the emulator: the lock screen (Mac 2026-12-04 10:03 JST, reported; plans written here, nothing built or run)
+
+**What was observed.** On the Erista package in the emulator, with the boot-args `switch-no-gpu switch-no-bt`, System Boot Complete was reached and a real screenshot, looked at by the owner, shows the iOS lock screen with the clock, the date, the battery indicator and the home indicator. The same board with only `switch-no-gpu` (the hold 600 run of `7966eb6aa`) never reached Boot Complete. The text match for "System Boot Complete" is not the pass mark; the frame is.
+
+**What it is and is not.** It is an emulator result on the Erista ADT, where the kernel runs as the unknown board with no features (`tools/emu/README.md`), not the Erista row and not the device. M1 to M7 on the device are still "never run" in the table above. SpringBoard's lock screen is shown; the home screen is not, and nothing has been unlocked.
+
+**What `switch-no-bt` changes (read in the tree).** Four things at once, so the run does not say which one mattered, and it does not show that Bluetooth alone was the cause:
+- bluetoothd's launchd job is disabled, so no bluetoothd crash loop (reason 1201) and no wait on its threads by locationd;
+- audiomxd is disabled with it (`with_audio = with_bluetooth` in `native_switch_watchdog_policy`), because its Bluetooth plug-in retries bluetoothd's service in a tight loop;
+- the BlueTool stand-in is hidden from the overlay and bluetoothd's HCI transport variable is not set;
+- on iOS 17 the stand-in is the only thing that starts `switch-appregd` and the shader compiler, so neither started in this run (`overlay/manifest.json`).
+A run that separates them needs a debug-only split of the audiomxd rule, which is not worth writing unless the permanent change below shows a surprise.
+
+### Pinning the run
+
+`bazel run //tools/emu:pin_run -- out/emu/<run> --commit <sha> --also <kernel> <package files> <card image> --archive <dir>` writes `RUN/known-good.json`, prints the same as a table, and copies the logs, json and frames (files up to 8 MiB) to `<dir>/<run>`, outside the repository. It records the boot-args and board of the run, the verdicts of `gui.json` (boot-complete, pixels, display-active, springboard), and the sha256 and size of every file in the run and of the extra files. A run does not record the commit it was built from: give `--commit`, or the manifest says HEAD was assumed. Run name, commit, kernel hash and artifact hashes were not in the report, so none is written here; paste the table into NOTES when it exists. Host tests: `pin_run_test` 6.
+
+The known good configuration, as far as the report says: `--kind=ios17 --board=erista`, `--bootargs "switch-no-gpu switch-no-bt"`, `until gui`. Nothing on this list changes until a replacement run matches or beats it (same frame verdict, Boot Complete, no panic).
+
+### Unlock and touch in the emulator (investigation)
+
+- The Erista guest cannot take touch: the board has no features, so `SwitchTouch` is not started (`SWITCH_FEATURE_TOUCH`), whatever is injected. Turning the bit on is a feature change that this plan does not allow, so Erista unlock is blocked on that and is a device-introduction item.
+- The emulator has a touch model for the OLED (`patches/0012-ftm4cd60-touch.patch`, FTM4CD60 on I2C3 0x49). It takes QEMU's absolute pointer, button and multi-touch events and scales them into a 1280 by 720 landscape frame. `0019-tegrax1-peripheral-wiring.patch` picks `ftm4cd60` for the OLED board and `ftm3bd56` otherwise; whether the `ftm3bd56` model reads input at all is not in this tree (it is in the QEMU fork): check with `grep -n qemu_input_handler hw/input/ftm3bd56.c` in the built QEMU source.
+- QMP is already open on each run (`tools/emu/monitor.py`, a unix socket per run). An unlock is `input-send-event` with an absolute x and y in 0 to 32767 and a left button down, a series of moves up the screen, and a button up; iPadOS unlocks a lock screen with no passcode by a swipe up from the bottom edge. The kernel has a portrait-native display path (`drivers/NativeMobileDisplay/SwitchPortrait.h`), so the mapping of the touch frame to the screen has to be read before coordinates are chosen.
+- Plan: (1) an OLED board run to the lock screen with the same boot-args, which is the board with a touch driver and model, to prove the path; (2) a small `--then-swipe` step in `check --until gui` (after the lock screen frame it sends the event list, waits a few seconds and saves `shot-unlocked.png`; `gui.py` judges that the frame changed); (3) the event list is a pure function with host tests and a fake monitor, since QEMU is not here. Written as a design only; whether the OLED board reaches the lock screen in the emulator at all is not known from this report.
+
+### Permanent fix: the Bluetooth policy follows the board
+
+**The mismatch.** Three places read the boot-arg `switch-no-bt` and nothing else: the launchd disabled policy and the HCI environment in both `kern_exec.c` trees (xnu-10063 and xnu-12377, `native_switch_watchdog_policy`, `native_switch_exec_environment`) and the overlay gate in `diagnostics/switch/SwitchRawMount.h` (the stand-in's directory is hidden when the arg is set). The driver those three depend on is gated by the board's WIRELESS feature (`SwitchRootBoot.c`), which the Erista and the unknown board do not have. The comment in the policy already states the intent: without the driver, bluetoothd stays disabled.
+
+**Design.**
+1. One predicate, written once, `switch_bluetooth_wanted(arg_set, features)`: true only when the arg is not set and `features` has WIRELESS. A kernel function returns it for the current board (`switch_board_has(SWITCH_FEATURE_WIRELESS)`), declared in each xnu tree the way `switch_watchdog_ready` is.
+2. The three call sites use it: `with_bluetooth` in the policy, `bluetooth` in the exec environment, and the gate test in `SwitchRawMount.h` (the name `switch-no-bt` counts as set when the predicate says no). No other place parses the arg.
+3. Both trees get the same change; the 17 kernel is the one built and run first. The per-build tables are not touched: the change reads the board, not an IPSW value.
+4. One line when it takes effect on a board without the feature, in the same style as the existing `SwitchRawBoot: audiomxd stays disabled` line.
+
+**Effect on the known good run.** For the Erista (arg unset, no WIRELESS) the result is exactly what `switch-no-bt` gives today: the same policy bytes, no HCI environment, the stand-in hidden, audiomxd disabled. So the Erista without the arg should reproduce the pinned run, which is the test.
+
+**audiomxd and the rest.** audiomxd follows Bluetooth by this rule, so on the Erista it stays off even when an AUDIO feature exists, until its Bluetooth plug-in no longer needs bluetoothd. That is a limit to write down, not hide. The stand-in's other jobs, `switch-appregd` and the shader compiler on iOS 17, are lost with it; a launch path for them that does not depend on BlueTool is needed before deploys that change apps work on any board without Bluetooth, including the Erista. iOS 27 starts them from launchd already. Where launchd can start a job on iOS 17 from a plist we control is the open question (the Data overlay's plists are not read, the header of `BlueTool.c` says why); list candidates with `plutil -p` over the volume's LaunchDaemons for jobs with RunAtLoad that nothing on the Erista needs, on the Mac.
+
+**Tests.** A truth table for the predicate (arg set or not, WIRELESS or not, the unknown board), a source test that the arg name appears only in the helper in both trees and in the gate code, the OLED and Erista emulator runs (below), and a source test that the line is printed only when the arg is not what disabled it.
+
+**Not done.** None of this is written. The success of the pinned run comes first; the change comes after the manifest exists and is the first thing that run is compared with.
+
+### OLED regression
+
+- The predicate is true for any board with WIRELESS, and the OLED row has every feature (`SWITCH_FEATURES_ALL`). With the arg unset the result is the same as before; with the arg set it is the same. The OLED's policy file and exec environment are byte-identical, which a test can check by running the policy writer with the OLED's features and the old rule side by side.
+- Timing: the board row must be resolved when the Data overlay is mounted and when launchd's policy is written. Both are after the platform expert has parsed the device tree; the exec path runs for processes started after that. One check is still needed in the source: that nothing evaluates the predicate before `switch_board_current()` has a row, because the unknown board would then read as no WIRELESS on an OLED.
+- A mismatch in the emulator: the Erista run is the unknown board, the OLED run the OLED row. The comparison runs are `--board=oled` before and after (points.json, `--compare`) and the Erista run without the arg against the pinned one.
+- The 27 tree is unbuilt here and in the emulator: its check is a build and the same two emulator runs, not a reading.
+
+### Device introduction plan (owner decides each step; nothing is done from here)
+
+Not allowed from this plan: real-device runs, SD copies, `boot` 1, feature bits, and any waiver of the T3 and T4 conditions. The plan is what comes before each of those.
+
+| Step | What | Gate |
+| --- | --- | --- |
+| 0 | Pin the run (manifest above), then record the commit and hashes | none, host and Mac |
+| 1 | The Bluetooth policy change and its two emulator regression runs (Erista without the arg equals the pin; OLED unchanged) | emulator only |
+| 2 | A launch path for appregd and the shader compiler that does not need BlueTool on iOS 17 | emulator and design |
+| 3 | Unlock proof on the OLED board in the emulator (swipe, home screen frame) | emulator only |
+| 4 | The Erista on the Erista row, not the unknown board: HIDREV major 1 in the model and `boot` 1 (`tools/emu/README.md` says the emulator refuses it) | needs the owner: `boot` 1 |
+| 5 | A first device boot of this kernel with features 0 and `boot` 0 on a card the owner prepares, the person at the console holding POWER, a short run | owner: device run, T3 and T4 conditions as in `ERISTA_FIRST_XNU_BLOCKERS.md` |
+| 6 | Features one at a time, in the order the device needs them: touch (the Erista's controller, modelled as `ftm3bd56`; a driver for it is not known to exist), battery and charger, thermal and fan, USB, audio, wireless, GPU | owner: feature bits, each its own run |
+
+Open items that stop a device run, from the tree: (1) hang recovery is open (`ERISTA_T4A_RESET_PATH.md`); (2) fan control is unwritten (T3), so a long run has no thermal control; (3) the A57 clock and voltage at handoff, the SD interrupt under XNU (`SDMMC1 interrupt held off`) and interrupt delivery have only emulator evidence; (4) the emulator's Erista is the unknown board, so Erista-only code has not run; (5) the panel and the display controller are a model, and the CPU renderer's speed on the real A57 is not measured; (6) with all features off the device has no touch, no USB, no battery information, no sound and no network: the lock screen cannot be unlocked on it until step 6's touch exists; (7) the card's install path (hekate payload and files) is untested on hardware with this kernel; (8) the emulator uses an instruction-counted clock and a WDT4 model that was built to fit it.
+
 ## Stages
 
 Order follows the owner's priority list. "Reusable" means shared with the OLED build unchanged.
