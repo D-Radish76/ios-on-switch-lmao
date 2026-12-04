@@ -54,12 +54,12 @@ What Linux cannot answer even with the card: the state hekate and Nyx leave at t
 | 2 | Timed `PSCI SYSTEM_RESET` after the VM text | built offline; **confirmed** from the loader in seven runs; unproven after XNU |
 | 3 | Stop rules: 30 s with no new mark, `n + 10` s after the text | provisional; marks that trickle in allow about 10.5 minutes; the run condition is held (blockers step 9) |
 | 4 | Start temperature below the provisional 40 C, read in Nyx | a person's rule, not a trigger |
-| 5 | Recovery rehearsal without any image of ours: POWER hold from a running hekate, RCM jig from off, injection time | owner; recommended, because POWER hold is the only recovery of the run and is unverified for a hung XNU |
+| 5 | Recovery rehearsal without any image of ours: POWER hold from a running hekate, RCM jig from off, injection time | owner; recommended. C2 (2026-12-05) showed once that POWER held about 5 s, then RCM and the hekate payload, recovers a console that went dark after a WDT0 timeout. That is not a hung XNU, and a rehearsal from a running hekate is still not done |
 | 6 | Card photographed and hashed before and after; no root partition, so XNU reaches no SD driver | procedure exists (`ERISTA_FIRST_XNU_RUN.md`) |
 | 7 | `boot` 1 for the test build only; seed decision; Mac verification of the whole set | all open (blockers steps 1, 6, 8) |
 | 8 | Video with a clock, marks timed | in the run sheet |
 
-Not covered by any measure: a hang before the VM text has no autonomous stop, the fan is off, and no layer reads a temperature. A watchdog would cover the hang only if its landing and recovery were known; they are not (`ERISTA_T4A_RESET_PATH.md`), so T4-A would add a stop whose recovery is unverified. That is why T4-A does not replace the person.
+Not covered by any measure: a hang before the VM text has no autonomous stop, the fan is off, and no layer reads a temperature. A watchdog would cover the hang only if its landing and recovery were known. C2 now shows the landing is dark with no return to hekate and that POWER plus RCM recovers it, so a reset would end a hang but not by itself, and a person is still needed (`ERISTA_T4A_RESET_PATH.md`); T4-A would add a stop whose recovery is unverified. That is why T4-A does not replace the person.
 
 ## Dependencies
 

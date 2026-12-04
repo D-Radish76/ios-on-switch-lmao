@@ -12,4 +12,5 @@ recovery=POWER held about 5 s, then RCM and the hekate payload by hand: succeede
 # Not observed: the reset cause register, the console's state right after it went dark (RCM or not), what ran after the dark screen, the
 # rail state of anything. "Consistent with a WDT0 expiry reset" is the owner's reading and is the whole claim: the 40 s fits the derived
 # period (period 40, four expiries), but a reset was not read out.
+# Card restore after C2 (owner, 2026-12-05 00:40 JST): existing inis 10 of 10 OK; lines of the old card that changed or went missing: 0. C2's device work is over.
 # C1 judge (owner, same message): CLEAN_PASS, judge exit 0. Card restore: 9 of 9 OK, 0 changed or missing.

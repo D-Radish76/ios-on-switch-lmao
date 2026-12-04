@@ -153,6 +153,21 @@ T3-W waits for C2's landing result: `t3w.c` and the T3 hooks under `SWITCH_DIAG_
 
 ## T3-W
 
+C2's card restore is done (10 of 10 inis OK, 0 changed or missing); C2 is closed.
+
+What C2 gives, kept apart:
+
+| Kind | Statement | Basis |
+| --- | --- | --- |
+| Observed | the timer armed and started (PTV and CONFIG readback, START ok, six WAIT lines) | screen |
+| Observed | the screen went dark about 40 s after the last line and stayed dark about 3 minutes with no return to hekate | owner's timing, not a clocked video record |
+| Inferred, not shown | the darkness was a WDT0 expiry reset | the 40 s equals the derived period; no reset cause register was read, and the console was not looked at in the first seconds (RCM or not) |
+| Observed | holding POWER about 5 s, then RCM and the hekate payload by hand, recovered the console, once | owner |
+| Not shown | where the console lands after a WDT0 reset (it is only known that it was not hekate and not a visible screen) | |
+| Not shown | the state of GPIO A5 or any rail across a reset | C2 never switched a rail |
+
+The manual recovery is demonstrated for a console that is dark after the timer ran out. It says nothing about a hung XNU or a running fan.
+
 Decision on `reset_seen` (2026-12-05, from C2's one run): it stays **0**. What C2 showed: the screen went dark about 40 s after the last line, no return to hekate, POWER held about 5 s, then RCM by hand. What it did not show: a reset cause, the console's state right after, or anything about GPIO A5, which C2 never touched. `LEAVE_ARMED` would rest on "the reset also turns the rail off", and nothing measured says so. It also lands dark, so the person holds POWER either way. With `reset_seen` 0 an unconfirmed rail gives `HOLD_POWER`: no timer write, the screen says HOLD POWER NOW. The constant is `SWITCH_T3W_RESET_SEEN` in `t3w.h`; a later measurement of the rail across a reset is what would change it.
 
 | | |

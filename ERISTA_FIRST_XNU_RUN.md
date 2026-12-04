@@ -16,6 +16,7 @@ protection exists; no temperature is read by any layer during the run.
 | 4 | Loader margin reported: flat 122880 or less, `to_stamps_slot` `0xf00` or more, `to_sd_reference` `0x1000` or more | `first_xnu_check.py margin` |
 | 5 | The card holds only this entry's files, hashed on the Mac, copied, hashed again after a re-insert; no `._` files; `iOS` is not in hekate's list | `ERISTA_FIRST_XNU_BOOT.md` "Real-hardware preparation" |
 | 6 | The normal Erista package is not on the card | `ERISTA_FIRST_XNU_MAC.md` section 1 |
+| 6a | Known from C2 (one run): a console that is dark after a WDT0 timeout stays dark; hold POWER about 5 s, then RCM and the hekate payload. The first XNU run arms no timer, so this applies only if the console is dark for another reason | `boot/diag/erista-t4a3-run-record.txt` |
 | 7 | hekate 6.5.5; cold start (off 10 s); Nyx temperature written down before selecting the entry, below the provisional 40 C; battery charged, console on a table, Joy-Con off | as D1-min and T2 |
 | 8 | Video on from the first U-Boot line; someone has read the stops below | |
 
