@@ -1,6 +1,6 @@
 """Judge a transcribed T4-A1 screen: the START line and rows 1 to 8, as read from the photograph.
 
-    python3 tools/package/t4a1_screen.py screen.txt
+    python3 tools/package/t4a1_screen.py screen.txt           (add --c1 for the C1 image: CONFIG 00008785, T4A2 START)
 
 Prints a run record in the style of boot/diag/erista-t4r-run1.txt and the findings. Exit 0 only for a clean pass: every
 row present, every readback as written, the count fell with no expiry, the stop confirmed by a read after the first
@@ -14,6 +14,7 @@ from pathlib import Path
 
 PTV_WORD = 0xC003D090
 CONFIG_WORD = 0x00000785
+CONFIG_WORD_C1 = 0x00008785
 CLOCK_PERMILLE = 50
 INTERVAL_US = 500000
 WRITES = 6
@@ -23,12 +24,14 @@ def field(text: str, pattern: str) -> re.Match[str] | None:
     return re.search(pattern, text)
 
 
-def judge(lines: list[str]) -> tuple[dict[str, str], list[str]]:
+def judge(lines: list[str], c1: bool = False) -> tuple[dict[str, str], list[str]]:
+    config_word = CONFIG_WORD_C1 if c1 else CONFIG_WORD
+    start = 'T4A2 START.' if c1 else 'T4A1 START.'
     record: dict[str, str] = {}
     problems: list[str] = []
     rows = {line.split('.')[0].split()[0]: line for line in lines if re.match(r'^[1-7] [A-Z]', line)}
     result = next((line for line in lines if line.startswith('RESULT ')), '')
-    if not any(line.startswith('T4A1 START.') for line in lines):
+    if not any(line.startswith(start) for line in lines):
         problems.append('no START line')
     for number, name in (('1', 'CLOCKS'), ('2', 'BEFORE'), ('3', 'PTV'), ('4', 'CONFIG'), ('5', 'START'), ('6', 'CONFIRM'), ('7', 'STOP')):
         if number not in rows or name not in rows[number]:
@@ -51,7 +54,7 @@ def judge(lines: list[str]) -> tuple[dict[str, str], list[str]]:
     elif '2' in rows:
         problems.append('row 2 unreadable')
 
-    for number, word, label in (('3', PTV_WORD, 'PTV'), ('4', CONFIG_WORD, 'CONFIG')):
+    for number, word, label in (('3', PTV_WORD, 'PTV'), ('4', config_word, 'CONFIG')):
         row = rows.get(number, '')
         if m := field(row, r'SENT\. READBACK ([0-9A-F]{8}) (OK|DIFFERS)'):
             record[f'{label.lower()}_readback'] = m[1]
@@ -107,11 +110,14 @@ def judge(lines: list[str]) -> tuple[dict[str, str], list[str]]:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 2:
+    args = argv[1:]
+    c1 = '--c1' in args
+    args = [a for a in args if a != '--c1']
+    if len(args) != 1:
         print(__doc__)
         return 2
-    lines = [line.strip() for line in Path(argv[1]).read_text().splitlines() if line.strip()]
-    record, problems = judge(lines)
+    lines = [line.strip() for line in Path(args[0]).read_text().splitlines() if line.strip()]
+    record, problems = judge(lines, c1)
     for key, value in record.items():
         print(f'{key}={value}')
     for problem in problems:

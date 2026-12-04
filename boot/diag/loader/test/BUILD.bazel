@@ -1,6 +1,7 @@
 # The D0 loader diagnostic (boot/diag/loader) on the host: its precondition checks and screen text.
 #
 #   bazel test //boot/diag/loader/test:all
+load("@rules_python//python:py_test.bzl", "py_test")
 load("//bazel/lint:defs.bzl", "lint_files")
 load("//bazel/testing:defs.bzl", "host_library", "host_test")
 
@@ -343,4 +344,54 @@ host_test(
     name = "t4a1r_test",
     srcs = ["t4a1r_test.cpp"],
     deps = [":t4a1r"],
+)
+
+# The temperature loop: T2's sequence into SwitchFanControl, with every access checked against the union allowlist.
+host_library(
+    name = "t2_loop",
+    srcs = [
+        "//boot:diag/t2/t2_loop.c",
+        "//boot:diag/t2/t2_loop.h",
+        "//kits/SwitchFan:SwitchFan.h",
+        "//kits/SwitchFan:SwitchFanAllowlist.h",
+        "//kits/SwitchFan:SwitchFanControl.h",
+    ],
+    copts = ["-O1"],
+    deps = [":t2_image"],
+)
+
+host_test(
+    name = "t2_loop_test",
+    srcs = [
+        "t2_loop_test.cpp",
+        "t2_model.h",
+    ],
+    deps = [":t2_loop"],
+)
+
+# The union allowlist against T2's and T3's own allowlists.
+host_library(
+    name = "fan_regs",
+    srcs = [
+        "//boot:diag/loader/t2_regs.c",
+        "//boot:diag/loader/t2_regs.h",
+        "//boot:diag/loader/t3.h",
+        "//boot:diag/loader/t3_regs.c",
+        "//kits/SwitchFan:SwitchFan.h",
+        "//kits/SwitchFan:SwitchFanAllowlist.h",
+    ],
+    copts = ["-O1"],
+)
+
+host_test(
+    name = "allowlist_union_test",
+    srcs = ["allowlist_union_test.cpp"],
+    deps = [":fan_regs"],
+)
+
+# Raw device pointers only in diag.c and the *_access.c files; the T2 and T3 gates ask their allowlist first.
+py_test(
+    name = "raw_access_sources_test",
+    srcs = ["raw_access_sources_test.py"],
+    data = ["//boot:all_sources"],
 )

@@ -122,3 +122,19 @@ TEST(SwitchFanControl, TheStopLimitWinsOverAFreshGoodReading)
     EXPECT_EQ(d.action, SWITCH_FAN_STOP_REQUEST);
     EXPECT_EQ(d.duty, 102u);
 }
+
+TEST(SwitchFanControl, AFailedReadCountsAsABadReadAndAGoodOneClearsTheCount)
+{
+    auto c = started();
+    switch_fan_control_fail(&c);
+    switch_fan_control_fail(&c);
+    EXPECT_EQ(c.bad_streak, 2u);
+    EXPECT_NE(switch_fan_control_decide(&c, 0).action, SWITCH_FAN_STOP_REQUEST);
+    switch_fan_control_fail(&c);
+    EXPECT_EQ(switch_fan_control_decide(&c, 0).action, SWITCH_FAN_STOP_REQUEST);
+    ASSERT_TRUE(switch_fan_control_feed(&c, 1000, 30, 0, 0, kCfg));
+    EXPECT_EQ(c.bad_streak, 0u);
+    c.bad_streak = 0xffffffffu;
+    switch_fan_control_fail(&c);
+    EXPECT_EQ(c.bad_streak, 0xffffffffu);  // saturates, never wraps to zero
+}

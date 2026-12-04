@@ -1211,3 +1211,17 @@ py_test(
         "//:ERISTA_THERMAL_DESIGN.md",
     ],
 )
+
+# C1 (T4-A1 with the PMC reset bit) on a model console: it stops long before its reset, and its allowlist takes the one CONFIG word.
+py_test(
+    name = "t4a2_patch_test",
+    srcs = ["t4a2_patch_test.py"],
+    data = [
+        "t4a1_screen_driver.c",
+        "//boot:all_sources",
+    ],
+    deps = [
+        "//tools/package:t4a1_screen",
+        "//tools/package:t4a2_patch",
+    ],
+)

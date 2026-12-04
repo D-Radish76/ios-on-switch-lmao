@@ -271,6 +271,13 @@ py_binary(
     imports = ["."],
 )
 
+# C1's source change against T4-A1's (ERISTA_WDT_EXPIRY_DESIGN.md): one CONFIG word and three texts. Not a build rule yet.
+py_binary(
+    name = "t4a2_patch",
+    srcs = ["t4a2_patch.py"],
+    imports = ["."],
+)
+
 # Rebuilds a diagnostic package from the pinned inputs and the linked loader and compares it byte for byte (ERISTA_T4A1_PREP.md).
 py_binary(
     name = "diag_package_check",

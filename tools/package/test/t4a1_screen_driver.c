@@ -10,8 +10,21 @@
 static uint64_t now;
 static uint32_t ptv, config;
 static int armed, unlocked, flat, stuck;
-static uint64_t armed_at;
+static uint64_t armed_at, armed_us_max;
+static int reset_fired;
 static char rows[10][SWITCH_DIAG_LINE_MAX + 2];
+
+/* The model's reset: four expiries of 120 ticks of 0.25 s, with the PMC reset action bit set. Checked on every access. */
+static void watch(void)
+{
+    if (!armed)
+        return;
+    const uint64_t armed_us = (now - armed_at) * 5 / 96;
+    if (armed_us > armed_us_max)
+        armed_us_max = armed_us;
+    if ((config & 0x8000u) && armed_us >= 4u * SWITCH_T4A1_PERIOD * SWITCH_T4A1_TICK_US)
+        reset_fired = 1;
+}
 
 static uint32_t tmrus(void) { return (uint32_t)(now * 5 / 96); }
 
@@ -27,6 +40,7 @@ static uint32_t io_read(void *c, unsigned reg)
 {
     (void)c;
     now += 100;
+    watch();
     switch (reg) {
     case T4A1_TMRUS: return tmrus();
     case T4A1_TMR5_PTV: return ptv;
@@ -41,6 +55,7 @@ static void io_write(void *c, unsigned reg, uint32_t value)
 {
     (void)c;
     now += 100;
+    watch();
     if (reg == T4A1_TMR5_PTV)
         ptv = value;
     else if (reg == T4A1_WDT0_CONFIG)
@@ -79,7 +94,10 @@ int main(int argc, char **argv)
     const struct switch_t4a1_io io = {0, io_read, io_write, io_show, io_ticks, io_freq};
     struct switch_t4a1_result result;
     switch_t4a1_run(&io, &result);
+    watch();
     for (unsigned row = 0; row <= 8; ++row)
         puts(rows[row]);
+    if (argc > 2 && !strcmp(argv[2], "meta"))
+        printf("META armed=%d armed_us_max=%llu reset_fired=%d\n", armed, (unsigned long long)armed_us_max, reset_fired);
     return 0;
 }

@@ -35,6 +35,13 @@ static inline uint32_t switch_fan_control_age_ms(const struct switch_fan_control
     return now_ms >= c->last_good_ms ? now_ms - c->last_good_ms : 0xffffffffu;  // a clock that went back is stale
 }
 
+// A read that did not produce a conversion at all (a bus error, a timeout, a wrong sensor id). It counts as a bad read.
+static inline void switch_fan_control_fail(struct switch_fan_control *c)
+{
+    if (c->bad_streak < 0xffffffffu)
+        ++c->bad_streak;
+}
+
 // One conversion's bytes from the SoC (remote) channel. Returns 1 if the reading was taken, 0 if it was refused.
 // Refused: not a reading (busy, open diode, extended range); exactly 0 C, which a shorted diode also reads; a drop under
 // max_drop from a fresh good reading. A rise is never refused: a hot reading must not be ignored.
@@ -47,8 +54,7 @@ static inline int switch_fan_control_feed(struct switch_fan_control *c, uint32_t
         c->last_good.millicelsius - r.millicelsius > c->limits.max_drop_millicelsius)
         ok = 0;
     if (!ok) {
-        if (c->bad_streak < 0xffffffffu)
-            ++c->bad_streak;
+        switch_fan_control_fail(c);
         return 0;
     }
     c->last_good = r;
