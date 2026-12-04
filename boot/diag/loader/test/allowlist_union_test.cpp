@@ -6,8 +6,8 @@
 #include <vector>
 
 extern "C" {
-#include "t2_regs.h"
-#include "t3.h"
+#include "../t2_regs.h"
+#include "../t3.h"
 }
 #include "kits/SwitchFan/SwitchFanAllowlist.h"
 
