@@ -38,10 +38,11 @@ check_package() {
 }
 check_card() {
   [ -d "$card/bootloader" ] && [ -d "$card/switchroot" ] || die "$card does not look like the hekate card"
-  list "$card" > "$HOME/$tag-before.txt"; echo "card listed in ~/$tag-before.txt"
   [ ! -e "$card/bootloader/ini/$entry.ini" ] && [ ! -e "$card/switchroot/$entry" ] || die "$entry is already on the card"
   if grep -ril "ini-$tag\|diag $tag" "$card/bootloader/ini" >/dev/null 2>&1; then die "an ini on the card already names this run"; fi
+  [ ! -e "$card/_ini_stash" ] || die "$card/_ini_stash already exists: look at it, nothing is moved over it"
   echo "no collision"
+  list "$card" > "$HOME/$tag-before.txt"; echo "card listed in ~/$tag-before.txt"
 }
 
 case "$action" in
@@ -52,8 +53,8 @@ case "$action" in
   apply)
     [ "${1:-}" = "--approved" ] && [ "${2:-}" = "$entry" ] || die "apply needs --approved $entry, after the owner's written approval"
     check_package; check_card
-    mkdir -p "$card/_ini_stash"
-    for ini in "$card"/bootloader/ini/ios-diag-*.ini; do [ -e "$ini" ] && mv "$ini" "$card/_ini_stash/"; done
+    mkdir "$card/_ini_stash"
+    for ini in "$card"/bootloader/ini/ios-diag-*.ini; do [ -e "$ini" ] && mv -n "$ini" "$card/_ini_stash/"; done
     copy w; sync
     (cd "$card" && cat $records | grep -v '^#' | grep -v 'loader.uboot.bin' | sha -c -)
     list "$card" > "$HOME/$tag-after.txt"
@@ -61,7 +62,15 @@ case "$action" in
     diff "$HOME/$tag-before.txt" "$HOME/$tag-after.txt" || true
     ;;
   restore)
-    for ini in "$card"/_ini_stash/*.ini; do [ -e "$ini" ] && mv "$ini" "$card/bootloader/ini/"; done
+    [ -s "$HOME/$tag-before.txt" ] || die "no ~/$tag-before.txt: the card as it was is not on record"
+    [ -d "$card/_ini_stash" ] || die "no _ini_stash on the card"
+    stashed=$(cd "$card/_ini_stash" && ls *.ini 2>/dev/null || true)
+    for name in $stashed; do
+      [ ! -e "$card/bootloader/ini/$name" ] || die "$name is already in bootloader/ini: nothing is moved over it"
+      grep -q "  bootloader/ini/$name\$" "$HOME/$tag-before.txt" || die "$name was not in bootloader/ini when the card was listed"
+    done
+    for name in $stashed; do mv -n "$card/_ini_stash/$name" "$card/bootloader/ini/"; done
+    for name in $stashed; do grep "  bootloader/ini/$name\$" "$HOME/$tag-before.txt"; done | (cd "$card" && sha -c -) || die "a restored ini differs from the card as it was"
     rmdir "$card/_ini_stash" 2>/dev/null || echo "_ini_stash is not empty: look at it"
     list "$card" > "$HOME/$tag-restored.txt"
     echo "restored; compare ~/$tag-before.txt with ~/$tag-restored.txt: only the four $entry lines may be new"

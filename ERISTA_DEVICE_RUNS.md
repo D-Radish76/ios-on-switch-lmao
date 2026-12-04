@@ -47,6 +47,39 @@ The package of `97931839f` at `~/t4a1-verified-97931839f` is not touched. At the
 | Conditions of the run (owner, 2026-12-04) | Nyx case temperature at most 35 C at the start; rest at least 5 minutes and until that temperature is met; one run per approval |
 | Gives C2 | the record that `wdt_wait_budget.py` needs |
 
+### T2-L, from OWNER_SET to the screen record
+
+Nothing below has been run. Steps 1 and 3 change the owner's tree or the card and each waits for its own approval; step 2 only reads.
+
+1. Owner: set the status and commit it, so the approved commit is the built one. The status is not part of the image: the flat image stays `d23e7181…ab21` and the Mac hashes stay as recorded (checked here with the same values under both statuses).
+   ```
+   sed -i '' 's/^T2L_PARAMS_STATUS = "PLACEHOLDER"/T2L_PARAMS_STATUS = "OWNER_SET"/' boot/diag/t2l_params.bzl
+   python3 tools/package/t2l_params.py --require-owner-set && echo OWNER_SET ok
+   git commit -am "T2-L: OWNER_SET, candidate A"
+   ```
+2. Read only: build the package and check it against the record and the card.
+   ```
+   bazel build --config=ios17 //boot:diag_t2l
+   PKG="$PWD/bazel-bin/boot/diag_t2l/package"; CARD=/Volumes/"NO NAME"
+   tools/package/card_run.sh ios-diag-t2l check "$PKG" "$CARD"
+   ```
+   It must end with the dry run listing exactly the four files. A refusal means a changed package, a name collision or an existing `_ini_stash`; nothing has been written.
+3. After the written approval: write the card.
+   ```
+   tools/package/card_run.sh ios-diag-t2l apply "$PKG" "$CARD" --approved ios-diag-t2l
+   ```
+4. At the console (the person who holds POWER, the way back above understood): the console off for at least 5 minutes before the run, hekate, Nyx: write the case temperature and the time, and go on only at 35 C or less. Launch `iOS Diag T2L` once. Photograph every new line. No retry after an abnormal result.
+5. Judge and put the card back:
+   ```
+   python3 tools/package/t2l_screen.py screen.txt > t2l-record.txt; echo "judge exit: $?"
+   tools/package/card_run.sh ios-diag-t2l restore "$PKG" "$CARD"
+   ```
+   `restore` prints `went missing: 0` when the old card is whole. Keep `t2l-record.txt`: the C2 heat budget reads it.
+
+My reading of "rest at least 5 minutes": the console is off for 5 minutes before the run and the Nyx temperature condition is met at the start. Say if it should mean something else.
+
+`card_run.sh` refuses `apply` over an existing `_ini_stash` (nothing is moved over an older stash), moves with no overwrite, and `restore` refuses without the before-list, refuses an ini that is back already or was not on the card when it was listed, and checks every restored ini against that list by hash.
+
 ## C1
 
 | | |

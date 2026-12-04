@@ -84,6 +84,46 @@ class CardRun(unittest.TestCase):
         self.assertEqual((self.card / 'bootloader/ini/ios-diag-t4a1.ini').read_text(), 'old')
         self.assertIn('went missing: 0', done.stdout)
 
+    def test_an_existing_stash_is_never_written_over(self):
+        (self.card / '_ini_stash').mkdir()
+        (self.card / '_ini_stash/ios-diag-t4a1.ini').write_text('older')
+        before = self.card_files()
+        for action in (('check',), ('apply', '--approved', ENTRY)):
+            self.assertNotEqual(self.run_script(*action).returncode, 0)
+        self.assertEqual(self.card_files(), before)
+        self.assertEqual((self.card / '_ini_stash/ios-diag-t4a1.ini').read_text(), 'older')
+
+    def test_a_check_after_apply_does_not_replace_the_record_of_the_old_card(self):
+        self.run_script('check')
+        recorded = (self.home / 't2l-before.txt').read_text()
+        self.assertEqual(self.run_script('apply', '--approved', ENTRY).returncode, 0)
+        self.assertNotEqual(self.run_script('check').returncode, 0)
+        self.assertEqual((self.home / 't2l-before.txt').read_text(), recorded)
+
+    def test_restore_refuses_a_stashed_ini_that_changed_and_one_that_was_not_on_the_card(self):
+        self.assertEqual(self.run_script('apply', '--approved', ENTRY).returncode, 0)
+        (self.card / '_ini_stash/ios-diag-t4a1.ini').write_text('changed')
+        self.assertNotEqual(self.run_script('restore').returncode, 0)
+        (self.card / 'bootloader/ini/ios-diag-t4a1.ini').unlink(missing_ok=True)
+        (self.card / '_ini_stash/ios-diag-other.ini').write_text('x')
+        (self.card / '_ini_stash/ios-diag-t4a1.ini').write_text('old')
+        done = self.run_script('restore')
+        self.assertNotEqual(done.returncode, 0)
+        self.assertFalse((self.card / 'bootloader/ini/ios-diag-other.ini').exists())
+
+    def test_restore_does_not_move_over_an_ini_that_is_back_already(self):
+        self.assertEqual(self.run_script('apply', '--approved', ENTRY).returncode, 0)
+        (self.card / 'bootloader/ini/ios-diag-t4a1.ini').write_text('new')
+        self.assertNotEqual(self.run_script('restore').returncode, 0)
+        self.assertEqual((self.card / 'bootloader/ini/ios-diag-t4a1.ini').read_text(), 'new')
+        self.assertTrue((self.card / '_ini_stash/ios-diag-t4a1.ini').exists())
+
+    def test_restore_without_a_record_of_the_old_card_refuses(self):
+        self.assertEqual(self.run_script('apply', '--approved', ENTRY).returncode, 0)
+        (self.home / 't2l-before.txt').unlink()
+        self.assertNotEqual(self.run_script('restore').returncode, 0)
+        self.assertTrue((self.card / '_ini_stash/ios-diag-t4a1.ini').exists())
+
 
 if __name__ == '__main__':
     unittest.main()

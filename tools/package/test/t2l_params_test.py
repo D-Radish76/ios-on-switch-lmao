@@ -16,10 +16,11 @@ GOOD = {
 
 
 class T2lParams(unittest.TestCase):
-    def test_the_file_in_the_tree_is_consistent_and_still_a_placeholder(self):
+    def test_the_file_in_the_tree_is_consistent_and_holds_candidate_a_in_either_status(self):
         status, params = t2l_params.load()
         self.assertEqual(t2l_params.problems(params), [])
-        self.assertEqual(status, 'PLACEHOLDER')
+        self.assertIn(status, ('PLACEHOLDER', 'OWNER_SET'))
+        self.assertEqual((params['STOP_MILLICELSIUS'], params['PASSES'], params['PERIOD_US'], params['MAX_RUNTIME_US']), (50000, 10, 1000000, 20000000))
 
     def test_the_defines_the_build_uses_are_the_ones_this_tool_prints(self):
         namespace: dict = {}
@@ -27,8 +28,11 @@ class T2lParams(unittest.TestCase):
         self.assertEqual(namespace['T2L_DEFINES'], t2l_params.defines(t2l_params.load()[1]))
 
     def test_a_placeholder_is_refused_when_the_owner_must_have_set_it(self):
-        with contextlib.redirect_stderr(io.StringIO()) as err:
-            self.assertEqual(t2l_params.main(['--require-owner-set']), 1)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'p.bzl'
+            path.write_text(f'T2L_PARAMS_STATUS = "PLACEHOLDER"\nT2L_PARAMS = {GOOD!r}\n')
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(t2l_params.main(['--require-owner-set', '--params', str(path)]), 1)
         self.assertIn('PLACEHOLDER', err.getvalue())
 
     def test_owner_set_values_pass_and_print_their_defines(self):

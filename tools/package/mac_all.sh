@@ -5,8 +5,9 @@
 #
 #     tools/package/mac_all.sh [OUT_DIR]        (default ~/mac-all)
 set -u
-out="${1:-$HOME/mac-all}"
+out="${1:-$HOME/mac-all-$(date +%Y%m%d-%H%M%S)}"
 mkdir -p "$out"
+rm -rf "$out/derived"
 status=0
 failed=("")
 step() { printf '\n== %s\n' "$1"; }

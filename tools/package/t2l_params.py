@@ -59,8 +59,9 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--require-owner-set', action='store_true')
     parser.add_argument('--defines', action='store_true')
+    parser.add_argument('--params', type=Path, default=PARAMS_FILE)
     args = parser.parse_args(argv)
-    status, params = load()
+    status, params = load(args.params)
     found = problems(params)
     if args.require_owner_set and status != 'OWNER_SET':
         found.append(f'the status is {status}, not OWNER_SET: these are placeholders')

@@ -114,8 +114,10 @@ class T2lScreenTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / 'screen.txt'
             path.write_text('\n'.join(self.screen()) + '\n')
+            params = Path(d) / 'p.bzl'
+            params.write_text(f'T2L_PARAMS_STATUS = "PLACEHOLDER"\nT2L_PARAMS = {t2l_params.load()[1]!r}\n')
             with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
-                status = t2l_screen.main([str(path)])
+                status = t2l_screen.main([str(path), '--params', str(params)])
         self.assertEqual(status, 0)
         self.assertIn('verdict=CLEAN_PASS', out.getvalue())
         self.assertIn('placeholders', err.getvalue())
