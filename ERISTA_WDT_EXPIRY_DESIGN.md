@@ -43,7 +43,9 @@ C1 does not approve C2, C2 does not approve C2b, and none of them approves T3-W.
 - the CONFIG allowlist takes `0x8785` and no other word; `0x0785` is refused, so the C1 image cannot arm the way T4-A1 did;
 - the T4-A1 judge refuses the C1 screen and the reverse.
 
-Still to do before a request: the build rule that runs the patch, the object audit of the C1 image (Mac), the `diag_images` check that T4-A1's hash is unchanged, and the WDT model scenario for `0x8785` released early (the QEMU source is not in this session, so it is not written).
+Built on Linux (clang 18.1.3, `diag_images.py --only diag_t4a2`, derived from a patched copy of `boot/`): flat SHA-256 `0e626a052bfda859643b955714e086bbed31676e8cb5ea6f902c208226106f78` in `boot/diag/erista-t4a2-image-hash.txt`. It passes the T4-A1 inspection, and its MMIO audit (`erista-t4a2-mmio-audit.txt`) equals T4-A1's after masking addresses. The 14 recorded hashes, T4-A1's included, are unchanged. `diag_t4a2_test.py` covers this. Not built with Bazel, not run anywhere.
+
+Still to do before a request: the Bazel rule that runs the patch, the object audit of a Bazel-built C1 image (Mac), and the WDT model scenario for `0x8785` released early (the QEMU source is not in this session, so it is not written).
 
 ### C2: the fallback and the period
 

@@ -1,7 +1,7 @@
 #ifndef SWITCH_FAN_ALLOWLIST_H
 #define SWITCH_FAN_ALLOWLIST_H
 
-#include "kits/SwitchFan/SwitchFan.h"
+#include "SwitchFan.h"
 
 // The one allowlist a fan control loader would use: the union of T2's 13 registers (the TMP451 over I2C1) and T3's 20 (the
 // fan PWM, the 5 V rail, the tachometer and their guards), the two CAR words they share counted once. Reads are by exact

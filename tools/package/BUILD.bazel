@@ -261,7 +261,10 @@ py_binary(
     name = "diag_images",
     srcs = ["diag_images.py"],
     imports = ["."],
-    deps = [":diag_loader_inspect"],
+    deps = [
+        ":diag_loader_inspect",
+        ":t4a2_patch",
+    ],
 )
 
 # Judges a transcribed T4-A1 screen (ERISTA_T4A1_PREP.md): python3 tools/package/t4a1_screen.py screen.txt

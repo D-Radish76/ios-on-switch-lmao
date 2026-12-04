@@ -1,7 +1,7 @@
 #ifndef SWITCH_FAN_CONTROL_H
 #define SWITCH_FAN_CONTROL_H
 
-#include "kits/SwitchFan/SwitchFan.h"
+#include "SwitchFan.h"
 
 // The loop that sits between the TMP451 bytes a loader reads (the T2 path) and the duty it may write: it screens each
 // reading, remembers the last good one and its time, and asks switch_fan_decide. Every doubt ends at the top step, and a

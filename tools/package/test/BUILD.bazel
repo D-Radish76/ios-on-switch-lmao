@@ -1225,3 +1225,23 @@ py_test(
         "//tools/package:t4a2_patch",
     ],
 )
+
+# C1's image (T4-A1's sources with the PMC reset bit, from a patched copy of boot/): link, inspection, audit, its own CONFIG word only.
+py_test(
+    name = "diag_t4a2_test",
+    size = "medium",
+    srcs = ["diag_t4a2_test.py"],
+    data = [
+        "//boot:all_sources",
+        "//boot:diag/erista-diag-image-hashes.txt",
+        "//boot:diag/erista-t4a1-mmio-audit.txt",
+        "//boot:diag/erista-t4a2-image-hash.txt",
+        "//boot:diag/erista-t4a2-mmio-audit.txt",
+        "//kits/SwitchBoard:SwitchBoard.h",
+    ],
+    deps = [
+        "//tools/package:diag_images",
+        "//tools/package:diag_mmio_audit",
+    ],
+)
+

@@ -395,3 +395,24 @@ py_test(
     srcs = ["raw_access_sources_test.py"],
     data = ["//boot:all_sources"],
 )
+
+# T2-L: the prelude once and a fixed number of temperature passes (no fan register); a host module, no image links it yet.
+host_library(
+    name = "t2l",
+    srcs = [
+        "//boot:diag/loader/t2l.c",
+        "//boot:diag/loader/t2l.h",
+    ],
+    copts = ["-O1"],
+    deps = [":t2_loop"],
+)
+
+host_test(
+    name = "t2l_test",
+    srcs = [
+        "t2_model.h",
+        "t2l_test.cpp",
+    ],
+    deps = [":t2l"],
+)
+

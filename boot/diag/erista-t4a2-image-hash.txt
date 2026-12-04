@@ -1,0 +1,2 @@
+# diag_t4a2 (C1: T4-A1 sources with tools/package/t4a2_patch.py applied), Linux flat SHA-256, clang 18.1.3. Kept apart from erista-diag-image-hashes.txt so the fourteen recorded images stay as they were.
+0e626a052bfda859643b955714e086bbed31676e8cb5ea6f902c208226106f78  diag_t4a2

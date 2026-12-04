@@ -9,12 +9,15 @@ compare the lines. A hash is only comparable with another from the same clang, w
 
 import argparse
 import hashlib
+import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 from diag_loader_inspect import inspect_disassembly, inspect_image, inspect_map
+from t4a2_patch import PATCHES as T4A2_PATCHES
+from t4a2_patch import patched as t4a2_patched
 
 BOOT = Path('boot')
 INCLUDES = ('diag/loader', 'diag/sd_loader', 'handoff', 'loader', 'storage')
@@ -149,21 +152,37 @@ IMAGES = {
     'diag_t4a1': (COMMON + T4A1 + TAIL, ('-DSWITCH_DIAG_T4A1=1',), 't4a1'),
     'diag_t4a1r': (COMMON + T4A1R + TAIL, ('-DSWITCH_DIAG_T4A1R=1',), 't4a1r'),
 }
+# Images built from a patched copy of boot/. They are not in IMAGES, so a plain run, the recorded hash list and the tests that count
+# the images are as they were; name one with --only. C1 is T4-A1's sources with t4a2_patch.py applied (ERISTA_WDT_EXPIRY_DESIGN.md).
+DERIVED = {
+    'diag_t4a2': (COMMON + T4A1 + TAIL, ('-DSWITCH_DIAG_T4A1=1',), 't4a1'),
+}
+
+
+
+def patched_boot(scratch: Path, name: str) -> Path:
+    root = scratch / f'{name}-boot'
+    shutil.copytree(BOOT, root)
+    for file, _ in T4A2_PATCHES.items():
+        target = root / 'diag/loader' / file
+        target.write_text(t4a2_patched(file, target.read_text()))
+    return root
 
 
 def build(name: str, tools: argparse.Namespace, scratch: Path) -> tuple[str, list[str]]:
-    sources, defines, flag = IMAGES[name]
-    includes = [f'-I{BOOT / d}' for d in INCLUDES] + [f'-I{BOARD_INCLUDE}']
+    sources, defines, flag = (IMAGES | DERIVED)[name]
+    boot = patched_boot(scratch, name) if name in DERIVED else BOOT
+    includes = [f'-I{boot / d}' for d in INCLUDES] + [f'-I{BOARD_INCLUDE}']
     objects = []
     for index, source in enumerate(sources):
-        if not (BOOT / source).exists():
-            raise SystemExit(f'{name}: {BOOT / source} does not exist')
+        if not (boot / source).exists():
+            raise SystemExit(f'{name}: {boot / source} does not exist')
         obj = scratch / f'{name}-{index}.o'
-        subprocess.run([tools.clang, *COPTS, *defines, *includes, '-c', str(BOOT / source), '-o', str(obj)], check=True)
+        subprocess.run([tools.clang, *COPTS, *defines, *includes, '-c', str(boot / source), '-o', str(obj)], check=True)
         objects.append(obj)
     elf, linkmap, flat = scratch / f'{name}.elf', scratch / f'{name}.map', scratch / f'{name}.bin'
     subprocess.run(
-        [tools.ld_lld, '-T', str(BOOT / 'diag/loader/link.ld'), f'-Map={linkmap}', '-o', str(elf), *map(str, objects)],
+        [tools.ld_lld, '-T', str(boot / 'diag/loader/link.ld'), f'-Map={linkmap}', '-o', str(elf), *map(str, objects)],
         check=True,
         capture_output=True,
     )
@@ -183,7 +202,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--ld-lld', default='ld.lld')
     parser.add_argument('--objcopy', default='llvm-objcopy')
     parser.add_argument('--objdump', default='llvm-objdump')
-    parser.add_argument('--only', nargs='*', choices=sorted(IMAGES))
+    parser.add_argument('--only', nargs='*', choices=sorted(IMAGES | DERIVED))
     args = parser.parse_args(argv)
     version = subprocess.run([args.clang, '--version'], check=True, capture_output=True, text=True).stdout.splitlines()[
         0

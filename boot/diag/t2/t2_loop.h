@@ -1,6 +1,6 @@
 #ifndef SWITCH_DIAG_T2_LOOP_H
 #define SWITCH_DIAG_T2_LOOP_H
-#include "kits/SwitchFan/SwitchFanControl.h"
+#include "../../../kits/SwitchFan/SwitchFanControl.h"
 #include "t2.h"
 
 /* One pass of the temperature loop: T2's one-shot sequence on the bus, its bytes into the fan control, the control's answer.
