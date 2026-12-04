@@ -1,0 +1,22 @@
+# C1 (ios-diag-t4a2), one run on the Erista. Owner's report, 2026-12-04 19:37 JST: RESULT PASS on the loader screen. These are the owner's
+# transcribed numbers, not the screen record file. The screen judge (t4a1_screen.py --c1) and the card restore were still being checked
+# when this was written; this file does not say they passed.
+nyx_start_c=25.6
+nyx_end_c=26.8
+config=00008785
+ptv=C003D090
+status_before=00000771
+status_after=00000751
+count_before=119
+count_after=117
+tmrus_us=500001
+cntpct_us=499996
+ptv_after_stop=00000000
+status_after_stop=00000740
+stop=0000
+writes=6
+reads=73363
+hekate_return=automatic
+# Screen text defect, found by the owner: the top and bottom of the T4A2 screen still carry T4-A1's wording (for example NO EXPIRY ACTION
+# BIT). The run's own values are right: CONFIG shows 00008785 (bit 15, reset action set) and the T4A2 START line shows it. Not fixed and
+# not rerun on the device; a display fix alone does not justify another run.

@@ -1660,3 +1660,5 @@ C2 (`//boot:diag_t4a3`) is implemented and host tested, unrun and unapproved; C2
 XNU package verified on the Mac at `7dc1150ab` (`xnu_mac_all.sh`). `ERISTA_DEVICE_RUNS.md` collects what T2-L, C1 and C2 need before a run. T3-W has its hooks, waiting on C2's `reset_seen`. Not verified here: kernel builds, Bazel, emulator runs.
 
 T2-L ran clean on the Erista (candidate A, 10 of 10, code 0000) and the C2 heat budget passed (projected 31.164 C against 50 C), so candidate B is dropped. Next device step: C1, on its own approval.
+
+C1 ran on the Erista and returned RESULT PASS (owner 2026-12-04 19:37 JST): the reset-enabled WDT0 started, counted and stopped as planned; the screen's T4-A1 header and footer text is stale and recorded as a display defect. Next device step: C2, on its own approval.

@@ -1,5 +1,7 @@
 # Erista: the three diagnostic runs, T2-L, C1, C2
 
+Status 2026-12-04 19:37 JST: C1 returned RESULT PASS on the Erista (`erista-t4a2-run-record.txt`; the screen judge and the card restore were still being checked). The reset-enabled timer started, counted (119 to 117 in 500001 us) and stopped (PTV `00000000`, STOP `0000`). Known defect: the T4A2 screen's top and bottom text is still T4-A1's (for example NO EXPIRY ACTION BIT) while CONFIG `00008785` and the START line show the reset bit set; not fixed, no rerun for it. WDT reset itself is not shown by C1. Next is C2, on its own approval.
+
 Status 2026-12-04 17:48 JST: T2-L is done (clean, `erista-t2l-run-record.txt`) and the C2 heat budget passed with candidate A, so candidate B is not needed. C1 and C2 each wait for their own approval.
 
 Nothing here is approved or done. Each run needs its own written approval (operation, risk, recovery, pass condition). `boot` stays 0 and no run opens the next one. Order: T2-L, C1, C2, one run each, no retry after an abnormal result.
