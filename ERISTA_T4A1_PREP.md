@@ -201,7 +201,24 @@ It reads the card and the package and writes one file, `~/t4a1-before.txt` (the 
 
 The 7 diagnostic inis are stashed after the final approval, with `tools/package/card_stash.py` (below). The card has not been written, and T4-A1 has not been run.
 
-## Remaining before the approval: the way back, tried once
+## Rehearsal record (owner, 2026-12-04 11:47 JST)
+
+Done once on the console, with the card that will be used. Nothing of ours was started.
+
+| Item | Result |
+| --- | --- |
+| Hekate started by RCM injection (first time) | 5 s to the menu |
+| Case temperature at the start | 26.7 C |
+| Nyx "More configs" | 7 diagnostic entries listed, none started |
+| POWER hold, then RCM again | succeeded |
+| Hekate started a second time | succeeded |
+| Time of the second start | not measured |
+| Case temperature after the recovery | not measured |
+| T4-A1 | not started |
+
+This shows the way back from a normal state, twice, with this card. It does not show a way back with an armed timer or a hung bus read (open item 2, **unknown**). The 5 s figure is one measurement. The rehearsal step list is kept below as it was planned.
+
+## Remaining before the approval: the way back, tried once (planned steps)
 
 The owner does this on the day before, with the card that will be used, and writes the times down. It writes nothing of ours and starts no image.
 
@@ -224,7 +241,7 @@ Nothing here happens before that approval. A step that fails stops the list; not
 3. Stash: the same with `--apply`. It moves each ini into `$CARD/_ini_stash` and checks each hash after the move; the manifest stays in the home folder.
 4. Copy dry run: `rsync -rtvn --ignore-existing "$PKG"/ "$CARD"/` lists the four paths and nothing else.
 5. Copy: `rsync -rtv --ignore-existing "$PKG"/ "$CARD"/` then `sync`. Eject, re-insert.
-6. Verify the card: `(cd "$CARD" && shasum -a 256 -c ~/t4a1-pkg.txt)` prints four `OK`; `(cd "$CARD" && find bootloader switchroot _ini_stash -type f | sort | xargs shasum -a 256) > ~/t4a1-after.txt`; `diff ~/t4a1-before.txt ~/t4a1-after.txt | grep -c '^<'` prints `0` for the files outside the stash (the 7 stashed inis show as moved: compare them to `~/t4a1-stash.txt` by hash).
+6. Verify the card: `(cd "$CARD" && shasum -a 256 -c ~/t4a1-pkg.txt)` prints four `OK`; `(cd "$CARD" && find bootloader switchroot _ini_stash -type f | sort | xargs shasum -a 256) > ~/t4a1-after.txt`; then compare hashes, not paths (the stash moves 7 inis, so paths differ): `ERISTA_T4A1_APPROVAL.md` has the `comm` commands; no old hash may be missing and exactly four hashes are new.
 7. Eject the card the normal way.
 
 **On the console** (the owner, a person holding it, a phone for photographs)
@@ -264,7 +281,7 @@ rsync -rtv --ignore-existing "$PKG"/ "$CARD"/
 sync
 (cd "$CARD" && shasum -a 256 -c ~/t4a1-pkg.txt)
 (cd "$CARD" && find bootloader switchroot _ini_stash -type f 2>/dev/null | sort | xargs shasum -a 256) > ~/t4a1-after.txt
-diff ~/t4a1-before.txt ~/t4a1-after.txt | grep -c '^<'      # must print 0
+diff ~/t4a1-before.txt ~/t4a1-after.txt | grep -c '^<'      # 0 only when no ini was stashed; with a stash use the hash comparison in ERISTA_T4A1_APPROVAL.md
 ```
 
 The `-c` check prints four `OK`; the diff against the before list shows exactly the four added hashes and no change to an old line. Eject, re-insert, and check the menu: one new entry, `iOS Diag T4A1`.
