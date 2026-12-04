@@ -1,0 +1,20 @@
+{
+  "name": "ios17-erista-known-good",
+  "run": "ios17-erista-20261204-020738",
+  "commit": "a88406efa79a3ce25f1e0d193d513ffdc3128fd0",
+  "commit_assumed": false,
+  "tree_dirty": false,
+  "board": "erista",
+  "bootargs": "switch-no-gpu switch-no-bt",
+  "total_files": 28,
+  "total_bytes": 294602483,
+  "files": {
+    "bl31.bin": {"sha256": "dea0ecd406cd110b8d475641900ed23223d24d32dd5cef4d8a9ea2459c34e2b4"},
+    "bl33.bin": {"sha256": "66e8e48c6798a9c9efc986fd06fe677fb27e5c541771c34436e7dd64c6635f96"},
+    "card-fat.img": {"sha256": "388a38c1902bcb06008b087969a94789424bb8e80a244d7b97769145dde248f7"},
+    "kernel.log": {"sha256": "4e23e6a5aa28ef042315580c58e44de29263e3e99d50dc8cf0bce20f81802448"},
+    "screen.png": {"sha256": "1a6e4b6f8b4d26f1b5033f3eac56943624b8e44d5913be90362fbea959da28ed"},
+    "shot-boot-complete.png": {"sha256": "1a6e4b6f8b4d26f1b5033f3eac56943624b8e44d5913be90362fbea959da28ed"}
+  },
+  "outside_the_run": {}
+}

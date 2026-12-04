@@ -8,6 +8,7 @@
 
 #define SWITCH_RAW_DATA_UUID    "D1B1D053-D0A6-496C-8625-A947A3DA863E"
 #define SWITCH_RAW_PREBOOT_UUID "4AA4A761-5138-439D-9A30-D4138F6887FA"
+extern int switch_bluetooth_wanted_now(int arg_set);
 extern int switch_raw_volume_status(const char *, dev_t *, char *, size_t, uint64_t *);
 extern int native_owner_publish_raw_boot_manifest(dev_t, const char *, dev_t, const char *);
 
@@ -275,6 +276,9 @@ static void native_switch_raw_overlay(proc_t p, user_addr_t scratch)
                 if (next)
                     *next++ = '\0';
                 off = PE_parse_boot_argn(name, &value, sizeof(value)) && value;
+                /* the board's own answer for Bluetooth: no WIRELESS feature counts as the arg being set */
+                if (!off && !strcmp(name, "switch-no-bt"))
+                    off = !switch_bluetooth_wanted_now(0);
                 name = next;
             }
             if (off)

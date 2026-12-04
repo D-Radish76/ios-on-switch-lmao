@@ -190,6 +190,22 @@ py_test(
     deps = [":emu_lib"],
 )
 
+# bazel run //tools/emu:verify_run -- DIR: a saved copy of a run against known_good.json (read only).
+py_binary(
+    name = "verify_run",
+    srcs = ["verify_run.py"],
+    data = ["known_good.json"],
+)
+
+py_test(
+    name = "verify_run_test",
+    srcs = [
+        "verify_run.py",
+        "verify_run_test.py",
+    ],
+    data = ["known_good.json"],
+)
+
 py_test(
     name = "proc_rounds_test",
     srcs = ["proc_rounds_test.py"],

@@ -6861,6 +6861,15 @@ native_switch_disabled(const char *name)
 	uint32_t value = 0;
 	return PE_parse_boot_argn(name, &value, sizeof(value)) && value;
 }
+/* Whether the Bluetooth stack runs: bluetoothd, its HCI environment and audiomxd (kits/SwitchBoard/SwitchBluetoothPolicy.h,
+ * diagnostics/switch/SwitchBluetoothPolicy.c). The boot-arg switch-no-bt turns it off; so does a board without the
+ * WIRELESS feature, where drivers/SwitchBluetooth never starts and the HCI control bluetoothd opens does not exist. */
+extern int switch_bluetooth_wanted_now(int arg_set);
+static int
+native_switch_bluetooth(void)
+{
+	return switch_bluetooth_wanted_now(native_switch_disabled("switch-no-bt"));
+}
 static int
 switch_bootstrap_environment(struct image_params *imgp, int pointer_size)
 {
@@ -6913,7 +6922,7 @@ native_switch_exec_environment(const struct image_params *imgp)
 	static const char bluetoothd[] = "/usr/sbin/bluetoothd";
 	static int bluetooth = -1;
 	if (bluetooth < 0) {
-		bluetooth = !native_switch_disabled("switch-no-bt");
+		bluetooth = native_switch_bluetooth();
 	}
 	if (bluetooth && !strncmp(executable, bluetoothd, sizeof(bluetoothd))) {
 		return native_switch_bluetoothd_environment;
@@ -9761,7 +9770,7 @@ native_switch_watchdog_policy(proc_t p, user_addr_t scratch)
 #define NATIVE_SWITCH_POLICY_HEAD "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" \
 	    "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n" \
 	    "<plist version=\"1.0\"><dict>"
-	/* Bluetooth needs drivers/SwitchBluetooth, which boot-arg switch-no-bt keeps off (the BlueTool stand-in in the
+	/* Bluetooth needs drivers/SwitchBluetooth, which boot-arg switch-no-bt or a board without WIRELESS keeps off (the BlueTool stand-in in the
 	 * overlay and bluetoothd's transport, native_switch_exec_environment, follow it). Without it bluetoothd has no
 	 * controller and stays disabled, and so does audiomxd: its Bluetooth plug-in would retry bluetoothd's
 	 * com.apple.BTAudioHALPlugin.xpc in a tight loop (~520/s, 500k+ log lines a boot). So does the Joy-Con pairing
@@ -9805,7 +9814,7 @@ native_switch_watchdog_policy(proc_t p, user_addr_t scratch)
 #undef NATIVE_SWITCH_POLICY_WATCHDOGD
 #undef NATIVE_SWITCH_POLICY_AUDIO
 #undef NATIVE_SWITCH_POLICY_TAIL
-	const int with_bluetooth = !native_switch_disabled("switch-no-bt");
+	const int with_bluetooth = native_switch_bluetooth();
 	int policy_size = 0;
 	static const char *const paths[] = {
 	    "/private/var/db/com.apple.xpc.launchd/disabled.plist",
@@ -9834,6 +9843,7 @@ native_switch_watchdog_policy(proc_t p, user_addr_t scratch)
 		if (!with_watchdog) strlcat(policy, watchdogd_off, sizeof(policy));
 		policy_size = (int)strlcat(policy, tail, sizeof(policy));
 		if (!with_audio) printf("SwitchRawBoot: audiomxd stays disabled: no Bluetooth (switch-no-bt)\n");
+		if (!with_bluetooth && !native_switch_disabled("switch-no-bt")) printf("SwitchRawBoot: bluetoothd stays disabled: the board has no WIRELESS feature\n");
 		if (!with_watchdog) printf("SwitchRawBoot: watchdogd stays disabled: NativeSwitchWatchdog not published\n");
 	}
 	if (!error) error = native_switch_watchdog_directory(p, scratch, "/private/var/db", data_mount);

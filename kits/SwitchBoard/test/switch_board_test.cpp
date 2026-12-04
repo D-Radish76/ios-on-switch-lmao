@@ -1,5 +1,6 @@
 // kits/SwitchBoard: how a board is told apart, what each row allows, and what the kernel reads back from the loader.
 #include "kits/SwitchBoard/SwitchBoardKernel.h"
+#include "kits/SwitchBoard/SwitchBluetoothPolicy.h"
 
 #include <gtest/gtest.h>
 
@@ -301,6 +302,66 @@ TEST(SwitchBoard, AFeatureNeedsEveryBitAsked)
     const switch_board partial = {"partial", 9, 9, 0, SWITCH_FEATURE_GPU, nullptr, nullptr};
     EXPECT_TRUE(switch_board_has_feature(&partial, SWITCH_FEATURE_GPU));
     EXPECT_FALSE(switch_board_has_feature(&partial, static_cast<switch_feature>(SWITCH_FEATURE_GPU | SWITCH_FEATURE_VIDEO)));
+}
+
+// The kernel's answer, from diagnostics/switch/SwitchBluetoothPolicy.c, over the same registers and device tree.
+void eristaConsole(const char *commandLine = "")
+{
+    gCommandLine = commandLine;
+    gHidrev = hidrev(1);
+    gOdm4 = 0;
+    static const char list[] = "nvidia,odin\0nintendo,icosa\0nintendo,nx\0nvidia,tegra210";
+    gCompatible.assign(list, sizeof(list));
+    gNoRegisters = gNoDeviceTree = false;
+}
+}  // namespace
+
+#include "diagnostics/switch/SwitchBluetoothPolicy.c"
+
+namespace {
+TEST(SwitchBluetoothPolicy, TheStackRunsOnlyWithTheFeatureAndWithoutTheArg)
+{
+    EXPECT_EQ(switch_bluetooth_wanted(0, SWITCH_FEATURE_WIRELESS), 1);
+    EXPECT_EQ(switch_bluetooth_wanted(0, SWITCH_FEATURES_ALL), 1);
+    EXPECT_EQ(switch_bluetooth_wanted(1, SWITCH_FEATURES_ALL), 0);
+    EXPECT_EQ(switch_bluetooth_wanted(1, SWITCH_FEATURE_WIRELESS), 0);
+    EXPECT_EQ(switch_bluetooth_wanted(0, 0), 0);
+    EXPECT_EQ(switch_bluetooth_wanted(0, SWITCH_FEATURES_ALL & ~static_cast<uint32_t>(SWITCH_FEATURE_WIRELESS)), 0);
+}
+
+TEST(SwitchBluetoothPolicy, TheOledKeepsTheOldBehaviour)
+{
+    for (const char *line : {"", "switch-board=oled"}) {
+        oledConsole(line);
+        EXPECT_EQ(switch_bluetooth_wanted_now(0), 1) << line;  // arg unset: Bluetooth runs, as before
+        EXPECT_EQ(switch_bluetooth_wanted_now(1), 0) << line;  // switch-no-bt: off, as before
+    }
+}
+
+TEST(SwitchBluetoothPolicy, AnEristaHasNoBluetoothWhateverTheArg)
+{
+    eristaConsole("switch-board=erista");
+    ASSERT_STREQ(switch_board_current()->name, "erista");
+    EXPECT_EQ(switch_bluetooth_wanted_now(0), 0);  // the pinned run had the arg set; without it the answer is the same
+    EXPECT_EQ(switch_bluetooth_wanted_now(1), 0);
+}
+
+TEST(SwitchBluetoothPolicy, TheEmulatorsEristaIsTheUnknownBoardAndHasNoBluetoothEither)
+{
+    eristaConsole("switch-board=oled");  // the loader says OLED and the device tree says Erista: the unknown board
+    ASSERT_EQ(switch_board_current(), &switch_board_unknown);
+    EXPECT_EQ(switch_bluetooth_wanted_now(0), 0);
+    EXPECT_EQ(switch_bluetooth_wanted_now(1), 0);
+}
+
+TEST(SwitchBluetoothPolicy, ABoardThatCannotBeReadHasNoBluetooth)
+{
+    oledConsole();
+    gNoDeviceTree = true;
+    EXPECT_EQ(switch_bluetooth_wanted_now(0), 0);
+    oledConsole();
+    gNoRegisters = true;
+    EXPECT_EQ(switch_bluetooth_wanted_now(0), 0);
 }
 }  // namespace
 

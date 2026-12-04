@@ -67,6 +67,7 @@ kernel_driver(
     srcs = [
         "SwitchDiag.c",
         "SwitchPanicEarly.c",
+        "SwitchBluetoothPolicy.c",
         "SwitchPanicSave.c",
         "SwitchRootBoot.c",
     ],

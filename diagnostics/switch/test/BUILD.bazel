@@ -126,6 +126,19 @@ py_test(
 )
 
 py_test(
+    name = "bluetooth_policy_source_test",
+    srcs = ["bluetooth_policy_source_test.py"],
+    data = [
+        "//diagnostics/switch:SwitchBluetoothPolicy.c",
+        "//diagnostics/switch:SwitchRawMount.h",
+        "//diagnostics/switch:build_file",
+        "//kernel/xnu-10063.141.1/bsd:kern/kern_exec.c",
+        "//kernel/xnu-12377.121.6/bsd:kern/kern_exec.c",
+        "//kits/SwitchBoard:SwitchBluetoothPolicy.h",
+    ],
+)
+
+py_test(
     name = "vm_done_source_test",
     srcs = ["vm_done_source_test.py"],
     data = [
