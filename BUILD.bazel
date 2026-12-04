@@ -70,6 +70,7 @@ exports_files([
     "ERISTA_T4_DIAG_PLAN.md",
     "ERISTA_T4_WATCHDOG_DESIGN.md",
     "ERISTA_T2L_PREP.md",
+    "ERISTA_VM_DONE_PATH.md",
     "ERISTA_T4R_DESIGN.md",
     "ERISTA_T4A_DESIGN.md",
     "ERISTA_T4A_RESET_PATH.md",

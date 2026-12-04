@@ -73,6 +73,31 @@ static void precheck_line(struct switch_t4a1_line *out, const struct switch_t4a1
     out->bad |= r->stop != 0 && !r->issued;
 }
 
+#ifdef SWITCH_DIAG_T4A3
+static void wait_line(struct switch_t4a1_line *out, const struct switch_t4a1_result *r, int finished)
+{
+    add(out, "6 WAIT. ");
+    if (!finished) {
+        add(out, "NEXT: WAIT UP TO 55 S. CPU PARKED. STATUS READ EACH SECOND. A RESET AT ABOUT 40 S IS EXPECTED");
+        return;
+    }
+    if (!r->wait_samples && !r->wait_elapsed_us) {
+        add(out, "NOT RUN");
+        out->bad = r->issued != 0;
+        return;
+    }
+    add(out, r->stop == SWITCH_T4A1_NO_RESET ? "NO RESET. " : "ENDED. ");
+    add(out, "ELAPSED ");
+    dec(out, r->wait_elapsed_us / 1000);
+    add(out, " MS. SAMPLES ");
+    dec(out, r->wait_samples);
+    add(out, ". LAST STATUS ");
+    hex(out, r->wait_status_last);
+    add(out, ". EXPIRY MAX ");
+    dec(out, r->expiry_max);
+    out->bad = 1;
+}
+#else
 static void confirm_line(struct switch_t4a1_line *out, const struct switch_t4a1_result *r, int finished)
 {
     add(out, "6 CONFIRM. ");
@@ -102,6 +127,8 @@ static void confirm_line(struct switch_t4a1_line *out, const struct switch_t4a1_
     out->bad = r->evidence != T4A1_EVIDENCE_COUNT_DECREASED;
 }
 
+#endif
+
 static void stop_line(struct switch_t4a1_line *out, const struct switch_t4a1_result *r, int finished)
 {
     add(out, "7 STOP. ");
@@ -129,7 +156,11 @@ static void complete_line(struct switch_t4a1_line *out, const struct switch_t4a1
 {
     out->row = 8;
     add(out, "RESULT ");
+#ifdef SWITCH_DIAG_T4A3
+    add(out, "RETURNED. A RESET WAS EXPECTED AND DID NOT HAPPEN. ");
+#else
     add(out, switch_t4a1_passed(r) ? "PASS: STATUS COUNT FELL ACROSS THE INTERVAL. " : "NO PASS. ");
+#endif
     add(out, "STOP ");
     switch_diag_line_hex(&out->text, (uint32_t)r->stop, 4);
     add(out, ". WRITES ");
@@ -145,7 +176,11 @@ void switch_t4a1_screen_line(unsigned step, const struct switch_t4a1_result *r, 
     out->row = 0;
     switch_diag_line_start(&out->text, "");
     if (step == SWITCH_T4A1_STEP_START) {
+#ifdef SWITCH_DIAG_T4A3
+        add(out, "T4A3 START. TIMER 5 AND WDT0. RESET BIT SET. EXPECT A RESET AT ABOUT 40 S. STOPPED AT 55 S IF NONE");
+#else
         add(out, "T4A1 START. TIMER 5 AND WDT0. COUNTER ONLY. NO EXPIRY ACTION BIT");
+#endif
     } else if (step == SWITCH_T4A1_STEP_COMPLETE) {
         complete_line(out, r);
     } else {
@@ -167,7 +202,11 @@ void switch_t4a1_screen_line(unsigned step, const struct switch_t4a1_result *r, 
             if (finished)
                 write_text(out, r, T4A1_W_CONFIG, "WDT0 CONFIG");
             else
+#ifdef SWITCH_DIAG_T4A3
+                add(out, "NEXT: WDT0 CONFIG TO 00008285. TIMER 5. PERIOD 40. BIT 15 SET. BITS 12 TO 14 CLEAR");
+#else
                 add(out, "NEXT: WDT0 CONFIG TO 00000785. TIMER 5. PERIOD 120. BITS 12 TO 15 CLEAR");
+#endif
             break;
         case T4A1_PHASE_START:
             add(out, "5 START. ");
@@ -176,10 +215,18 @@ void switch_t4a1_screen_line(unsigned step, const struct switch_t4a1_result *r, 
                 add(out, r->stop == SWITCH_T4A1_READBACK ? "PTV OR CONFIG DID NOT READ BACK" : "PTV AND CONFIG READ BACK AS WRITTEN");
                 out->bad = r->stop == SWITCH_T4A1_READBACK || !(r->issued & 1u << T4A1_W_START);
             } else {
+#ifdef SWITCH_DIAG_T4A3
+                add(out, "NEXT: WDT0 COMMAND TO 1. THE COUNTER STARTS AND THE CONSOLE MAY RESET. SAVE NOTHING");
+#else
                 add(out, "NEXT: WDT0 COMMAND TO 1. THE COUNTER STARTS. NO RESET IS ENABLED. NONE IS PROMISED");
+#endif
             }
             break;
+#ifdef SWITCH_DIAG_T4A3
+        case T4A1_PHASE_CONFIRM: wait_line(out, r, finished); break;
+#else
         case T4A1_PHASE_CONFIRM: confirm_line(out, r, finished); break;
+#endif
         default: stop_line(out, r, finished); break;
         }
     }

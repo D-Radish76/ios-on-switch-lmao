@@ -276,6 +276,32 @@ host_test(
     deps = [":t4a1"],
 )
 
+# C2: the same sources with the wait in place of T4-A1's 0.5 s confirm.
+host_library(
+    name = "t4a3",
+    srcs = [
+        "//boot:diag/loader/report.c",
+        "//boot:diag/loader/report.h",
+        "//boot:diag/loader/t4a1.c",
+        "//boot:diag/loader/t4a1.h",
+        "//boot:diag/loader/t4a1_regs.c",
+        "//boot:diag/loader/t4a1_report.c",
+        "//boot:diag/loader/t4a1_report.h",
+        "//boot:diag/loader/t4a1_time.c",
+    ],
+    copts = ["-O1"],
+    defines = [
+        "SWITCH_DIAG_T4A1=1",
+        "SWITCH_DIAG_T4A3=1",
+    ],
+)
+
+host_test(
+    name = "t4a3_test",
+    srcs = ["t4a3_test.cpp"],
+    deps = [":t4a3"],
+)
+
 # The T2 image's logic: prelude, bus layer, sensor sequence and screen lines, against a model of the CAR words, I2C1 and a TMP451.
 host_library(
     name = "t2_image",
@@ -422,4 +448,21 @@ host_test(
     name = "t2l_report_test",
     srcs = ["t2l_report_test.cpp"],
     deps = [":t2l"],
+)
+
+# T3-W's watchdog plan: pure functions, not linked into an image yet.
+host_library(
+    name = "t3w",
+    srcs = [
+        "//boot:diag/loader/t3.h",
+        "//boot:diag/loader/t3w.c",
+        "//boot:diag/loader/t3w.h",
+    ],
+    copts = ["-O1"],
+)
+
+host_test(
+    name = "t3w_test",
+    srcs = ["t3w_test.cpp"],
+    deps = [":t3w"],
 )

@@ -182,6 +182,7 @@ static void verify_armed(const struct switch_t4a1_io *io, struct switch_t4a1_res
         stop(result, SWITCH_T4A1_READBACK);
 }
 
+#ifndef SWITCH_DIAG_T4A3
 /* Waits for TMRUS to move by the target while CNTPCT holds a deadline and a read cap holds the count, so a counter that
  * stopped, ran backwards or ran slow ends the wait. Nothing here can end a read that hangs. */
 static int wait_interval(const struct switch_t4a1_io *io, struct switch_t4a1_result *result)
@@ -241,6 +242,44 @@ static void confirm(const struct switch_t4a1_io *io, struct switch_t4a1_result *
     else
         result->evidence = T4A1_EVIDENCE_COUNT_DECREASED;
 }
+
+#else
+/* The CPU is parked between samples and the screen is not drawn. A reset ends the run, so reaching the end of the wait means the
+ * console did not reset in the time given. */
+static void wait_for_reset(const struct switch_t4a1_io *io, struct switch_t4a1_result *result)
+{
+    const uint64_t frequency = io->frequency(io->context);
+    const uint64_t cap = switch_t4a1_ms_ticks(frequency, SWITCH_T4A3_WAIT_CAP_MS);
+    const uint64_t step = switch_t4a1_ms_ticks(frequency, SWITCH_T4A3_SAMPLE_MS);
+    if (!cap || !step || !io->park) {
+        stop(result, SWITCH_T4A1_CLOCK);
+        return;
+    }
+    const uint64_t start = io->ticks(io->context);
+    uint64_t next = 0, spent;
+    uint32_t status;
+    while ((spent = io->ticks(io->context) - start) < cap) {
+        result->wait_elapsed_us = (uint32_t)switch_t4a1_ticks_us(spent, frequency);
+        if (spent >= next) {
+            next = spent + step;
+            if (!read32(io, result, T4A1_WDT0_STATUS, &status))
+                return;
+            ++result->wait_samples;
+            result->wait_status_last = status;
+            if (status & ~SWITCH_T4A1_STS_KNOWN || !(status & SWITCH_T4A1_STS_ACTIVE) ||
+                SWITCH_T4A1_STS_COUNT(status) > SWITCH_T4A1_PERIOD) {
+                stop(result, status & ~SWITCH_T4A1_STS_KNOWN ? SWITCH_T4A1_STATUS_BITS : SWITCH_T4A1_NOT_COUNTING);
+                return;
+            }
+            if (SWITCH_T4A1_STS_EXPIRY(status) > result->expiry_max)
+                result->expiry_max = SWITCH_T4A1_STS_EXPIRY(status);
+        }
+        io->park(io->context);
+    }
+    result->wait_elapsed_us = (uint32_t)switch_t4a1_ticks_us(spent, frequency);
+    stop(result, SWITCH_T4A1_NO_RESET);
+}
+#endif
 
 static void send_stop(const struct switch_t4a1_io *io, struct switch_t4a1_result *result, unsigned write)
 {
@@ -354,7 +393,11 @@ void switch_t4a1_run(const struct switch_t4a1_io *io, struct switch_t4a1_result 
         done(io, result, T4A1_PHASE_START);
     }
     if (begin(io, result, T4A1_PHASE_CONFIRM)) {
+#ifdef SWITCH_DIAG_T4A3
+        wait_for_reset(io, result);
+#else
         confirm(io, result);
+#endif
         done(io, result, T4A1_PHASE_CONFIRM);
     }
     if (result->issued) {

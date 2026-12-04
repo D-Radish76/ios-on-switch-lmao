@@ -107,3 +107,9 @@ The device order is T2-L, C1, C2. C1 needs: the Mac build and audit of its packa
 - Whether a reset restores WDT0 to idle (a reset loop would show it).
 - Whether the PMC2CAR reset (bit 15) or the system reset (bit 14) is the one that reaches the console's reset logic; Linux uses bit 15.
 - The count after DISABLE on a second run (the single observation above).
+
+## C2 as built (2026-12-04)
+
+`//boot:diag_t4a3` is T4-A1's sources with `SWITCH_DIAG_T4A3` defined, so T4-A1's object and hash do not change. CONFIG is `0x00008285` (timer 5, period 40, bit 15 only). The wait replaces T4-A1's 0.5 s confirm: the core parks in `wfe` on the event stream, STATUS is read once a second (no screen drawing), and at 55 s the stop sequence runs and the result says `NO RESET` (stop code `0x0b0f`). The armed limit is 65 s. Unknown bits, an inactive STATUS, a count above 40 or an all ones read end the wait early and run the stop sequence. A reset ends the run, so the observation is the person's: the time from the last new line to the dark screen or restart. C2b is merged into C2: the wait is CPU parked and draws nothing, so there is no temperature loop to add. A second loader image would only add an I2C path to a run that holds the reset bit.
+
+The object audit allows exactly one more `msr CNTKCTL_EL1` and one more `wfe` than the loader's exit wait (`--t4a3`); the device register accesses equal T4-A1's. Host tests: `t4a3_test` (reset at 40 s, no reset, stop failure, bad clock, step not drawn, no park routine, STATUS faults; mutants for the cap, the sampling, the count and active checks and the expiry record are killed) and `diag_t4a3_package_test`.

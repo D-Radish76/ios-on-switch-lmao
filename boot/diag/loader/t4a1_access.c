@@ -36,8 +36,28 @@ static uint64_t io_frequency(void *context)
     return switch_t4a1_frequency();
 }
 
+#ifdef SWITCH_DIAG_T4A3
+/* An event every 2^16 counts (3.4 ms) wakes wfe, so the wait sleeps instead of reading. A missed event stream leaves the core
+ * asleep: the armed timer is then the only way out, or the person holds POWER. */
+static void io_park(void *context)
+{
+    (void)context;
+    __asm__ volatile("wfe" ::: "memory");
+}
+
+static void enable_event_stream(void)
+{
+    __asm__ volatile("msr cntkctl_el1, %0; isb" ::"r"((uint64_t)0xf4) : "memory");
+}
+#endif
+
 void switch_t4a1_run_on_hardware(struct switch_t4a1_result *result, switch_t4a1_show_fn show)
 {
+#ifdef SWITCH_DIAG_T4A3
+    enable_event_stream();
+    const struct switch_t4a1_io io = {0, io_read, io_write, show, io_ticks, io_frequency, io_park};
+#else
     const struct switch_t4a1_io io = {0, io_read, io_write, show, io_ticks, io_frequency};
+#endif
     switch_t4a1_run(&io, result);
 }

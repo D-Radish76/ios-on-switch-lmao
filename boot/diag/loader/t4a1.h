@@ -31,13 +31,22 @@ enum switch_t4a1_reg {
 /* PTV: enable, periodic, 250000 us (hekate and mainline Linux write the same unit). CONFIG: timer 5, period field 120, and
  * bits 12 to 15 (IRQ, FIQ, SYSRESET, PMCRESET) clear. The period times the 0.25 s tick is 30 s per expiry. */
 #define SWITCH_T4A1_PTV_WORD     0xc003d090u
+#ifdef SWITCH_DIAG_T4A3
+/* C2: period 40 (10 s an expiry) and the PMC reset action, bit 15. The fourth expiry is expected to reset the console at 40 s. */
+#define SWITCH_T4A1_CONFIG_WORD  0x00008285u
+#else
 #define SWITCH_T4A1_CONFIG_WORD  0x00000785u
+#endif
 #define SWITCH_T4A1_START_WORD   0x00000001u
 #define SWITCH_T4A1_UNLOCK_WORD  0x0000c45au
 #define SWITCH_T4A1_DISABLE_WORD 0x00000002u
 #define SWITCH_T4A1_ZERO_WORD    0x00000000u
 #define SWITCH_T4A1_ACTION_BITS  0x0000f000u
+#ifdef SWITCH_DIAG_T4A3
+#define SWITCH_T4A1_PERIOD       40u
+#else
 #define SWITCH_T4A1_PERIOD       120u
+#endif
 #define SWITCH_T4A1_TICK_US      250000u
 
 enum switch_t4a1_write {
@@ -74,6 +83,7 @@ enum {
     SWITCH_T4A1_ARMED_TIME = 0xb0c,   /* the armed limit passed */
     SWITCH_T4A1_RESEND = 0xb0d,       /* a write that arms was asked for twice, or while the timer was being stopped */
     SWITCH_T4A1_STATUS_BITS = 0xb0e,  /* STS held a bit outside ACTIVE, count and expiry while the timer ran */
+    SWITCH_T4A1_NO_RESET = 0xb0f,     /* C2 only: the wait cap passed and the console had not reset; the stop sequence follows */
 };
 
 /* Phase p is announced by step 1 + 2 p and reported by 2 + 2 p. */
@@ -108,7 +118,14 @@ enum switch_t4a1_evidence {
 #define SWITCH_T4A1_CNTFRQ             19200000u
 #define SWITCH_T4A1_TARGET_US          500000u
 #define SWITCH_T4A1_DEADLINE_MS        2000u
+#ifdef SWITCH_DIAG_T4A3
+/* The wait cap, the sampling step and the armed limit, which must exceed the cap by the time the stop sequence needs. */
+#define SWITCH_T4A3_WAIT_CAP_MS        55000u
+#define SWITCH_T4A3_SAMPLE_MS          1000u
+#define SWITCH_T4A1_ARMED_LIMIT_MS     65000u
+#else
 #define SWITCH_T4A1_ARMED_LIMIT_MS     5000u
+#endif
 #define SWITCH_T4A1_CALIBRATE_MS       10u
 #define SWITCH_T4A1_CALIBRATE_READS    200000u
 #define SWITCH_T4A1_CAP_MIN            100u
@@ -129,6 +146,9 @@ struct switch_t4a1_io {
     switch_t4a1_show_fn show; /* null: no screen, every step counts as shown */
     uint64_t (*ticks)(void *context);     /* CNTPCT */
     uint64_t (*frequency)(void *context); /* CNTFRQ */
+#ifdef SWITCH_DIAG_T4A3
+    void (*park)(void *context); /* returns at the next event of the event stream (wfe); the C2 wait calls it between samples */
+#endif
 };
 
 struct switch_t4a1_result {
@@ -150,6 +170,9 @@ struct switch_t4a1_result {
     unsigned stop_attempts;
     unsigned stop_confirmed; /* PTV read 0 and STS inactive after a stop attempt */
     unsigned stopping;       /* the stop sequence is under way: nothing that arms may be sent */
+#ifdef SWITCH_DIAG_T4A3
+    uint32_t wait_samples, wait_elapsed_us, expiry_max, wait_status_last;
+#endif
 };
 
 uint32_t switch_t4a1_address(unsigned reg);

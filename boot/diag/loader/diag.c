@@ -157,6 +157,9 @@ enum {
     D_T4A1_STATUS,
     D_T4A1_STOP_STATE,
     D_T4A1_READBACK,
+#ifdef SWITCH_DIAG_T4A3
+    D_T4A3_WAIT,
+#endif
 #endif
 #ifdef SWITCH_DIAG_T4A1R
     D_T4A1R_VERDICT,
@@ -202,7 +205,11 @@ _Static_assert(D_T3R_PMC < R_RECORD_WORDS, "T3-R results fit the probe record");
 _Static_assert(D_T3_READBACK_RAIL_PAD < R_RECORD_WORDS, "T3 results fit the probe record");
 #endif
 #ifdef SWITCH_DIAG_T4A1
+#ifdef SWITCH_DIAG_T4A3
+_Static_assert(D_T4A3_WAIT < R_RECORD_WORDS, "C2 results fit the probe record");
+#else
 _Static_assert(D_T4A1_READBACK < R_RECORD_WORDS, "T4-A1 results fit the probe record");
+#endif
 #endif
 #ifdef SWITCH_DIAG_T4A1R
 _Static_assert(D_T4A1R_MASKS < R_RECORD_WORDS, "T4-A1-R results fit the probe record");
@@ -830,10 +837,17 @@ static int show_t4a1(void *context, unsigned step, const struct switch_t4a1_resu
 
 static void report_t4a1(void)
 {
+#ifdef SWITCH_DIAG_T4A3
+    put_text(26, "PERSON: AT THE CONSOLE. NOTE THE TIME FROM THE LAST NEW LINE TO THE SCREEN GOING DARK OR THE RESTART", DISPLAY_WHITE);
+    put_text(27, "A RESET IS THE EXPECTED RESULT. WHAT THE CONSOLE DOES AFTER IT IS NOT KNOWN. SAY WHAT YOU SEE", DISPLAY_WHITE);
+    put_text(28, "NOTHING NEW AFTER 70 S FROM THE START LINE: HOLD POWER. THE WAIT ENDS BY ITSELF AT 55 S AND STOPS THE TIMER", DISPLAY_WHITE);
+    put_text(29, "THE SCREEN IS NOT DRAWN DURING THE WAIT. THE RESULT IS WHETHER AND WHEN THE CONSOLE RESET", DISPLAY_WHITE);
+#else
     put_text(26, "PERSON: NO NEW LINE FOR 30 S: HOLD POWER. A BUS ACCESS THAT HANGS IS NOT LEFT BY ANY SOFTWARE LIMIT HERE", DISPLAY_WHITE);
     put_text(27, "NO EXPIRY ACTION BIT IS SET. THAT THE TIMER CANNOT RESET THE CONSOLE IS NOT KNOWN. IF IT RESETS. SAY SO", DISPLAY_WHITE);
     put_text(28, "THE WAIT IS LIMITED BY A SECOND CLOCK AND A READ COUNT FROM A 10 MS CALIBRATION. BOTH ARE UNMEASURED", DISPLAY_WHITE);
     put_text(29, "PASS IS ONE FALL OF THE STATUS COUNT ACROSS 0.5 S. IT IS NOT A RESET TEST", DISPLAY_WHITE);
+#endif
     struct switch_t4a1_result result;
     switch_t4a1_run_on_hardware(&result, show_t4a1);
     probe_record[D_T4A1_STOP_COUNTS] = (uint64_t)result.stop_confirmed << 60 | (uint64_t)result.stop << 48 | (uint64_t)result.timer << 44 | (uint64_t)result.evidence << 40 |
@@ -843,6 +857,9 @@ static void report_t4a1(void)
     probe_record[D_T4A1_STATUS] = (uint64_t)result.status0 << 32 | result.status1;
     probe_record[D_T4A1_STOP_STATE] = (uint64_t)result.stop_ptv << 32 | result.stop_status;
     probe_record[D_T4A1_READBACK] = (uint64_t)result.readback[T4A1_W_PTV] << 32 | result.readback[T4A1_W_CONFIG];
+#ifdef SWITCH_DIAG_T4A3
+    probe_record[D_T4A3_WAIT] = (uint64_t)result.wait_elapsed_us << 32 | result.wait_samples << 16 | result.expiry_max << 12 | (result.wait_status_last & 0xfffu);
+#endif
 }
 #endif
 
@@ -918,6 +935,8 @@ void switch_diag_after_transition(void)
     put_text(0, "LOAD DIAG T3R. FAN STATE READS ONLY. EACH READ SHOWN FIRST. NO WRITE. NO FAN. NO KERNEL. NO BOOT", DISPLAY_GREEN);
 #elif defined(SWITCH_DIAG_T4A1R)
     put_text(0, "LOAD DIAG T4A1R. FIVE TIMER REGISTER READS ONLY. EACH STEP SHOWN FIRST. NO WRITE. NO KERNEL. NO BOOT", DISPLAY_GREEN);
+#elif defined(SWITCH_DIAG_T4A3)
+    put_text(0, "LOAD DIAG T4A3. WDT0 RESET BIT SET. THE CONSOLE IS EXPECTED TO RESET AT ABOUT 40 S. EACH STEP SHOWN FIRST", DISPLAY_RED);
 #elif defined(SWITCH_DIAG_T4A1)
     put_text(0, "LOAD DIAG T4A1. TIMER 5 AND WDT0 COUNTER ONLY. NO EXPIRY ACTION BIT. EACH STEP SHOWN FIRST. NO KERNEL", DISPLAY_RED);
 #elif defined(SWITCH_DIAG_T3)

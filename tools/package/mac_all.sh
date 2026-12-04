@@ -16,8 +16,8 @@ bazel test --keep_going --test_output=errors \
   //tools/package/test/... //boot/diag/loader/test/... //kits/SwitchFan/... 2>&1 | tee "$out/bazel-test.log" | tail -n 25
 [ "${PIPESTATUS[0]}" -eq 0 ] || fail "bazel test"
 
-step "bazel build the two packages"
-bazel build //boot:diag_t4a2 //boot:diag_t2l 2>&1 | tail -n 5
+step "bazel build the three packages"
+bazel build //boot:diag_t4a2 //boot:diag_t4a3 //boot:diag_t2l 2>&1 | tail -n 5
 [ "${PIPESTATUS[0]}" -eq 0 ] || fail "bazel build"
 
 step "derived images beside their parents (host clang)"
@@ -38,6 +38,7 @@ check_package() { # name entry title ident audit-flags...
   shasum -a 256 "$dir/loader.uboot.bin"
 }
 check_package diag_t4a2 ios-diag-t4a2 "iOS Diag T4A2" iDiagA2 --t4a1
+check_package diag_t4a3 ios-diag-t4a3 "iOS Diag T4A3" iDiagA3 --t4a1 --t4a3
 check_package diag_t2l ios-diag-t2l "iOS Diag T2L" iDiagT2L --t2 --t2-sources boot/diag/loader
 
 step "T2-L parameters"

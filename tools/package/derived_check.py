@@ -2,7 +2,7 @@
 
     derived_check.py [--out DIR] [--clang CLANG] [--ld-lld LLD] [--objcopy OBJCOPY] [--objdump OBJDUMP]
 
-C1 (diag_t4a2) must audit as T4-A1 does, and T2-L (diag_t2l) as T2 does, once code addresses are masked and, for T2-L, the pointer
+C1 (diag_t4a2) must audit as T4-A1 does, C2 (diag_t4a3) must have its register accesses and its cntkctl and wfe additions, and T2-L (diag_t2l) as T2 does, once code addresses are masked and, for T2-L, the pointer
 counts and the functions it adds are set aside: the register accesses are the ones the parent already had. Hashes are printed and
 comparable only with another run of the same clang; the first line records it. Nothing here touches a device or the SD card.
 """
@@ -17,12 +17,12 @@ from pathlib import Path
 import diag_images
 from diag_mmio_audit import audit
 
-PAIRS = (('diag_t4a1', 'diag_t4a2', 't4a1'), ('diag_t2', 'diag_t2l', 't2'))
+PAIRS = (('diag_t4a1', 'diag_t4a2', 't4a1'), ('diag_t4a1', 'diag_t4a3', 't4a1'), ('diag_t2', 'diag_t2l', 't2'))
 
 
 def audit_of(name: str, flag: str, directory: Path) -> tuple[str, list[str]]:
     flat = (directory / f'{name}.bin').read_bytes()
-    report, problems = audit((directory / f'{name}.dis').read_text(), flat, **{flag: True})
+    report, problems = audit((directory / f'{name}.dis').read_text(), flat, **{flag: True}, t4a3=name == 'diag_t4a3')
     return '\n'.join(report), problems
 
 
@@ -51,6 +51,8 @@ def main(argv: list[str] | None = None) -> int:
         audits = {}
         for parent, child, flag in PAIRS:
             for name in (parent, child):
+                if name in audits:
+                    continue
                 digest, problems = diag_images.build(name, args, directory)
                 audits[name], audit_problems = audit_of(name, flag, directory)
                 bad = problems + audit_problems

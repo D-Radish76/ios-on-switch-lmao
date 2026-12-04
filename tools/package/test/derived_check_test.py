@@ -34,11 +34,12 @@ class DerivedCheckRun(unittest.TestCase):
         self.assertEqual(status, 0, text)
         for line in (
             'diag_t4a2: register accesses equal diag_t4a1',
+            'diag_t4a3: register accesses equal diag_t4a1',
             'diag_t2l: register accesses equal diag_t2',
             'diag_t4a2: whole audit equal diag_t4a1',
         ):
             self.assertIn(line, text)
-        self.assertEqual(text.count('inspection and audit passed'), 4)
+        self.assertEqual(text.count('inspection and audit passed'), 5)
 
 
 if __name__ == '__main__':

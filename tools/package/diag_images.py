@@ -166,6 +166,7 @@ def t2l_arguments() -> tuple[str, ...]:
 
 DERIVED = {
     'diag_t4a2': (COMMON + T4A1 + TAIL, ('-DSWITCH_DIAG_T4A1=1',), 't4a1'),
+    'diag_t4a3': (COMMON + T4A1 + TAIL, ('-DSWITCH_DIAG_T4A1=1', '-DSWITCH_DIAG_T4A3=1'), 't4a1'),
     'diag_t2l': (
         COMMON + T2 + ('diag/t2/t2_loop.c', 'diag/loader/t2l.c', 'diag/loader/t2l_report.c') + TAIL,
         t2l_arguments,
@@ -210,7 +211,7 @@ def build(name: str, tools: argparse.Namespace, scratch: Path) -> tuple[str, lis
     )
     (scratch / f'{name}.dis').write_text(dis.stdout)
     flags = {flag: True} if flag else {}
-    problems = inspect_map(linkmap.read_text(), **flags) + inspect_disassembly(dis.stdout, **flags)
+    problems = inspect_map(linkmap.read_text(), **flags) + inspect_disassembly(dis.stdout, **flags, t4a3=name == 'diag_t4a3')
     problems += inspect_image(flat.read_bytes(), **{k: True for k in ('t1v3', 't1t', 't2', 's2', 't4r', 't3r', 't3', 't4a1', 't4a1r') if flag == k})
     return hashlib.sha256(flat.read_bytes()).hexdigest(), problems
 

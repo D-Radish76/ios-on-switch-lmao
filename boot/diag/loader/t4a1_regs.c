@@ -22,7 +22,11 @@ static const struct {
     [T4A1_O_PTV_ZERO] = {T4A1_TMR5_PTV, SWITCH_T4A1_ZERO_WORD},
 };
 
+#ifdef SWITCH_DIAG_T4A3
+_Static_assert((SWITCH_T4A1_CONFIG_WORD & SWITCH_T4A1_ACTION_BITS) == 0x00008000u, "only the PMC reset action bit is set");
+#else
 _Static_assert(!(SWITCH_T4A1_CONFIG_WORD & SWITCH_T4A1_ACTION_BITS), "no expiry action bit in the CONFIG word");
+#endif
 _Static_assert((SWITCH_T4A1_CONFIG_WORD & 0xfu) == 5u, "CONFIG names timer 5");
 _Static_assert(((SWITCH_T4A1_CONFIG_WORD >> 4) & 0xffu) == SWITCH_T4A1_PERIOD, "CONFIG carries the period");
 _Static_assert((SWITCH_T4A1_PTV_WORD & 0x1fffffffu) == SWITCH_T4A1_TICK_US, "PTV carries 250000 us");

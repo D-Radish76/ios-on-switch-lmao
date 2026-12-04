@@ -359,6 +359,7 @@ def inspect_map(  # noqa: PLR0913
     t3: bool = False,
     t4a1: bool = False,
     t4a1r: bool = False,
+    t4a3: bool = False,  # C2 changes no linked symbol: the flag is accepted so one flag set serves the map and the disassembly
 ) -> list[str]:
     forbidden = [name for name in FORBIDDEN_SYMBOLS if not (sd and name == 'switch_sd_')]
     problems = [f'the link has {name}' for name in forbidden if name in text]
@@ -688,18 +689,21 @@ def inspect_disassembly(  # noqa: C901, PLR0913
     t3: bool = False,
     t4a1: bool = False,
     t4a1r: bool = False,
+    t4a3: bool = False,
 ) -> list[str]:
     code = functions(disassembly)
     writes, special, problems = count_instructions(code, sd)
+    # C2 parks the core between status samples: one more event stream setup and one more wfe than the loader's exit wait.
+    extra_writes, extra_special = ({'CNTKCTL_EL1': 1}, {'wfe': 1}) if t4a3 else ({}, {})
     for target, count in writes.items():
         if target not in WRITES:
             problems.append(f'unreviewed system register write: msr {target} ({count}x)')
-        elif count != WRITES[target][1]:
-            problems.append(f'msr {target} appears {count}x, the review lists {WRITES[target][1]}')
+        elif count != WRITES[target][1] + extra_writes.get(target, 0):
+            problems.append(f'msr {target} appears {count}x, the review lists {WRITES[target][1] + extra_writes.get(target, 0)}')
     problems += [f'{target} is listed as a write but absent from the code' for target in WRITES if target not in writes]
     for mnemonic, count in special.items():
-        if count != SPECIAL[mnemonic]:
-            problems.append(f'{mnemonic} appears {count}x, the review lists {SPECIAL[mnemonic]}')
+        if count != SPECIAL[mnemonic] + extra_special.get(mnemonic, 0):
+            problems.append(f'{mnemonic} appears {count}x, the review lists {SPECIAL[mnemonic] + extra_special.get(mnemonic, 0)}')
     problems += [f'{mnemonic} is listed but absent from the code' for mnemonic in SPECIAL if mnemonic not in special]
     read32 = code.get('switch_diag_read32')
     if read32 is None or not READ32_BODY.match('\n'.join(read32)):
