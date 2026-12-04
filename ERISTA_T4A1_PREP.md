@@ -153,10 +153,10 @@ Each is the owner's to accept or close. Nothing here is a software guarantee.
 | --- | --- | --- | --- |
 | 1 | The first write to the TKE block on this console. Clearing bits 12 to 15 prevents every reset: no source or measurement says so | **unknown** | accept it, or ask for a shorter armed time (the image's limits are fixed; a change is a new build and a new verification) |
 | 2 | A POWER hold ends an armed timer or a hung read | **unknown**, never rehearsed | accept it. The rehearsal that exists is a hold on a running hekate (screen dark in 3 to 4 s, RCM returned); an armed timer cannot be rehearsed without arming it |
-| 3 | The way back from a bad landing: RCM with the jig and a hekate injection from the Mac | works from the owner's cold start (reported 2026-11-27) | do it once on the day before the copy, with the same card, and write the time down |
+| 3 | The way back from a bad landing: RCM with the jig and a hekate injection from the Mac | works from the owner's cold start (reported 2026-11-27); the once-more try with this card is the section above, not done | do it once on the day before the copy, with the same card, and write the time down |
 | 4 | The card as it is now | file level list only | the read-only pre-check below writes the hash list; the owner may also keep a full image of the card (a read of the whole card; the owner's call) |
-| 5 | The loader the Bazel link used after Homebrew LLVM was put on PATH | **unverified** that the Bazel actions did not change tools | read only: `bazel aquery 'mnemonic("DiagLoaderLink", //boot:diag_t4a1)' --output=text \| grep -iE "clang\|lld\|objcopy\|objdump"` shows the tool paths of the action that made the kept package. It builds nothing |
-| 6 | The `cmp` difference above | open | the two commands above |
+| 5 | The loader the Bazel link used after Homebrew LLVM was put on PATH | **closed** 2026-12-04: the aquery names Bazel's pinned LLVM tools | read only: `bazel aquery 'mnemonic("DiagLoaderLink", //boot:diag_t4a1)' --output=text \| grep -iE "clang\|lld\|objcopy\|objdump"` shows the tool paths of the action that made the kept package. It builds nothing |
+| 6 | The `cmp` difference above | **closed** 2026-12-04: header line only | the two commands above |
 | 7 | Console state on the day: battery charged, nothing on USB, hekate 6.5.5 by injection, Auto Boot off, fan free, a person holding the console, a phone for photographs, the case temperature noted before | procedure | the owner |
 | 8 | Only one diagnostic entry in the menu | the pre-check lists the others | stash them with a hash check, as in the card section |
 | 9 | The wording of the final approval | pending | it should name the commit `f85e53302`, the package hashes in `boot/diag/erista-t4a1-package-hashes.txt`, and the one run with no retry |
@@ -189,6 +189,59 @@ It reads the card and the package and writes one file, `~/t4a1-before.txt` (the 
 - `the copy would add:` the four paths and nothing else.
 
 `READY FOR THE OWNER` with exit 0 means nothing blocks the copy. `BLOCKED` lists why. A `decide:` line is not a block: the owner stashes that ini (hash checked) or accepts it. The same check is `rsync -rtvn --ignore-existing` in the card section below. Nothing in the pre-check, and nothing in this document, copies a file to the card.
+
+## Mac record of `f517d4787` (owner, 2026-12-04 11:42 JST)
+
+| Check | Result |
+| --- | --- |
+| `loader.dis` made from `loader.elf` against Bazel's | no difference after the first two lines; the lines that differ are the header with an absolute and a relative path. The `cmp` open item is closed |
+| `bazel aquery` of `DiagLoaderLink` | `external/+llvm_tools+llvm/bin/ld.lld`, `llvm-objcopy` and `llvm-objdump`: the link uses Bazel's own pinned LLVM, not the Homebrew one on PATH. Open item 5 is closed (the aquery shows the tools of the action; it does not show that an earlier build used the same) |
+| Package kept | `~/t4a1-verified-97931839f`, read only, `diag_package_check` `IDENTICAL`; no rebuild |
+| `card_precheck.py` | `READY FOR THE OWNER`; 90 files on the card hashed; 233457909760 bytes free; package 1004734 bytes; the copy would add the four files only; 7 other diagnostic inis in the menu |
+
+The 7 diagnostic inis are stashed after the final approval, with `tools/package/card_stash.py` (below). The card has not been written, and T4-A1 has not been run.
+
+## Remaining before the approval: the way back, tried once
+
+The owner does this on the day before, with the card that will be used, and writes the times down. It writes nothing of ours and starts no image.
+
+1. Console off. Enter RCM with the jig, inject hekate from the Mac, as for any earlier run. Auto Boot off.
+2. Hekate's menu appears with the card in. Note the time from injection to the menu, and the case temperature.
+3. Open Nyx "More configs" and see that the diagnostic entries are listed (7 now). Do not start one.
+4. Hold POWER about 12 s in hekate, as in the earlier rehearsal (screen dark in 3 to 4 s, RCM again). Inject hekate again.
+5. Power off the normal way.
+
+Pass: hekate came back twice by this path with the same card, and the times are written down. This shows the way back from a normal state only. It does not show that a POWER hold ends an armed timer (open item 2).
+
+## Run day, after the written final approval
+
+Nothing here happens before that approval. A step that fails stops the list; nothing is retried on the console. `PKG=~/t4a1-verified-97931839f`, `CARD=/Volumes/"NO NAME"`, the repository root is the working directory.
+
+**On the Mac, card in**
+
+1. Pre-check again, fresh list: `python3 tools/package/card_precheck.py --card "$CARD" --package "$PKG" --before ~/t4a1-before.txt` must say `READY FOR THE OWNER`.
+2. Stash plan, writes nothing: `python3 tools/package/card_stash.py stash --card "$CARD" --manifest ~/t4a1-stash.txt`. It must list exactly the 7 diagnostic inis and not `ios-diag-t4a1.ini`.
+3. Stash: the same with `--apply`. It moves each ini into `$CARD/_ini_stash` and checks each hash after the move; the manifest stays in the home folder.
+4. Copy dry run: `rsync -rtvn --ignore-existing "$PKG"/ "$CARD"/` lists the four paths and nothing else.
+5. Copy: `rsync -rtv --ignore-existing "$PKG"/ "$CARD"/` then `sync`. Eject, re-insert.
+6. Verify the card: `(cd "$CARD" && shasum -a 256 -c ~/t4a1-pkg.txt)` prints four `OK`; `(cd "$CARD" && find bootloader switchroot _ini_stash -type f | sort | xargs shasum -a 256) > ~/t4a1-after.txt`; `diff ~/t4a1-before.txt ~/t4a1-after.txt | grep -c '^<'` prints `0` for the files outside the stash (the 7 stashed inis show as moved: compare them to `~/t4a1-stash.txt` by hash).
+7. Eject the card the normal way.
+
+**On the console** (the owner, a person holding it, a phone for photographs)
+
+8. Console state as in open item 7: charged, nothing on USB, fan free, case temperature noted.
+9. Inject hekate, Auto Boot off, menu shows one diagnostic entry, `iOS Diag T4A1`. If it shows any other, stop and power off.
+10. Photograph ready, hand near POWER. Select the entry once.
+11. Watch for the stop conditions in the table below. Normal: nine lines (the model screen above, with the console's numbers), `RESET IN 15 S`, about 15 s, then hekate's menu.
+12. Photograph the full screen before the reset if it is possible, and the menu after. Note the time to the menu and the case temperature. Power off the normal way. Do not select the entry again.
+
+**Afterwards on the Mac**
+
+13. Transcribe the nine lines to `screen.txt` and run `python3 tools/package/t4a1_screen.py screen.txt`. `verdict=CLEAN_PASS` with exit 0 is the pass; anything else is reported with the photograph, no rerun.
+14. Card back: `python3 tools/package/card_stash.py restore --card "$CARD" --manifest ~/t4a1-stash.txt` (plan), then with `--apply`. Repeat the after list and check that every file of `~/t4a1-before.txt` is present with the same hash, plus the four T4-A1 files. The four may stay or be removed by the owner; this document removes nothing.
+15. Write `boot/diag/erista-t4a1-run1.txt` in the style of `erista-t4r-run1.txt`: `result`, `run_date`, the commit and package hashes, temperatures before and after, the time to hekate's menu, `manual_power_hold_needed`, `returned_to_hekate_by_itself`, the screen lines as drawn, the `t4a1_screen.py` record, and what was not measured.
+
+Pass for the run: `CLEAN_PASS`, hekate back by itself, no manual hold, case temperature under the owner's limit, the card restored with every old hash intact. A pass shows that timer 5 and WDT0 count with no action bit set and stop when asked. It does not show that the bits clear means no reset in general, and it does not open any later step.
 
 ## The card
 

@@ -287,6 +287,13 @@ py_binary(
     imports = ["."],
 )
 
+# Moves the diagnostic inis off the menu for one run and back, each move checked by hash (ERISTA_T4A1_PREP.md). A card write.
+py_binary(
+    name = "card_stash",
+    srcs = ["card_stash.py"],
+    imports = ["."],
+)
+
 # Compares two diag_images.py runs from the same compiler (ERISTA_T4A1_PREP.md).
 py_binary(
     name = "diag_hash_compare",

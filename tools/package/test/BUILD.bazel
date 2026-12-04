@@ -564,6 +564,12 @@ py_test(
 )
 
 py_test(
+    name = "card_stash_test",
+    srcs = ["card_stash_test.py"],
+    deps = ["//tools/package:card_stash"],
+)
+
+py_test(
     name = "diag_hash_compare_test",
     srcs = ["diag_hash_compare_test.py"],
     deps = ["//tools/package:diag_hash_compare"],
