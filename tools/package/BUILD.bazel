@@ -286,6 +286,13 @@ py_binary(
     imports = ["."],
 )
 
+# Whether a planned long wait (C2, C2b) fits the heat a T2-L run measured (ERISTA_WDT_EXPIRY_DESIGN.md).
+py_binary(
+    name = "wdt_wait_budget",
+    srcs = ["wdt_wait_budget.py"],
+    imports = ["."],
+)
+
 # Judges a transcribed T2-L screen against the parameters it was built from (ERISTA_T2L_PREP.md).
 py_binary(
     name = "t2l_screen",

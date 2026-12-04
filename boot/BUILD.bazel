@@ -14,7 +14,7 @@ load("//bazel/lint:defs.bzl", "lint_files")
 load("//kernel/rules:inputs.bzl", "tool_output")
 load(":package.bzl", "boot_entry")
 load(":diag/loader.bzl", "diag_loader_package")
-load(":diag/t2l_params.bzl", "T2L_PARAMS")
+load(":diag/t2l_params.bzl", "T2L_DEFINES")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -863,7 +863,7 @@ diag_loader_package(
     bl31 = "//bazel/pinned:firmware/bl31.bin",
     bl33 = "//bazel/pinned:firmware/bl33.bin",
     board = "erista",
-    defines = ["-DSWITCH_DIAG_T2=1", "-DSWITCH_DIAG_T2L=1"] + ["-DSWITCH_T2L_%s=%d" % (key, value) for key, value in T2L_PARAMS.items()],
+    defines = T2L_DEFINES,
     dtb = "//bazel/pinned:firmware/erista-sku0.dtb",
     entry = "ios-diag-t2l",
     ident = "iDiagT2L",
@@ -1154,6 +1154,95 @@ diag_loader_package(
     script_template = ":diag/loader/u-boot-script.txt",
     t4a1 = True,
     title = "iOS Diag T4A1",
+    xcode_env = "@xcode//:xcode.env",
+    xcode_identity = "@xcode//:identity",
+)
+
+
+# C1: T4-A1's sources with tools/package/t4a2_patch.py applied (ERISTA_WDT_EXPIRY_DESIGN.md). The genrule copies every file that
+# includes T4-A1's header, so each one sees the patched header; three of the ten change (t4a1.h, t4a1_regs.c, t4a1_report.c), the other
+# seven are byte for byte T4-A1's, which diag_t4a2_package_test checks. T4-A1's own sources, target and package are not touched.
+genrule(
+    name = "diag_t4a2_sources",
+    srcs = [
+        ":diag/loader/diag.c",
+        ":diag/loader/t4a1.c",
+        ":diag/loader/t4a1_regs.c",
+        ":diag/loader/t4a1_gate.c",
+        ":diag/loader/t4a1_time.c",
+        ":diag/loader/t4a1_report.c",
+        ":diag/loader/t4a1_settle.c",
+        ":diag/loader/t4a1_access.c",
+        ":diag/loader/t4a1.h",
+        ":diag/loader/t4a1_report.h",
+    ],
+    outs = [
+        "diag_t4a2_src/diag.c",
+        "diag_t4a2_src/t4a1.c",
+        "diag_t4a2_src/t4a1_regs.c",
+        "diag_t4a2_src/t4a1_gate.c",
+        "diag_t4a2_src/t4a1_time.c",
+        "diag_t4a2_src/t4a1_report.c",
+        "diag_t4a2_src/t4a1_settle.c",
+        "diag_t4a2_src/t4a1_access.c",
+        "diag_t4a2_src/t4a1.h",
+        "diag_t4a2_src/t4a1_report.h",
+    ],
+    cmd = "$(location //tools/package:t4a2_patch) --out $(RULEDIR)/diag_t4a2_src --copy $(SRCS)",
+    tools = ["//tools/package:t4a2_patch"],
+)
+
+# C1: T4-A1 with the PMC reset action bit in the WDT0 CONFIG word (0x8785), stopped after 0.5 s like T4-A1. Own entry (iOS Diag T4A2),
+# script and output directory. Not approved to run: boot stays 0, and a stop that fails with the reset armed means holding POWER.
+diag_loader_package(
+    name = "diag_t4a2",
+    srcs = [
+        ":diag/loader/entry.S",
+        ":diag_t4a2_src/diag.c",
+        ":diag/loader/checks.c",
+        ":diag/loader/report.c",
+        ":diag_t4a2_src/t4a1.c",
+        ":diag_t4a2_src/t4a1_regs.c",
+        ":diag_t4a2_src/t4a1_gate.c",
+        ":diag_t4a2_src/t4a1_time.c",
+        ":diag_t4a2_src/t4a1_report.c",
+        ":diag_t4a2_src/t4a1_settle.c",
+        ":diag_t4a2_src/t4a1_access.c",
+        ":diag/loader/exit.c",
+        ":loader/memory.c",
+    ],
+    hdrs = [
+        ":diag/loader/checks.h",
+        ":diag/loader/diag.h",
+        ":diag/loader/mc_table.h",
+        ":diag/loader/ranges.h",
+        ":diag/loader/report.h",
+        ":diag_t4a2_src/t4a1.h",
+        ":diag_t4a2_src/t4a1_report.h",
+        ":handoff/display.h",
+        ":handoff/entry.S",
+        ":handoff/record.h",
+        ":loader/memory.h",
+        ":loader/ram.h",
+        "//kits/SwitchBoard:SwitchBoard.h",
+    ],
+    bl31 = "//bazel/pinned:firmware/bl31.bin",
+    bl33 = "//bazel/pinned:firmware/bl33.bin",
+    board = "erista",
+    defines = ["-DSWITCH_DIAG_T4A1=1"],
+    dtb = "//bazel/pinned:firmware/erista-sku0.dtb",
+    entry = "ios-diag-t4a2",
+    ident = "iDiagA2",
+    include_markers = [
+        ":diag/loader/checks.h",
+        ":handoff/record.h",
+        ":loader/memory.h",
+        "//kits/SwitchBoard:SwitchBoard.h",
+    ],
+    linker_script = ":diag/loader/link.ld",
+    script_template = ":diag/loader/u-boot-script.txt",
+    t4a1 = True,
+    title = "iOS Diag T4A2",
     xcode_env = "@xcode//:xcode.env",
     xcode_identity = "@xcode//:identity",
 )

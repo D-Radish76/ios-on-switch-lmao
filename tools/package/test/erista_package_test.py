@@ -51,7 +51,7 @@ def targets():
         'BOOTSTRAP_PACKAGES': {'package': 'source'},
         'OVERLAY_BINARIES': {'target': 'source'},
     }
-    for kind in ('package', 'exports_files', 'filegroup', 'alias', 'label_flag', 'config_setting'):
+    for kind in ('package', 'exports_files', 'filegroup', 'genrule', 'alias', 'label_flag', 'config_setting'):
         namespace[kind] = rule(kind)
 
     def load(_, *names, **aliases):

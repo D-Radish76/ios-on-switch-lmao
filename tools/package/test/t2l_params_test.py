@@ -21,6 +21,11 @@ class T2lParams(unittest.TestCase):
         self.assertEqual(t2l_params.problems(params), [])
         self.assertEqual(status, 'PLACEHOLDER')
 
+    def test_the_defines_the_build_uses_are_the_ones_this_tool_prints(self):
+        namespace: dict = {}
+        exec(compile(t2l_params.PARAMS_FILE.read_text(), str(t2l_params.PARAMS_FILE), 'exec'), namespace)
+        self.assertEqual(namespace['T2L_DEFINES'], t2l_params.defines(t2l_params.load()[1]))
+
     def test_a_placeholder_is_refused_when_the_owner_must_have_set_it(self):
         with contextlib.redirect_stderr(io.StringIO()) as err:
             self.assertEqual(t2l_params.main(['--require-owner-set']), 1)

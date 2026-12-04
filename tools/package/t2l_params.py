@@ -22,7 +22,10 @@ def load(path: Path = PARAMS_FILE) -> tuple[str, dict[str, int]]:
     values = {}
     for node in ast.parse(path.read_text()).body:
         if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
-            values[node.targets[0].id] = ast.literal_eval(node.value)
+            try:
+                values[node.targets[0].id] = ast.literal_eval(node.value)
+            except ValueError:
+                pass  # T2L_DEFINES is computed in the file; t2l_params_test checks it equals defines()
     return values['T2L_PARAMS_STATUS'], values['T2L_PARAMS']
 
 

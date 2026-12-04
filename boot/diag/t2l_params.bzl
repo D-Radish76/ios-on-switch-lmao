@@ -16,3 +16,5 @@ T2L_PARAMS = {
     "PERIOD_US": 1000000,
     "MAX_RUNTIME_US": 20000000,
 }
+
+T2L_DEFINES = ["-DSWITCH_DIAG_T2=1", "-DSWITCH_DIAG_T2L=1"] + ["-DSWITCH_T2L_%s=%d" % (key, value) for key, value in T2L_PARAMS.items()]

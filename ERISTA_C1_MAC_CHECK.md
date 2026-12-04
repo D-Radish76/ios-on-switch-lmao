@@ -1,6 +1,6 @@
 # C1 and T2-L: checks to run on the Mac
 
-C1 (`diag_t4a2`) and T2-L (`diag_t2l`) are built here with `tools/package/diag_images.py`. T2-L also has a Bazel target, `//boot:diag_t2l`. C1 has no Bazel rule yet. Nothing below touches a device, the SD card or `~/t4a1-verified-97931839f`.
+C1 (`diag_t4a2`) and T2-L (`diag_t2l`) are built here with `tools/package/diag_images.py`. Both also have Bazel targets, `//boot:diag_t2l` and `//boot:diag_t4a2`. Nothing below touches a device, the SD card or `~/t4a1-verified-97931839f`.
 
 Run from the repository root.
 
@@ -30,6 +30,20 @@ Run from the repository root.
    ```
 
    Expect `AUDIT PASSED (T2)`.
+
+4. Build the C1 package and check it the way T4-A1's was:
+
+   ```
+   bazel build //boot:diag_t4a2
+   python3 tools/package/diag_mmio_audit.py --disassembly bazel-bin/boot/diag_t4a2/loader.dis \
+     --uboot-image bazel-bin/boot/diag_t4a2/loader.uboot.bin --t4a1
+   python3 tools/package/diag_package_check.py --package bazel-bin/boot/diag_t4a2/package \
+     --loader bazel-bin/boot/diag_t4a2/loader.uboot.bin --entry ios-diag-t4a2 --title "iOS Diag T4A2" --ident iDiagA2
+   bazel test //tools/package/test:diag_t4a2_package_test //tools/package/test:t2l_params_test //tools/package/test:t2l_screen_test \
+     //tools/package/test:wdt_wait_budget_test //tools/package/test:erista_package_test
+   ```
+
+   Expect `AUDIT PASSED (T4-A1)`, `IDENTICAL`, and the tests passing. `bootloader/ini/ios-diag-t4a2.ini`, `bl31.bin` and `script.txt` should hash as in `boot/diag/erista-t4a2-package-hashes.txt`; send back the `bl33.bin` and `loader.uboot.bin` hashes. Copy nothing to a card.
 
 The limits in `//boot:diag_t2l` and `diag_images.T2L_ARGUMENTS` are placeholders for a host build. The owner's values replace them before any run is requested, and the hashes change with them.
 

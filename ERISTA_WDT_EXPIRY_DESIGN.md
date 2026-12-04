@@ -45,11 +45,47 @@ C1 does not approve C2, C2 does not approve C2b, and none of them approves T3-W.
 
 Built on Linux (clang 18.1.3, `diag_images.py --only diag_t4a2`, derived from a patched copy of `boot/`): flat SHA-256 `0e626a052bfda859643b955714e086bbed31676e8cb5ea6f902c208226106f78` in `boot/diag/erista-t4a2-image-hash.txt`. It passes the T4-A1 inspection, and its MMIO audit (`erista-t4a2-mmio-audit.txt`) equals T4-A1's after masking addresses. The 14 recorded hashes, T4-A1's included, are unchanged. `diag_t4a2_test.py` covers this. Not built with Bazel, not run anywhere.
 
-Still to do before a request: the Bazel rule that runs the patch, the object audit of a Bazel-built C1 image (Mac), and the WDT model scenario for `0x8785` released early (the QEMU source is not in this session, so it is not written).
+### C1 package
 
-### C2: the fallback and the period
+`//boot:diag_t4a2` is T4-A1's target with four labels changed (name, entry `ios-diag-t4a2`, ident `iDiagA2`, title `iOS Diag T4A2`) and ten sources taken from `//boot:diag_t4a2_sources`. That genrule runs `t4a2_patch.py --copy` over every file that sees T4-A1's header. Three change, seven are byte for byte T4-A1's, and the step fails if a patch target is missing or a replacement does not match exactly once. `diag_t4a2_package_test` checks all of this, including that the target equals T4-A1's after those substitutions and that no file that sees the header comes from the original directory.
 
-The loader must not depend on the reset to end. Plan: period 40 (a reset about 40 s after the arm, derived), the same six writes, then a poll of TMRUS only. If TMRUS shows 55 s without a reset, the loader runs the stop writes, confirms idle and returns by PSCI as every earlier image does: a missing reset is then a finding ("the action bit did not reset the console") and not a hang. The screen before the arm shows the planned reset time and the cap. Nothing in C2 is built.
+| | T4-A1 | C1 |
+| --- | --- | --- |
+| WDT0 CONFIG word | `0x00000785` | `0x00008785` (PMC reset action, bit 15) |
+| Static assert | no action bit | only bit 15 |
+| START line and the NEXT line | `T4A1 START.`, `CONFIG TO 00000785` | `T4A2 START.`, `CONFIG TO 00008785` |
+| Entry, ini, ident, title | `ios-diag-t4a1`, `iDiagA1` | `ios-diag-t4a2`, `iDiagA2` |
+| `script.txt`, `bl31.bin` | `f762d2a3…`, `dea0ecd4…` | the same bytes |
+| `bl33.bin`, `loader.uboot.bin` | the Mac's verified ones | differ (the loader); the Mac records its own |
+
+The package pipeline (`diag_loader.py link` and `build`, `diag_package_check.py`, `diag_mmio_audit.py --uboot-image --t4a1`) ran on Linux objects in the test: the package check says `IDENTICAL` and the audit equals T4-A1's. The compiler-independent files are recorded in `boot/diag/erista-t4a2-package-hashes.txt`. Not built with Bazel, not run anywhere.
+
+Still to do before a request: on the Mac, `bazel build //boot:diag_t4a2`, the object audit, `diag_package_check.py` with the C1 names, and the `bl33.bin` and `loader.uboot.bin` hashes recorded; and the WDT model scenario for `0x8785` released early (the QEMU source is not in this session, so it is not written).
+
+### C2: the wait, the fallback and the heat
+
+The loader must not depend on the reset to end. Plan: period 40 (a reset about 40 s after the arm, derived), the same six writes, then the wait the loader's exit already uses: interrupts masked, the event stream on, `wfe` and a compare of the counter. That is a system register read, not a TMRUS poll, so the CPU is idle between events and C2 reads no device while armed. The same wait ends every diagnostic run (`RESET IN 15 S`), and each one that ran returned to hekate by PSCI (`ERISTA_T2_RESULT.md`, `erista-t4a1-run1.txt`). If the counter shows 55 s without a reset, the loader runs the stop writes, confirms idle and returns by PSCI as every earlier image does: a missing reset is then a finding ("the action bit did not reset the console") and not a hang. The screen before the arm shows the planned reset time and the cap. Nothing in C2 is built.
+
+C2b parks the CPU the same way, so it is the same loop with no screen update during the wait. It keeps the software cap: nothing about the park removes the event stream. The one case neither step bounds in software is a hang before the first `wfe`, which is the POWER hold.
+
+Heat. The fan is off and the display is on for the whole wait, so the wait is bounded by time and by what a T2-L run measured. C2 reads no temperature while armed on purpose: I2C traffic with the reset armed would add a second thing that can hang the step. T2-L comes first, as the order says, and `tools/package/wdt_wait_budget.py` turns its record into a condition for the approval:
+
+```
+python3 tools/package/wdt_wait_budget.py --record t2l-record.txt --wait-s W --limit-c L --margin M --min-observation-ratio R
+```
+
+`W` is the dwell before the arm plus the cap. The tool projects the run's highest reading plus its rise rate times `W` times `M`, adds one sensor step to the rate, and refuses a run that covered less than `R` of `W`. The limit, margin and ratio are the owner's and have no defaults. It is arithmetic on one measurement of one console in one state; it says nothing about the die at the moment of the run.
+
+| Condition | What ends the step | Who acts |
+| --- | --- | --- |
+| The reset fires (expected, about 40 s) | the console resets | the landing place is written down |
+| 55 s counted without a reset | stop writes, confirm idle, PSCI return, `RESET NOT SEEN` on the screen | none; a finding |
+| The stop writes do not confirm idle | the loader halts with HOLD POWER (the C1 rule) | the person holds POWER at once |
+| The screen stops updating before the arm completes | none in software | the person holds POWER at once |
+| The console is hot to the touch or the Nyx case reading before the run is over the owner's start limit | the run is not started | the owner |
+| After a reset that lands outside hekate | wait one minute, hold POWER 12 s or more, RCM with the jig and inject hekate | the person |
+
+One run per approval, no automatic retry, and a rest between runs that the owner sets from the T2-L cooling it saw.
 
 ### C3: no deliberate bus hang
 
@@ -64,7 +100,7 @@ A deliberate hang (a read of a gated block) is not designed. It would be reconsi
 
 ## Dependencies
 
-C1 needs: the audit of its image on the Mac and the owner's approval. C2 needs C1 and a landing-place plan (`ERISTA_T4A_RESET_PATH.md`). C2b needs C2. T3-W needs C2, the temperature loop image (below) as the way to know the heat, and the T3 pass conditions of `ERISTA_T3_RUN.md`. The temperature loop does not depend on any WDT step.
+The device order is T2-L, C1, C2. C1 needs: the Mac build and audit of its package and the owner's approval. C2 needs C1, a landing-place plan (`ERISTA_T4A_RESET_PATH.md`) and a clean T2-L record that `wdt_wait_budget.py` accepts for its wait. C2b needs C2. T3-W needs C2, the temperature loop image (below) as the way to know the heat, and the T3 pass conditions of `ERISTA_T3_RUN.md`. The temperature loop does not depend on any WDT step.
 
 ## Open
 

@@ -1,0 +1,7 @@
+# The C1 package files that do not depend on the compiler, as diag_loader.py builds them from the pinned inputs (Linux, 2026-12-04, host
+# test only; no card was written). T4-A1's ini, bl31.bin and script.txt built the same way matched the Mac's bytes, so these three are
+# expected to match a Bazel build too. bl33.bin and loader.uboot.bin hold the compiled loader: they come from the Mac's Bazel build
+# (bazel build //boot:diag_t4a2) and are not recorded here yet.
+67b41b90f7e946ee70336cf4059aeb708e44a1d946c2789ba00af8d4f4b4954e  bootloader/ini/ios-diag-t4a2.ini
+dea0ecd406cd110b8d475641900ed23223d24d32dd5cef4d8a9ea2459c34e2b4  switchroot/ios-diag-t4a2/bl31.bin
+f762d2a30ce57ee1a4f38a96f7e2c2bc8e347669814dedb07d615dec48da01ef  switchroot/ios-diag-t4a2/script.txt
