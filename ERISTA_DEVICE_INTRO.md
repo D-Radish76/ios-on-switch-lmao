@@ -1,5 +1,7 @@
 # Erista: from the emulator lock screen to a first device run
 
+Scope (owner, 2026-12-04 11:00 JST): this project targets the 2017 Erista only. The OLED belongs to another developer. OLED regression runs and OLED touch or QMP work are out of scope, and OLED behaviour is not a condition of the Erista work. OLED code is not changed on purpose; where a shared file changes (the Bluetooth policy), the OLED result follows from the predicate's truth table and is not run.
+
 Written 2026-12-04 from the existing documents and the Mac's reports. Planning only. Nothing here approves a run, a card write, a PMIC or watchdog operation or a feature bit. `boot` stays 0, the feature mask stays 0, T3 and T4 are not waived.
 
 Marks: **measured** (a run on this console or the emulator), **read** (found in a source, not run), **design** (written, not built), **unknown**.
@@ -76,8 +78,8 @@ Each step has its own pass condition and its own owner approval. Steps 1 to 3 ru
 
 | # | Step | Pass condition | Gate |
 | --- | --- | --- | --- |
-| 1 | OLED regression of the Bluetooth change (section 6) | OLED run before and after the change behaves the same | emulator |
-| 2 | Pin the new Erista run and compare with the first pin | `verify_run` on the new run, and the same Boot Complete and no-restart verdicts | emulator |
+| 1 | Pin the Erista run without `switch-no-bt` (screen seen by the owner 2026-12-04) | `pin_run` on that run, then `verify_run` against it | emulator |
+| 2 | Fan and heat policy as host code (section 8) | `bazel test //kits/SwitchFan/test:all` | host |
 | 3 | Display path survey (done in section 2 as a first reading): confirm on the emulator that the Erista run draws only through the firmware scanout | the GOP presenter counters in the run's log, no panel code in the path | emulator |
 | 4 | Read-only TKE state step (Step A above) | the printed idle state, return to hekate | owner approval, device run |
 | 5 | Read-only TMP451 poll over a long dwell, no XNU | temperatures logged for the full dwell with an external reading | owner approval, device run |
@@ -88,19 +90,9 @@ Each step has its own pass condition and its own owner approval. Steps 1 to 3 ru
 
 Steps 4 to 9 stay frozen until the owner opens them. Nothing in this table is a waiver of T3 or T4.
 
-## 6. OLED regression procedure
+## 6. OLED
 
-Needs the Mac. The Bluetooth change must give the OLED the same result as before.
-
-```
-git worktree add ../before a88406efa79a3ce25f1e0d193d513ffdc3128fd0   # before the change
-# in ../before:
-bazel run //tools/emu:check -- --kind=ios17 --board=oled --until points --sd none --bazel-flag=--//kernel:early_trace=true
-# in this tree, same flags:
-bazel run //tools/emu:check -- --kind=ios17 --board=oled --until points --sd none --bazel-flag=--//kernel:early_trace=true --compare <before run>/points.json
-```
-
-Pass: `--compare` shows no process started by only one run, no `CONDITIONS DIFFER`, and bluetoothd, audiomxd and the BlueTool stand-in start as before. With a card, the same pair with `--until gui`. A Bluetooth-off log line must not appear on the OLED. On a release kernel a `printf` may be stripped, so check the existing line `audiomxd stays disabled` in the known-good `kernel.log` first: if that line is absent there, the new line cannot be expected either.
+Out of scope. No regression pair is run.
 
 ## 7. Conditions for a safe device boot test
 
@@ -119,4 +111,30 @@ Nothing here opens a step. It lists what must be true before the owner opens ste
 
 Pass for that run: VM done reached, the console returns to hekate by the timed reset, case temperature under the owner's limit. Fail or surprise: stop, record, no second run. A lock screen on the device is step 9, with its own approval.
 
-Host work that stays open and safe: the display survival question can be narrowed on the emulator by counting presenter transfers; the WDT disarm test on the existing model; a host parser for the TKE state step's output once that step exists.
+Host work that stays open and safe (the first item is now done, section 8): the display survival question can be narrowed on the emulator by counting presenter transfers; the WDT disarm test on the existing model; a host parser for the TKE state step's output once that step exists.
+
+## 8. Host code written for the device work, and what it does not do
+
+`kits/SwitchFan/SwitchFan.h` (pure functions, no register access, 9 host tests, 9 mutants killed by hand with the shim):
+
+- `switch_fan_pwm_word`: hekate's inverted `PWM_CSR_1` word. Duty 51 gives `0x80B90000` as `ERISTA_T3_FAN_DESIGN.md` W2 says, duty 0 hekate's off word `0x81000000`, duty over 236 is capped.
+- `switch_fan_curve`: Nyx's table (52, 47, 42 and 39 C) with its hold at 40 and 41 C. A held duty that is not a step of the table falls to off.
+- `switch_fan_rpm`: hekate's tachometer figure over a window; a floor, because a polled count loses edges.
+- `switch_tmp451_decode`: the 12 bit value in 62.5 mC steps. No reading while a conversion is in flight, when the remote diode is open, or in the extended range.
+- `switch_fan_decide`: a missing or stale reading never lowers the fan (answer: top step), a reading at the owner's limit asks for the stop path, and the limit is a parameter with no default.
+
+Not done: no driver or loader step uses it yet, and no register is touched. Using it needs a T3 step (new allowlist entries, the 5 V rail), which is a device operation and waits for the owner. The limit values are the owner's to set. `drivers/SwitchPower/SwitchThermalLimits.h` has L4T's OLED figures (92.5 C shutdown, 96 C thermtrip); they are not copied into the Erista path.
+
+## 9. Approvals to ask for, in order
+
+Nothing below is requested as done. Each is a written yes from the owner, one at a time, and a no or a surprise stops the list. Common to all: Erista HAC-001, hekate 6.5.5 started from Nyx "More configs", Auto Boot off, one run and no retry, the person at the console, `boot` 0, features 0, a card prepared by the owner (an added `switchroot/<name>/` folder and one `.ini`, nothing existing overwritten).
+
+| # | Operation | Writes | Risk | Recovery | Pass |
+| --- | --- | --- | --- | --- | --- |
+| A | **T4-A1** (`diag_t4a1`, built, audited, never run): arm timer 5 and WDT0 with no expiry action bit, read the status count across 0.5 s, stop it | six register writes in the TKE block (listed in `t4a1_regs.c`), no PMIC, no PMC | a hung read leaves the timer armed with no stop; an armed WDT0 may reset the SoC even without the action bits (not known) | POWER hold at least 12 s, then RCM with the jig and a hekate injection from the Mac; the hold was never rehearsed with an armed timer | status count falls by the expected ticks, timer stopped and read idle, return to hekate by itself, no manual hold |
+| B | T3 fan step (needs code first: allowlist entries, a loader using `SwitchFan.h`) | PWM, pinmux, GPIO A5 and CC4 (the 5 V rail shared with USB) | wrong write acts on the USB VBUS rail; fan stays on after a stop | the off sequence runs in the image; POWER hold; Nyx sets the fan itself | edges counted at duty 51, off sequence leaves hekate's own off word |
+| C | WDT0 expiry observation (needs T4-A1 passed, then a loader that arms it with the reset action and waits) | the same block, with bit 15 | the console may land outside hekate, dark or in a loop | the same, plus RCM from the off state | the landing place observed and written down, whichever it is |
+| D | First XNU run to VM done and the timed `SYSTEM_RESET` (section 7) | the kernel's own, with `boot` 1 for the Erista row only if the owner sets it | no fan, no hang recovery until B and C are done | the person's POWER hold; the stop path | returns to hekate by the timed reset, case temperature under the owner's limit |
+| E | Lock screen on the device | none beyond D | heat over a long boot | as D | the lock screen drawn |
+
+A is the next one. Whether `diag_t4a1` is the right first step, or a shorter armed time first, is the owner's call; its limits are from the T4-A1-R measurements (read latency about 3 us, clock deviation under 1 permille).

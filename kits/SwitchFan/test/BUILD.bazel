@@ -1,0 +1,15 @@
+# kits/SwitchFan on the host: the PWM word, the curve, the tachometer figure, the TMP451 words and the stop rules.
+#
+#   bazel test //kits/SwitchFan/test:all
+load("//bazel/lint:defs.bzl", "lint_files")
+load("//bazel/testing:defs.bzl", "host_test")
+
+lint_files()
+
+host_test(
+    name = "switch_fan_test",
+    srcs = [
+        "switch_fan_test.cpp",
+        "//kits/SwitchFan:SwitchFan.h",
+    ],
+)

@@ -1,0 +1,25 @@
+# The Erista's fan and heat decisions as pure functions: the TMP451 words, hekate's fan curve and PWM word, the tachometer
+# arithmetic and the stop rules. No register access; the host tests in test/ run them.
+#
+#   bazel test //kits/SwitchFan/test:all
+load("//bazel/lint:defs.bzl", "lint_files")
+load("//kernel/rules:kernel.bzl", "kernel_headers")
+
+package(default_visibility = ["//visibility:public"])
+
+lint_files()
+
+exports_files(glob(
+    ["**"],
+    exclude = ["BUILD.bazel"],
+))
+
+filegroup(
+    name = "all_files",
+    srcs = glob(
+        ["**"],
+        exclude = ["BUILD.bazel"],
+    ),
+)
+
+kernel_headers()
