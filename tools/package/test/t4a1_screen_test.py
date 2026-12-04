@@ -1,6 +1,5 @@
 """t4a1_screen.py against the screen the real T4-A1 loader logic draws on a model console (boot/diag/t4a1-expected-screen.txt)."""
 
-import re
 import shutil
 import subprocess
 import sys
@@ -83,27 +82,35 @@ class T4a1ScreenTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertNotEqual(t4a1_screen.judge(tamper(lines))[1], [], name)
 
-    def test_the_measured_fields_of_the_device_run_are_a_clean_pass(self):
-        fields = dict(
-            line.split('=') for line in (ROOT / 'boot/diag/erista-t4a1-measured-fields.txt').read_text().splitlines()
-            if line and not line.startswith('#')
-        )  # fmt: skip
-        lines = []
-        for line in self.screen():
-            if line.startswith('6 '):
-                line = (
-                    f"6 CONFIRM. STATUS {fields['status_before']} TO {fields['status_after']}. COUNT {fields['count_before']} TO "
-                    f"{fields['count_after']}. TMRUS {fields['tmrus_us']} US. CNTPCT {fields['cntpct_us']} US. READS 95999"
-                )
-            elif line.startswith('RESULT '):
-                line = re.sub(r'READS \d+', f"READS {fields['reads']}", line)
-            lines.append(line)
+    def test_the_screen_of_the_device_run_is_a_clean_pass(self):
+        lines = (ROOT / 'boot/diag/erista-t4a1-run1-screen.txt').read_text().splitlines()
         record, problems = t4a1_screen.judge(lines)
         self.assertEqual(problems, [])
-        for key, field in (('ptv_readback', 'ptv_readback'), ('config_readback', 'config_readback'), ('screen_reads', 'reads')):
-            self.assertEqual(record[key], fields[field], key)
-        worse = [x.replace(f"COUNT {fields['count_before']} TO {fields['count_after']}", 'COUNT 119 TO 119') for x in lines]
-        self.assertNotEqual(t4a1_screen.judge(worse)[1], [])
+        self.assertEqual(record['verdict'], 'CLEAN_PASS')
+        expected = {
+            'calibrate_tmrus_us': '10002', 'calibrate_cnt_us': '10002', 'ptv_readback': 'C003D090', 'config_readback': '00000785',
+            'status_before': '00000771', 'status_after': '00000751', 'count_before': '119', 'count_after': '117',
+            'interval_tmrus_us': '500007', 'stop_ptv': '00000000', 'stop_status': '00000740', 'screen_stop_code': '0000',
+            'screen_writes': '6', 'screen_reads': '69067',
+        }  # fmt: skip
+        for key, value in expected.items():
+            self.assertEqual(record[key], value, key)
+
+    def test_the_device_screen_fails_when_each_measured_fact_is_turned(self):
+        lines = (ROOT / 'boot/diag/erista-t4a1-run1-screen.txt').read_text().splitlines()
+        turned = {
+            'count flat': ('COUNT 119 TO 117', 'COUNT 119 TO 119'),
+            'expiry counted at the stop': ('STATUS 00000740', 'STATUS 00001740'),
+            'stop still active': ('STATUS 00000740', 'STATUS 00000741'),
+            'status not active': ('STATUS 00000771 TO 00000751', 'STATUS 00000770 TO 00000750'),
+            'seven writes': ('WRITES 6', 'WRITES 7'),
+            'interval short': ('TMRUS 500007 US', 'TMRUS 499999 US'),
+        }  # fmt: skip
+        for name, (old, new) in turned.items():
+            with self.subTest(name):
+                changed = [x.replace(old, new) for x in lines]
+                self.assertNotEqual(changed, lines)
+                self.assertNotEqual(t4a1_screen.judge(changed)[1], [], name)
 
     def test_the_cli_exit_codes(self):
         good = Path(self.scratch.name) / 'good.txt'

@@ -1,9 +1,8 @@
 # T4-A1 first hardware run. Erista HAC-001 (2017), BOARD ERISTA, BOOT=0, hekate, Auto Boot off, one menu entry, iOS Diag T4A1.
-# Source: the owner's text reports of 2026-12-04 12:14 and 12:22 JST. The owner ran t4a1_screen.py on the Mac from the photograph:
-# verdict=CLEAN_PASS, exit 0. The nine screen lines were not sent to the author, so they are not stored here and the full screen is not a fixture;
-# only the fields the owner reported are below, and nothing is filled in.
-# Not reported: screen rows 1, 2 and 5, the READS figure of row 6, the PTV and STATUS words of row 7, the temperature before, the time to
-# hekate's menu.
+# Source: the owner's reports of 2026-12-04 12:14, 12:22 and 12:31 JST. The nine screen lines, transcribed from the photograph by the owner, are in
+# boot/diag/erista-t4a1-run1-screen.txt; the owner's Mac judge gave CLEAN_PASS and the same judge was run on that file here (CLEAN_PASS, exit 0).
+# Not recorded: the temperature before, the time to hekate's menu.
+# Observed and not explained: the stop row reads STATUS 00000740 (bit 0 clear, no expiry count, but not zero); the model expected 00000000.
 # Not shown by this run: that a WDT reset works, that bits 12 to 15 clear prevents every reset, a POWER hold with an armed timer,
 # the registers after the PSCI reset, anything about XNU.
 result=CLEAN_PASS
@@ -20,6 +19,12 @@ screen_result=PASS
 screen_stop_code=0000
 screen_writes=6
 screen_reads=69067
+clock_calibration_tmrus_us=10002
+clock_calibration_cntpct_us=10002
+status_before_arm=00000000
+row6_reads=66601
+stop_ptv=00000000
+stop_status=00000740
 tmr5_ptv_readback=C003D090
 wdt0_config_readback=00000785
 status_before=00000771

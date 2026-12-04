@@ -81,6 +81,8 @@ def judge(lines: list[str]) -> tuple[dict[str, str], list[str]]:
         record['stop_ptv'], record['stop_status'] = m[1], m[2]
         if int(m[1], 16) or int(m[2], 16) & 1:
             problems.append('the stop did not read idle')
+        if (int(m[2], 16) >> 12) & 3:
+            problems.append('an expiry was counted by the time of the stop')
     elif '7' in rows:
         problems.append('row 7 shows no PTV and STATUS words')
     if '7' in rows and 'STOPPED AND CONFIRMED BY READ' not in rows['7']:
