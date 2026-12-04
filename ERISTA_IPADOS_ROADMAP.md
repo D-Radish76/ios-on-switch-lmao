@@ -1658,3 +1658,5 @@ C1 passed its Mac checks at `065a9c47f` (build, audit, package check, 5 Bazel te
 C2 (`//boot:diag_t4a3`) is implemented and host tested, unrun and unapproved; C2b is merged into it. T3-W has its policy functions only. `ERISTA_VM_DONE_PATH.md` is the short path to the first VM done. Not verified here: kernel builds, Mac hashes of the new targets, emulator runs, Bazel.
 
 XNU package verified on the Mac at `7dc1150ab` (`xnu_mac_all.sh`). `ERISTA_DEVICE_RUNS.md` collects what T2-L, C1 and C2 need before a run. T3-W has its hooks, waiting on C2's `reset_seen`. Not verified here: kernel builds, Bazel, emulator runs.
+
+T2-L ran clean on the Erista (candidate A, 10 of 10, code 0000) and the C2 heat budget passed (projected 31.164 C against 50 C), so candidate B is dropped. Next device step: C1, on its own approval.

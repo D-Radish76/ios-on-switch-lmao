@@ -78,3 +78,7 @@ T2's approval covered one sensor write and the divisor write. T2-L writes the on
 The parameters file holds candidate A (50000 mC, 10 passes, 1 s, 20 s, stale 3 s, drop 15000 mC, 3 bad reads), which the owner named the adoption candidate. The status is still `PLACEHOLDER`: the owner sets `OWNER_SET` and approves a run. Linux hash with candidate A: `550b2fe0…3008` (`boot/diag/erista-t2l-image-hash.txt`).
 
 After `OWNER_SET`, `tools/package/mac_all.sh` on the Mac does steps 2 to 4 in one run.
+
+## Result
+
+Candidate A ran once on 2026-12-04 and ended clean (`erista-t2l-run-record.txt`). The C2 heat budget passed, so candidate B was not run.

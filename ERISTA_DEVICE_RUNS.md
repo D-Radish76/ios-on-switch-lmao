@@ -1,5 +1,7 @@
 # Erista: the three diagnostic runs, T2-L, C1, C2
 
+Status 2026-12-04 17:48 JST: T2-L is done (clean, `erista-t2l-run-record.txt`) and the C2 heat budget passed with candidate A, so candidate B is not needed. C1 and C2 each wait for their own approval.
+
 Nothing here is approved or done. Each run needs its own written approval (operation, risk, recovery, pass condition). `boot` stays 0 and no run opens the next one. Order: T2-L, C1, C2, one run each, no retry after an abnormal result.
 
 ## What is built
@@ -45,7 +47,7 @@ The package of `97931839f` at `~/t4a1-verified-97931839f` is not touched. At the
 | Pass | `python3 tools/package/t2l_screen.py screen.txt` exits 0 on the transcribed screen |
 | Owner sets first | `T2L_PARAMS_STATUS = "OWNER_SET"` in `boot/diag/t2l_params.bzl` (candidate A is in the file), then `python3 tools/package/t2l_params.py --require-owner-set` exits 0 |
 | Conditions of the run (owner, 2026-12-04) | Nyx case temperature at most 35 C at the start; rest at least 5 minutes and until that temperature is met; one run per approval |
-| Gives C2 | the record that `wdt_wait_budget.py` needs |
+| Gives C2 | the record that `wdt_wait_budget.py` needs. Done: 26.37 mC/s, projected 31.164 C against 50 C, exit 0 |
 
 ### T2-L, from OWNER_SET to the screen record
 
@@ -91,6 +93,22 @@ My reading of "rest at least 5 minutes": the console is off for 5 minutes before
 | Pass | `python3 tools/package/t4a1_screen.py screen.txt --c1`: the count fell, the stop read back idle, the timer is stopped |
 | Mac | done; a rerun of `mac_all.sh` is enough |
 
+### C1, from the card to the screen record
+
+The same shape as T2-L; every step that writes waits for the written approval. Start conditions are the owner's: I assumed those of T2-L (console off 5 minutes, Nyx 35 C or less) and the run is once, no retry after an abnormal result.
+
+```
+bazel build --config=ios17 //boot:diag_t4a2          # already built and checked on the Mac at 065a9c47f; only if the tree changed
+PKG="$PWD/bazel-bin/boot/diag_t4a2/package"; CARD=/Volumes/"NO NAME"
+tools/package/card_run.sh ios-diag-t4a2 check "$PKG" "$CARD"                          # reads only
+tools/package/card_run.sh ios-diag-t4a2 apply "$PKG" "$CARD" --approved ios-diag-t4a2 # after the written approval
+# run once at the console, photograph every new line, transcribe to screen.txt
+python3 tools/package/t4a1_screen.py screen.txt --c1; echo "judge exit: $?"
+tools/package/card_run.sh ios-diag-t4a2 restore "$PKG" "$CARD"
+```
+
+A red line, or no new line for 30 s: hold POWER at least 12 s. With the reset bit armed and the stop failed, a reset is derived at about 120 s; the loader halts with HOLD POWER and does not reset itself.
+
 ## C2
 
 | | |
@@ -102,7 +120,7 @@ My reading of "rest at least 5 minutes": the console is off for 5 minutes before
 | Recovery | after a reset, wait a minute, then RCM and hekate; if it does not come back, do not retry, charge it on the dock; in a loop, hold POWER |
 | What the person records | the time from the last new line to the dark screen or restart, and where the console went |
 | Result | no pass line exists: a return shows `NO RESET` (stop code `0b0f`), and the person's note is the measurement |
-| Needs first | a clean T2-L record (above) accepted by `python3 tools/package/wdt_wait_budget.py --record t2l-record.txt --wait-s 55 --limit-c LIMIT --margin M --min-observation-ratio R` (limit, margin and ratio are the owner's), a clean C1, and the Mac build of `diag_t4a3` |
+| Needs first | a clean T2-L record (done, heat budget passed) accepted by `python3 tools/package/wdt_wait_budget.py --record t2l-record.txt --wait-s 55 --limit-c LIMIT --margin M --min-observation-ratio R` (limit, margin and ratio are the owner's), a clean C1, and the Mac build of `diag_t4a3` |
 
 ## C2 heat budget: what it needs and when candidate A is not enough
 

@@ -1,0 +1,18 @@
+# T2-L, one run on the Erista, candidate A, OWNER_SET at 64cfd2de9. Owner's report, 2026-12-04 17:48 JST. These are the owner's transcribed
+# numbers, not the screen record file (t2l-record.txt is the owner's).
+nyx_start_c=25
+nyx_end_c=27
+tmp451_first_c=26.625
+tmp451_last_c=26.750
+tmp451_highest_c=26.812
+passes_taken=10 of 10
+bad_reads=0
+elapsed_us=9460518
+longest_pass_us=46067
+result=T2L COMPLETE CODE 0000
+hekate_return=automatic
+sd_card_restore=8 of 8 existing inis OK; lines of the old card that changed or went missing: 0
+# wdt_wait_budget.py --wait-s 55 --limit-c 50 --margin 3 --min-observation-ratio 0.1
+rate_mc_per_s=26.37
+projected_c=31.164
+heat_budget_exit=0
