@@ -6,6 +6,10 @@
  * read. Pure functions with no register access; no image links them yet. Whether a WDT0 reset happens, and where the console
  * lands, is what C2 measures, so the one fact it feeds in is `reset_seen`. */
 
+/* Stop codes of T3 with the watchdog hooks (SWITCH_DIAG_T3W), beside T3's own 0xa01 to 0xa0b. */
+#define SWITCH_T3_WDT_ARM  0xa0c /* the timer could not be armed, so the rail was not switched on */
+#define SWITCH_T3_WDT_STOP 0xa0d /* the rail is off and the timer could not be stopped */
+
 /* With the reset bit set the console resets at the fourth expiry: period * 4 * 0.25 s, which is the period in seconds. That is
  * derived from T4-A1's one measured rate, not observed (C2 measures it). */
 #define SWITCH_T3W_PERIOD_MAX      255u

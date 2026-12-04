@@ -168,6 +168,11 @@ struct switch_t3_io {
     int (*rail_expired)(void *context);  /* nonzero once the rail has been on for SWITCH_T3_RAIL_LIMIT_MS; nonzero if no clock */
     void (*window_begin)(void *context, unsigned milliseconds);
     int (*window_over)(void *context);   /* nonzero once the window's time has passed; nonzero if no clock */
+#ifdef SWITCH_DIAG_T3W
+    int (*wdt_arm)(void *context);       /* nonzero once the timer is armed and read back; called once, before the rail is switched on */
+    int (*wdt_stop)(void *context);      /* nonzero once the timer is confirmed stopped; called only after the rail is read off */
+    int reset_seen;                      /* C2 saw a WDT0 reset: the only fact that lets an unconfirmed rail leave the timer armed */
+#endif
 };
 
 struct switch_t3_result {
@@ -183,6 +188,10 @@ struct switch_t3_result {
     unsigned rail;           /* switch_t3_rail: set to off only by a rail off readback of zero */
     struct switch_t3_window window[T3_WINDOW_COUNT];
     unsigned verdict;
+#ifdef SWITCH_DIAG_T3W
+    unsigned wdt_armed;   /* the arm call was made and succeeded */
+    unsigned wdt_action;  /* switch_t3w_action taken after the rail check; 0 until then */
+#endif
 };
 
 uint32_t switch_t3_address(unsigned reg);

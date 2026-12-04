@@ -548,3 +548,7 @@ git diff boot/diag/erista-first-run.log > ~/erista-first-run.log.diff   # kept o
 Report the diff and the times. If the rows differ, the committed record stays as it is until the owner decides; if only whitespace, say so. `build/` is not deleted without a look at what is in it.
 
 Seed management, left: the 13 tests together on the fixed commit, the card copy (on hold), the written decision on the seed (row 6), and the two `git status` entries above. The verification seed is not used for a boot.
+
+## 9. Mac result for `7dc1150ab` (owner, 2026-12-04 15:01 JST)
+
+`tools/package/xnu_mac_all.sh` passed: the trace kernel and its check, the unseeded first XNU package, the loader margin, the two builds that must fail (no trace, release) were refused, the board gate showed `flag off: no BoardHeader action`, and 16 of 16 Bazel tests passed. No run was made and `boot` stays 0.

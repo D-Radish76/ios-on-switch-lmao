@@ -450,6 +450,32 @@ host_test(
     deps = [":t2l"],
 )
 
+# T3 with the T3-W watchdog hooks compiled in: t3_test.cpp again (it is included, so it is a header here) plus the ordering tests.
+host_library(
+    name = "t3w_image",
+    srcs = [
+        "//boot:diag/loader/report.c",
+        "//boot:diag/loader/report.h",
+        "//boot:diag/loader/t3.c",
+        "//boot:diag/loader/t3.h",
+        "//boot:diag/loader/t3_regs.c",
+        "//boot:diag/loader/t3_report.c",
+        "//boot:diag/loader/t3_report.h",
+        "//boot:diag/loader/t3_tach.c",
+        "//boot:diag/loader/t3w.c",
+        "//boot:diag/loader/t3w.h",
+    ],
+    hdrs = ["t3_test.cpp"],
+    copts = ["-O1"],
+    defines = ["SWITCH_DIAG_T3W=1"],
+)
+
+host_test(
+    name = "t3w_run_test",
+    srcs = ["t3w_run_test.cpp"],
+    deps = [":t3w_image"],
+)
+
 # T3-W's watchdog plan: pure functions, not linked into an image yet.
 host_library(
     name = "t3w",

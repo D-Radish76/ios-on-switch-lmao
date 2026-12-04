@@ -10,6 +10,9 @@
 extern "C" {
 #include "../t3.h"
 #include "../t3_report.h"
+#ifdef SWITCH_DIAG_T3W
+#include "../t3w.h"
+#endif
 }
 
 namespace {
@@ -143,9 +146,33 @@ struct Fake {
         return f->no_clock || f->now - f->window_start >= f->window_ticks;
     }
 
+#ifdef SWITCH_DIAG_T3W
+    bool arm_ok = true, stop_ok = true, reset_seen = false;
+    int arms = 0, stops = 0;
+    size_t arm_at = 0, stop_at = 0;
+    static int wdt_arm(void *c)
+    {
+        Fake *f = static_cast<Fake *>(c);
+        ++f->arms;
+        f->arm_at = f->events.size();
+        return f->arm_ok;
+    }
+    static int wdt_stop(void *c)
+    {
+        Fake *f = static_cast<Fake *>(c);
+        ++f->stops;
+        f->stop_at = f->events.size();
+        return f->stop_ok;
+    }
+#endif
+
     switch_t3_result run()
     {
+        #ifdef SWITCH_DIAG_T3W
+        switch_t3_io io{this, read, write, show, read_expired, rail_mark, rail_expired, window_begin, window_over, wdt_arm, wdt_stop, reset_seen};
+#else
         switch_t3_io io{this, read, write, show, read_expired, rail_mark, rail_expired, window_begin, window_over};
+#endif
         switch_t3_result result;
         switch_t3_run(&io, &result);
         return result;
@@ -496,7 +523,11 @@ TEST(T3, WindowsWithoutASampleCountAreNoVerdict)
     fake.no_clock = true;
     fake.rail_limit = ~0ull;
     switch_t3_io io{&fake, Fake::read, Fake::write, Fake::show, Fake::read_expired, Fake::rail_mark,
-                    [](void *) { return 0; }, Fake::window_begin, [](void *) { return 1; }};
+                    [](void *) { return 0; }, Fake::window_begin, [](void *) { return 1; }
+#ifdef SWITCH_DIAG_T3W
+                    , [](void *) { return 1; }, [](void *) { return 1; }, 0
+#endif
+                    };
     switch_t3_result result;
     switch_t3_run(&io, &result);
     EXPECT_EQ(T3_VERDICT_FEW_SAMPLES, result.verdict);
@@ -758,3 +789,66 @@ TEST(T3, ThreeEndingsAreToldApart)
     reads.run();
     EXPECT_NE(std::string::npos, text_of(SWITCH_T3_STEP_DONE(T3_PHASE_STATE), reads.drawn[SWITCH_T3_STEP_DONE(T3_PHASE_STATE)]).find("RAIL NOT CHECKED"));
 }
+
+#ifdef SWITCH_DIAG_T3W
+// T3-W: the timer is armed once before the rail goes on, and stopped only after the rail is read off.
+TEST(T3w, ThePassingRunArmsBeforeTheRailAndStopsAfterTheOffSequence)
+{
+    Fake fake;
+    const switch_t3_result result = fake.run();
+    EXPECT_EQ(result.stop, 0);
+    EXPECT_EQ(fake.arms, 1);
+    EXPECT_EQ(fake.stops, 1);
+    EXPECT_LT(fake.arm_at, fake.first(write_event(T3_W_RAIL_ON)));
+    EXPECT_GT(fake.stop_at, fake.first(write_event(T3_O_RAIL_OFF)));
+}
+
+TEST(T3w, ATimerThatCannotBeArmedSwitchesNothingOn)
+{
+    Fake fake;
+    fake.arm_ok = false;
+    const switch_t3_result result = fake.run();
+    EXPECT_EQ(result.stop, SWITCH_T3_WDT_ARM);
+    EXPECT_TRUE(fake.writes().empty());
+    EXPECT_EQ(fake.stops, 0);
+}
+
+TEST(T3w, AStateThatDiffersNeverArmsTheTimer)
+{
+    Fake fake;
+    fake.reg[T3_GPIO_A_OE] = 0;
+    const switch_t3_result result = fake.run();
+    EXPECT_EQ(result.stop, SWITCH_T3_STATE);
+    EXPECT_EQ(fake.arms, 0);
+}
+
+TEST(T3w, ARailThatIsNotReadOffNeverStopsTheTimer)
+{
+    for (bool seen : {false, true}) {
+        Fake fake;
+        fake.reset_seen = seen;
+        fake.rail_off_ignored = 100;
+        const switch_t3_result result = fake.run();
+        EXPECT_EQ(fake.stops, 0) << seen;
+        EXPECT_EQ(result.stop, SWITCH_T3_RAIL_NOT_OFF) << seen;
+        EXPECT_EQ(result.wdt_action, 1u + (seen ? T3W_LEAVE_ARMED : T3W_HOLD_POWER)) << seen;
+    }
+}
+
+TEST(T3w, ATimerThatDoesNotStopAfterTheRailIsOffIsAStop)
+{
+    Fake fake;
+    fake.stop_ok = false;
+    const switch_t3_result result = fake.run();
+    EXPECT_EQ(result.stop, SWITCH_T3_WDT_STOP);
+}
+
+TEST(T3w, ARailTimeLimitStillRunsTheOffSequenceAndThenStopsTheTimer)
+{
+    Fake fake;
+    fake.rail_limit = 1;
+    const switch_t3_result result = fake.run();
+    EXPECT_EQ(result.stop, SWITCH_T3_RAIL_TIME);
+    EXPECT_EQ(fake.stops, 1);
+}
+#endif

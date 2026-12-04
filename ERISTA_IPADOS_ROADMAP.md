@@ -1656,3 +1656,5 @@ C1 package, T2-L preparation and the C2 heat rule (owner request 2026-12-04 13:2
 C1 passed its Mac checks at `065a9c47f` (build, audit, package check, 5 Bazel tests; hashes in `boot/diag/erista-t4a2-package-hashes-mac.txt`). T2-L holds candidate A with status PLACEHOLDER and waits for `OWNER_SET` and a written run approval. Next on the host: C2 (WDT expiry wait) and the D-phase list. Not verified here: kernel builds, Mac hashes of the new targets, emulator runs, Bazel.
 
 C2 (`//boot:diag_t4a3`) is implemented and host tested, unrun and unapproved; C2b is merged into it. T3-W has its policy functions only. `ERISTA_VM_DONE_PATH.md` is the short path to the first VM done. Not verified here: kernel builds, Mac hashes of the new targets, emulator runs, Bazel.
+
+XNU package verified on the Mac at `7dc1150ab` (`xnu_mac_all.sh`). `ERISTA_DEVICE_RUNS.md` collects what T2-L, C1 and C2 need before a run. T3-W has its hooks, waiting on C2's `reset_seen`. Not verified here: kernel builds, Bazel, emulator runs.

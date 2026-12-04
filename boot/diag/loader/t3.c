@@ -1,4 +1,7 @@
 #include "t3.h"
+#ifdef SWITCH_DIAG_T3W
+#include "t3w.h"
+#endif
 
 static void stop(struct switch_t3_result *result, int code)
 {
@@ -134,6 +137,16 @@ static void idle_and_rail(const struct switch_t3_io *io, struct switch_t3_result
         done(io, result, T3_PHASE_IDLE);
     }
     if (begin(io, result, T3_PHASE_RAIL)) {
+#ifdef SWITCH_DIAG_T3W
+        if (!io->wdt_arm || !io->wdt_arm(io->context))
+            stop(result, SWITCH_T3_WDT_ARM);
+        else
+            result->wdt_armed = 1;
+        if (result->stop) {
+            done(io, result, T3_PHASE_RAIL);
+            return;
+        }
+#endif
         if (write_checked(io, result, T3_W_RAIL_ON) && rail_ok(io, result))
             switch_t3_count_window(io, result, T3_WINDOW_RAIL, SWITCH_T3_WINDOW_MS);
         done(io, result, T3_PHASE_RAIL);
@@ -151,6 +164,18 @@ static void spin(const struct switch_t3_io *io, struct switch_t3_result *result)
     }
     done(io, result, T3_PHASE_SPIN);
 }
+
+#ifdef SWITCH_DIAG_T3W
+/* After the off sequence: only a rail read off lets the timer be stopped. */
+static void settle_timer(const struct switch_t3_io *io, struct switch_t3_result *result)
+{
+    if (!result->wdt_armed)
+        return;
+    result->wdt_action = 1 + switch_t3w_after_rail(!SWITCH_T3_RAIL_LIVE(result->rail), io->reset_seen);
+    if (result->wdt_action == 1 + T3W_STOP_TIMER && (!io->wdt_stop || !io->wdt_stop(io->context)))
+        result->stop = SWITCH_T3_WDT_STOP;
+}
+#endif
 
 static void finish(const struct switch_t3_io *io, struct switch_t3_result *result)
 {
@@ -181,6 +206,9 @@ void switch_t3_run(const struct switch_t3_io *io, struct switch_t3_result *resul
     }
     if (result->issued) {
         off_sequence(io, result);
+#ifdef SWITCH_DIAG_T3W
+        settle_timer(io, result);
+#endif
         shown(io, result, SWITCH_T3_STEP_DONE(T3_PHASE_OFF));
         if (!result->stop && begin(io, result, T3_PHASE_STOPPED)) {
             switch_t3_count_window(io, result, T3_WINDOW_STOPPED, SWITCH_T3_WINDOW_MS);
