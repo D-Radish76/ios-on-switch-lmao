@@ -1,6 +1,6 @@
 # Erista: the three diagnostic runs, T2-L, C1, C2
 
-Nothing here is approved. Each run needs its own written approval (operation, risk, recovery, pass condition). `boot` stays 0 and no run opens the next one. Order: T2-L, C1, C2, one run each, no retry after an abnormal result.
+Nothing here is approved or done. Each run needs its own written approval (operation, risk, recovery, pass condition). `boot` stays 0 and no run opens the next one. Order: T2-L, C1, C2, one run each, no retry after an abnormal result.
 
 ## What is built
 
@@ -8,13 +8,31 @@ Nothing here is approved. Each run needs its own written approval (operation, ri
 | --- | --- | --- | --- |
 | T2-L | `//boot:diag_t2l`, `ios-diag-t2l`, `iOS Diag T2L`, `iDiagT2L` | `erista-t2l-mac-hashes.txt` (candidate A, placeholder status) | Mac build, audit and package check passed. The status flag is not part of the image, so setting `OWNER_SET` leaves the hashes as they are |
 | C1 | `//boot:diag_t4a2`, `ios-diag-t4a2`, `iOS Diag T4A2`, `iDiagA2` | `erista-t4a2-package-hashes-mac.txt` | Mac build, audit, package check and tests passed |
-| C2 | `//boot:diag_t4a3`, `ios-diag-t4a3`, `iOS Diag T4A3`, `iDiagA3` | none yet (Linux `6473e00b…ee31`) | the Mac has not built it: `tools/package/mac_all.sh` does |
+| C2 | `//boot:diag_t4a3`, `ios-diag-t4a3`, `iOS Diag T4A3`, `iDiagA3` | the Mac has not sent the package hashes (Linux flat `6473e00b…ee31`) | Mac at `b7ffa0677`: Bazel binary audit PASS, `derived_check` exit 0 with all five images passing and C2's register accesses equal to T4-A1's, 117 of 117 tests |
 
-## Card procedure, the same for all three
+## Card steps, one script for T2-L and C1
 
-The T4-A1 procedure (`ERISTA_T4A1_RUN.md`, card section) with `t4a1` replaced by the run's entry name: photograph and list the card, move the other diagnostic inis to `_ini_stash`, copy the four package files, run once, restore the inis, compare with the first list. The package of `97931839f` at `~/t4a1-verified-97931839f` is not touched. Before copying, compare the package files with the hashes above. Write the temperature at the start (Nyx) and the time of day, and photograph the screen at every new line.
+`tools/package/card_run.sh ENTRY ACTION PKG CARD`, entries `ios-diag-t2l` and `ios-diag-t4a2`. It is the T4-A1 card procedure as a script, tested on a scratch card (`card_run_test`). PKG is `bazel-bin/boot/diag_t2l/package` or `bazel-bin/boot/diag_t4a2/package`, CARD the mounted card (`/Volumes/"NO NAME"`).
 
-Recovery for every run: no new line for 30 s, a red line, or a dark warm console: hold POWER at least 12 s, wait a minute, enter RCM and load hekate. Whether a POWER hold ends an armed timer was never rehearsed.
+```
+tools/package/card_run.sh ios-diag-t2l check PKG CARD        # reads only: package against the hash record, card listed, collision check, dry run
+tools/package/card_run.sh ios-diag-t2l apply PKG CARD --approved ios-diag-t2l    # only after the written approval
+tools/package/card_run.sh ios-diag-t2l restore PKG CARD      # after the run: inis back, _ini_stash removed
+```
+
+`check` refuses a package whose four files differ from `erista-t2l-package-hashes.txt` (C1: `erista-t4a2-package-hashes.txt` plus `-mac.txt`), a card that already holds the entry and a card that does not look like the hekate card. `apply` refuses without the exact `--approved ENTRY`, moves every `ios-diag-*.ini` to `_ini_stash`, copies the four files without overwriting, and verifies them against the record. `restore` moves the inis back and prints how many lines of the old card changed or went missing (must be 0). Nothing is deleted except the emptied `_ini_stash`. The T2-L record's first three lines were built on Linux, so a mismatch in `check` means the record is wrong; nothing has been written by then. `card_run.sh` was not run against a real card.
+
+The package of `97931839f` at `~/t4a1-verified-97931839f` is not touched. At the console: write the Nyx temperature and the time, photograph every new line. Recovery for every run: no new line for 30 s, a red line, or a dark warm console: hold POWER at least 12 s, wait a minute, enter RCM, load hekate. Whether a POWER hold ends an armed timer was never rehearsed.
+
+## Screen judges
+
+| Run | Command | Exit 0 means |
+| --- | --- | --- |
+| T2-L | `python3 tools/package/t2l_screen.py screen.txt > t2l-record.txt` | every line present, limits and plan as built, every pass a reading, code `0000`, readings on the sensor grid and under 50 C, times consistent. The record feeds the C2 heat budget |
+| C1 | `python3 tools/package/t4a1_screen.py screen.txt --c1` | the count fell, the stop read back idle, the timer stopped |
+| C2 | none | a return shows `NO RESET` (`0b0f`); the person's time note is the measurement |
+
+`screen.txt` is the owner's transcription of the photographs. Both judges refuse the other run's screen.
 
 ## T2-L
 
@@ -25,7 +43,8 @@ Recovery for every run: no new line for 30 s, a red line, or a dark warm console
 | Risk | the I2C divisor write of T2 (`00FF0001`, not restored; hekate worked afterwards); the same prelude |
 | Stops itself at | a reading of 50 C or more (`0C01`), 3 bad reads in a row (`0C01`), no reading (`0C02`), 20 s (`0C03`), any T2 bus code |
 | Pass | `python3 tools/package/t2l_screen.py screen.txt` exits 0 on the transcribed screen |
-| Owner sets first | `T2L_PARAMS_STATUS = "OWNER_SET"` in `boot/diag/t2l_params.bzl` (candidate A is in the file), the start temperature limit and the rest time, then `python3 tools/package/t2l_params.py --require-owner-set` |
+| Owner sets first | `T2L_PARAMS_STATUS = "OWNER_SET"` in `boot/diag/t2l_params.bzl` (candidate A is in the file), then `python3 tools/package/t2l_params.py --require-owner-set` exits 0 |
+| Conditions of the run (owner, 2026-12-04) | Nyx case temperature at most 35 C at the start; rest at least 5 minutes and until that temperature is met; one run per approval |
 | Gives C2 | the record that `wdt_wait_budget.py` needs |
 
 ## C1
@@ -50,13 +69,29 @@ Recovery for every run: no new line for 30 s, a red line, or a dark warm console
 | Recovery | after a reset, wait a minute, then RCM and hekate; if it does not come back, do not retry, charge it on the dock; in a loop, hold POWER |
 | What the person records | the time from the last new line to the dark screen or restart, and where the console went |
 | Result | no pass line exists: a return shows `NO RESET` (stop code `0b0f`), and the person's note is the measurement |
-| Needs first | a clean T2-L record accepted by `python3 tools/package/wdt_wait_budget.py --record t2l-record.txt --wait-s 55 --limit-c LIMIT --margin M --min-observation-ratio R` (limit, margin and ratio are the owner's), a clean C1, and the Mac build of `diag_t4a3` |
+| Needs first | a clean T2-L record (above) accepted by `python3 tools/package/wdt_wait_budget.py --record t2l-record.txt --wait-s 55 --limit-c LIMIT --margin M --min-observation-ratio R` (limit, margin and ratio are the owner's), a clean C1, and the Mac build of `diag_t4a3` |
+
+## C2 heat budget: what it needs and when candidate A is not enough
+
+`wdt_wait_budget.py` projects the highest reading plus the run's rise per second, times the 55 s wait, times a margin. The owner sets three numbers: the limit, the margin and the minimum share of the wait the T2-L run must have covered. With start at most 35 C and the 55 s wait, the largest rise a 10 s run may show is:
+
+| Limit | Margin | Ratio | Largest rise over the run |
+| --- | --- | --- | --- |
+| 50 C | 3 | 0.1 | 0.79 C |
+| 50 C | 2 | 0.1 | 1.19 C |
+| 55 C | 3 | 0.1 | 1.08 C |
+
+These come from the tool's formula on a 10 s run starting at 35 C (checked with synthetic records, not measurements). A flat run projects about 36 C. The earlier session rose 1.1 C over minutes of hekate, Nyx and T2, so a 10 s rise near 0.8 C would be a heating rate far above that and is itself a finding.
+
+Candidate A is not enough only if one of these holds: the run is shorter than ratio times 55 s (ratio 0.1 needs 5.5 s, so a 10 s run passes; a ratio of 0.25 needs 13.75 s and A fails it), the rise exceeds the table, or the record is not a clean pass. The smallest addition is then candidate B (60 s, 30 passes, in `ERISTA_T2L_PREP.md`) as a second T2-L run with its own approval: no new image feature, and a ratio of 1.0. Nothing is added unless the budget refuses.
 
 ## What the owner decides, in one list
 
-1. T2-L: `OWNER_SET` (candidate A or other values), start temperature limit, rest time, written run approval.
-2. C1: written run approval.
-3. C2: the three numbers of the heat budget, the acceptance of the landing risk, written run approval.
-4. For each: who is at the console and how the way back is rehearsed.
+1. T2-L: `OWNER_SET` for candidate A, the written run approval with the start conditions above.
+2. C1: the written run approval.
+3. C2: limit, margin and ratio, the landing risk accepted in writing, the written run approval.
+4. For each: who is at the console and that the way back above is understood.
+
+Suggested wording for the two approvals the owner can give now: "Write the T2-L package (hashes in `boot/diag/erista-t2l-package-hashes.txt`) to the card with `card_run.sh` and run T2-L once on the Erista, Nyx case temperature at most 35 C, no retry after an abnormal result." and the same with `ios-diag-t4a2` and `erista-t4a2-package-hashes*.txt` for C1.
 
 T3-W waits for C2's landing result: `t3w.c` and the T3 hooks under `SWITCH_DIAG_T3W` exist, and the one fact they still need is whether a reset was seen.

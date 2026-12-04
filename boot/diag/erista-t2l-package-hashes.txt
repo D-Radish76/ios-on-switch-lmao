@@ -1,0 +1,8 @@
+# T2-L package, candidate A. The first three files do not depend on the compiler: they were built on Linux from the pinned inputs and are
+# expected to match the Mac's package. card_run.sh check compares the Mac package with this record before anything is copied; a mismatch
+# means this record is wrong, and the card is not touched. bl33.bin and loader.uboot.bin are the Mac's (owner report 2026-12-04 14:55 JST).
+088fac4beeb93139a3119c90100db92058f0f5a2840032955c35026a29599612  bootloader/ini/ios-diag-t2l.ini
+dea0ecd406cd110b8d475641900ed23223d24d32dd5cef4d8a9ea2459c34e2b4  switchroot/ios-diag-t2l/bl31.bin
+42f7a7f162894f6b252013b561efd9e32a09bd7ffa10101cf7a03b9855b80eb5  switchroot/ios-diag-t2l/bl33.bin
+f762d2a30ce57ee1a4f38a96f7e2c2bc8e347669814dedb07d615dec48da01ef  switchroot/ios-diag-t2l/script.txt
+7fda7184045aa01526b94d8ce6e45f237604b394b1a67f74c7113219f879b0f8  loader.uboot.bin

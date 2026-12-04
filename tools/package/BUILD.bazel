@@ -639,6 +639,7 @@ py_test(
 
 # //boot:snapshot copies a build to ~/Library/Application Support/switch-ios/lkg/<name> (its py_binary lives in boot/).
 exports_files([
+    "card_run.sh",
     "adt_edit.py",
     "erista_adt_seeded.py",
     "overlay.py",

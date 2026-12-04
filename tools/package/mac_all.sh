@@ -8,8 +8,9 @@ set -u
 out="${1:-$HOME/mac-all}"
 mkdir -p "$out"
 status=0
+failed=("")
 step() { printf '\n== %s\n' "$1"; }
-fail() { printf 'FAILED: %s\n' "$1"; status=1; }
+fail() { printf 'FAILED: %s\n' "$1"; status=1; failed+=("$1"); }
 
 step "bazel test (diagnostic host tests and package tests)"
 bazel test --keep_going --test_output=errors \
@@ -45,5 +46,5 @@ step "T2-L parameters"
 python3 tools/package/t2l_params.py && echo "consistent (status: $(sed -n 's/^T2L_PARAMS_STATUS = //p' boot/diag/t2l_params.bzl))"
 
 step "done"
-[ "$status" -eq 0 ] && echo "ALL PASSED" || echo "SOMETHING FAILED, see above and $out"
+if [ "$status" -eq 0 ]; then echo "ALL PASSED"; else echo "FAILED STEPS: ${failed[*]:-}"; echo "see above and $out"; fi
 exit "$status"
