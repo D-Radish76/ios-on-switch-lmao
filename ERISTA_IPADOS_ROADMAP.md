@@ -1493,7 +1493,7 @@ Tests: `switch_board_test` has a truth table, the OLED unchanged, the Erista row
 
 ### Regression after the policy change (Mac 2026-12-04 10:53 JST, reported; d52b80e66)
 
-Bazel 16 of 16. Erista emulator run with `switch-no-gpu` only: SpringBoard 11.17 s, backboardd 21.205 s, 35246 display-active swaps (best 59.9 per second), SpringBoard back from the long wait at 484.183 s, System Boot Complete 493.3 s, pixels direct, 775 colours, no restart. The pinned run reached Boot Complete at 491.8 s. The log line for the board-driven Bluetooth disable and the screenshot are still to be checked. The OLED regression and the device preparation are in `ERISTA_DEVICE_INTRO.md`.
+Bazel 16 of 16. Erista emulator run with `switch-no-gpu` only: SpringBoard 11.17 s, backboardd 21.205 s, 35246 display-active swaps (best 59.9 per second), SpringBoard back from the long wait at 484.183 s, System Boot Complete 493.3 s, pixels direct, 775 colours, no restart. The pinned run reached Boot Complete at 491.8 s. The owner looked at the new `screen.png` (2026-12-04 10:58 JST): the iOS lock screen is drawn correctly, with the clock, the date, the battery indicator and the home indicator. So the lock screen on the emulator is reproduced without `switch-no-bt`. The log line for the board-driven Bluetooth disable is still to be checked. The OLED regression is still open. The OLED regression and the device preparation are in `ERISTA_DEVICE_INTRO.md`.
 
 ### What the lock screen needs, and the gap to the device
 

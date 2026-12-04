@@ -101,3 +101,22 @@ bazel run //tools/emu:check -- --kind=ios17 --board=oled --until points --sd non
 ```
 
 Pass: `--compare` shows no process started by only one run, no `CONDITIONS DIFFER`, and bluetoothd, audiomxd and the BlueTool stand-in start as before. With a card, the same pair with `--until gui`. A Bluetooth-off log line must not appear on the OLED. On a release kernel a `printf` may be stripped, so check the existing line `audiomxd stays disabled` in the known-good `kernel.log` first: if that line is absent there, the new line cannot be expected either.
+
+## 7. Conditions for a safe device boot test
+
+Nothing here opens a step. It lists what must be true before the owner opens step 8 (the first XNU run), and which of those the repository can already show. The owner decides each line.
+
+| Condition | Why | State |
+| --- | --- | --- |
+| Kernel built at a commit whose emulator run is pinned and verified with `verify_run` | the device run must be the configuration that passed | emulator pin and the policy-change run exist; the device kernel file's own hash is recorded before use (the pinned run's external kernel is unconfirmed) |
+| `boot` 0 and features 0 in the package, checked from the built files, not from memory | the Erista row boots nothing and enables nothing | existing package tests; the owner's check of the card contents |
+| A card prepared by the owner, never one holding data the owner needs | the loader reads it; nothing here writes a card | owner |
+| The person at the console, a hand on POWER, a thermometer on the case, a stated time limit | no fan, no hang recovery, no thermal trip exist | procedure, no code |
+| The recovery path tried in advance without XNU: RCM with the jig and hekate injection from the Mac, and the POWER hold | the T4-A landing place is unknown, so the way back must be known to work first | owner; POWER hold was never tried |
+| One run, no retry, record the result before another | a surprise ends the work | procedure |
+| The stop path in the run: timed `SYSTEM_RESET` after VM done, returning to hekate | the only software stop proven from the loader | built offline, never run after XNU owns the core |
+| The T3 and T4 hold either stays or the owner writes the waiver | `ERISTA_FIRST_XNU_BLOCKERS.md` row 7 | owner |
+
+Pass for that run: VM done reached, the console returns to hekate by the timed reset, case temperature under the owner's limit. Fail or surprise: stop, record, no second run. A lock screen on the device is step 9, with its own approval.
+
+Host work that stays open and safe: the display survival question can be narrowed on the emulator by counting presenter transfers; the WDT disarm test on the existing model; a host parser for the TKE state step's output once that step exists.
