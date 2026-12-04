@@ -1,0 +1,103 @@
+# Erista: from the emulator lock screen to a first device run
+
+Written 2026-12-04 from the existing documents and the Mac's reports. Planning only. Nothing here approves a run, a card write, a PMIC or watchdog operation or a feature bit. `boot` stays 0, the feature mask stays 0, T3 and T4 are not waived.
+
+Marks: **measured** (a run on this console or the emulator), **read** (found in a source, not run), **design** (written, not built), **unknown**.
+
+## 1. What the emulator showed, and what it did not
+
+Measured on the emulator, `--board=erista`, Mac, commit `d52b80e66`, bootargs `switch-no-gpu` only: SpringBoard at 11.17 s, backboardd 21.205 s, 35246 display-active swaps (best 59.9 per second), SpringBoard resumed at 484.183 s, System Boot Complete at 493.3 s, pixels direct, 775 colours in the GUI candidate frame, no restart. The pinned run with `switch-no-bt` had 491.8 s. Bazel passed 16 of 16. The log line that says Bluetooth was disabled by the board, and the screenshot, are still to be checked.
+
+That is the unknown board path: the emulator's Erista kernel does not resolve to the Erista row. The Erista row has `boot` 0 and no features.
+
+| Area | Emulator | Device | Gap |
+| --- | --- | --- | --- |
+| Board identity | unknown board (loader word, registers and tree disagree) | Erista row if HIDREV major 1, ODM4 and the compatible list agree | **unknown** whether the real console resolves to the row; the registers were read on hardware (`ERISTA_T1R_RESULT.md`), the kernel's resolution was not |
+| `boot` | the emulator refuses `boot` 1 | 0 | the Erista row boots nothing until the owner sets 1 |
+| Clock | instruction-counted | real; A57 clock and voltage at handoff **unknown** (`ERISTA_FIRST_XNU_REMAINING.md` C1) | timeouts and the 491 s Boot Complete will differ |
+| Display | a framebuffer the emulator scans out | hekate's scanout of the Erista panel; the kernel has no Erista panel driver (**read**) | biggest gap for a lock screen |
+| SD | emulated SDMMC | SDMMC1 read by U-Boot only (D1-min); XNU's own driver and the SD interrupt are **unproven** on the console | |
+| Watchdog | WDT4 model | none armed, none proven | section 3 |
+| Thermal and fan | none | TMP451 one-shot **measured** (T2); fan and thermal trip not built | section 4 |
+| Bluetooth, GPU | off (policy, `switch-no-gpu`) | off (no WIRELESS, no GPU feature) | the same on both |
+| Input | OLED touch model only; the Erista guest has no TOUCH feature | Erista touch driver **unknown** | lock screen needs none, unlock does |
+
+## 2. What the lock screen strictly needs on the device
+
+Derived from the emulator run (SpringBoard shows the lock screen with GPU, Bluetooth and touch off) and the feature list. Not yet confirmed on any device.
+
+| Need | Why | State |
+| --- | --- | --- |
+| Boot chain to XNU, VM up, the root volume from SD | launchd and SpringBoard run from it | loader and sector read **measured**; XNU's SD driver on the device **unproven** |
+| A display that shows pixels | the lock screen is the only output | **read**: the kernel uses hekate's scanout; survival through XNU's early init **unknown** |
+| A timebase and timers | scheduling | XNU's timer on real hardware **unproven** |
+| Power and heat that survive a long boot | the emulator needed about 490 guest seconds | no thermal control, no hang recovery |
+| Not needed: touch, GPU, Bluetooth, audio, wireless, charger | the emulator lock screen appeared without them | the battery indicator on the emulator comes from somewhere that was not traced; **unknown** whether it needs CHARGER |
+
+The minimal feature set is therefore the empty one plus a working display and SD. Display, read from the tree (not run): `NativeGOPPresenter.cpp` copies pixels to the scanout that firmware already set up, so the kernel does not program the Erista's panel; hekate's display init does, before the handoff. The only panel code, `TegraPanel.cpp` in `SwitchBrightness`, is the OLED's Samsung AMS699VC01 DCS commands. So a lock screen on the Erista would rest on hekate's scanout staying alive, with no brightness control (the backlight on the Erista LCD is a different part). Whether the scanout survives XNU's early clock and reset handling is **unknown**. `ls drivers` also lists no thermal, fan or PWM driver, and only `NativeSwitchWatchdog` for watchdogs.
+
+## 3. Hang recovery and the watchdog
+
+What `ERISTA_T4A_RESET_PATH.md` settles: PSCI `SYSTEM_RESET` returns to hekate (**measured**, seven runs). A WDT0 expiry does not go through BL31, prepares no reboot to hekate, and where the console lands is **unknown**: it may cold boot, enter RCM, stay dark or loop. POWER hold recovery is cited from Nintendo and was never tried. T4-R read the TKE block (all zero) and returned.
+
+Open items, in the order they block:
+
+1. Which timer resets the system from an A57 and what `PMC2CAR` resets (TRM, not in the repository).
+2. Whether the TKE configuration survives its own reset and where the console lands. Only an armed run answers it, and that is forbidden now.
+3. Whether the MAX77620 watchdog (I2C5, 0x3C) is a usable alternative. No PMIC register has been read on the console.
+4. The kernel side: a disarm before `SYSTEM_RESET` and before any panic with a reboot delay, because the panic path's `disarm_watchdog` writes the same registers.
+
+Concrete design, nothing built:
+
+- Keep the existing stop path (the person at the console with POWER, plus the timed `SYSTEM_RESET` after VM done) as the only protection until an expiry has been observed to land in a known place.
+- Step A (read only, host-testable): a loader step that prints the TKE watchdog state of WDT0 and WDT4 with the repository's idle, dormant and busy classification (`kernel/switch/diag/heartbeat.h`). It writes nothing. It is an MMIO read and needs the owner's approval and an allowlist entry, so it is not built here.
+- Step B (the first write, owner gate): arm WDT0 on timer 5 with a short period in a loader that never starts XNU, then observe where the console lands. This is the "armed watchdog" run that T4-A2 describes. It changes what hardware does, so it waits for the owner.
+- Step C: only after B, arm it in the XNU run, with the disarm path tested on the emulator's WDT4 model first (the model exists; the host harness is `tools/emu/wdtmodel`).
+
+## 4. Temperature, fan and overheat protection
+
+Facts, from `ERISTA_THERMAL.md` and `ERISTA_THERMAL_DESIGN.md`: hekate protects the console only with its Nyx loop (read the TMP451, set the fan from a table) and never arms a hardware thermal reset. Nyx stops the fan and the 5 V rail before it hands over, so XNU starts with the fan off. The TMP451 answered at I2C1 0x4C with ID 0x55 (T1 v3) and one-shot conversions changed both temperatures (T2). One run showed 29 to 35 C before and after short diagnostics; nothing was measured during a long XNU run.
+
+What a first run needs, smallest first:
+
+| Item | Kind | State |
+| --- | --- | --- |
+| External temperature check by the owner (a thermometer on the case, Nyx before and after) | procedure | usable now, no code |
+| A read-only TMP451 poll during the run, shown on screen | loader or kernel code, I2C1 reads | the T2 sequence exists; a poll during XNU does not. The kernel's I2C controller use is not proven on the device |
+| Fan on at a fixed low duty | T3: pinmux, GPIO A5 and CC4, PWM_CSR_1; the 5 V rail is shared with USB | design, never run; a wrong write acts on a shared rail |
+| SOC_THERM thermtrip | needs sensor clocks, fuse calibration and a PMC command that the packaged DTB does not give | not minimal; a trip cannot be tested by heating the console |
+| `SWITCH_FEATURE_THERMAL` (fan, CPU operating point) | kernel feature | stays off; a feature bit is not forced |
+
+Honest reading: without T3, a long boot has no fan and no automatic protection. The emulator needed about 490 guest seconds to reach Boot Complete. How many real seconds that is on the device is unknown, so the heat is unknown too.
+
+## 5. Safe order and pass conditions
+
+Each step has its own pass condition and its own owner approval. Steps 1 to 3 run on the Mac and the emulator only.
+
+| # | Step | Pass condition | Gate |
+| --- | --- | --- | --- |
+| 1 | OLED regression of the Bluetooth change (section 6) | OLED run before and after the change behaves the same | emulator |
+| 2 | Pin the new Erista run and compare with the first pin | `verify_run` on the new run, and the same Boot Complete and no-restart verdicts | emulator |
+| 3 | Display path survey (done in section 2 as a first reading): confirm on the emulator that the Erista run draws only through the firmware scanout | the GOP presenter counters in the run's log, no panel code in the path | emulator |
+| 4 | Read-only TKE state step (Step A above) | the printed idle state, return to hekate | owner approval, device run |
+| 5 | Read-only TMP451 poll over a long dwell, no XNU | temperatures logged for the full dwell with an external reading | owner approval, device run |
+| 6 | T3 fan step | fan edges counted, off sequence returns to the hekate state | owner approval, device run |
+| 7 | Step B, the armed watchdog in a loader | the landing place observed and written down | owner approval, device run |
+| 8 | The first XNU run on features 0, `boot` 0 on a card the owner prepares, person at the console with POWER | VM done, stop, return to hekate | owner: run condition |
+| 9 | Boot to the lock screen with a short time limit and the temperature watched | lock screen seen, case temperature under the owner's limit, clean stop | owner |
+
+Steps 4 to 9 stay frozen until the owner opens them. Nothing in this table is a waiver of T3 or T4.
+
+## 6. OLED regression procedure
+
+Needs the Mac. The Bluetooth change must give the OLED the same result as before.
+
+```
+git worktree add ../before a88406efa79a3ce25f1e0d193d513ffdc3128fd0   # before the change
+# in ../before:
+bazel run //tools/emu:check -- --kind=ios17 --board=oled --until points --sd none --bazel-flag=--//kernel:early_trace=true
+# in this tree, same flags:
+bazel run //tools/emu:check -- --kind=ios17 --board=oled --until points --sd none --bazel-flag=--//kernel:early_trace=true --compare <before run>/points.json
+```
+
+Pass: `--compare` shows no process started by only one run, no `CONDITIONS DIFFER`, and bluetoothd, audiomxd and the BlueTool stand-in start as before. With a card, the same pair with `--until gui`. A Bluetooth-off log line must not appear on the OLED. On a release kernel a `printf` may be stripped, so check the existing line `audiomxd stays disabled` in the known-good `kernel.log` first: if that line is absent there, the new line cannot be expected either.

@@ -1491,6 +1491,10 @@ Bazel on the Mac found two build file errors in the first version (14 of 16 targ
 
 Tests: `switch_board_test` has a truth table, the OLED unchanged, the Erista row, the unknown board and an unreadable board. `bluetooth_policy_source_test.py` checks that the arg is parsed in one helper in both trees, that the trees agree, and the gate. They pass on the host shim here. Whether the Erista without the arg now matches the pinned run is the Mac's emulator comparison, using `verify_run`.
 
+### Regression after the policy change (Mac 2026-12-04 10:53 JST, reported; d52b80e66)
+
+Bazel 16 of 16. Erista emulator run with `switch-no-gpu` only: SpringBoard 11.17 s, backboardd 21.205 s, 35246 display-active swaps (best 59.9 per second), SpringBoard back from the long wait at 484.183 s, System Boot Complete 493.3 s, pixels direct, 775 colours, no restart. The pinned run reached Boot Complete at 491.8 s. The log line for the board-driven Bluetooth disable and the screenshot are still to be checked. The OLED regression and the device preparation are in `ERISTA_DEVICE_INTRO.md`.
+
 ### What the lock screen needs, and the gap to the device
 
 On the emulator it needed: a display with pixels written, the GPU off, no Bluetooth stack, no touch. The device additionally has a real SD card at interrupt-driven speed, a real watchdog and no instruction-counted clock. The four Erista facts that are not settled are unchanged: hang recovery is open (`ERISTA_T4A_RESET_PATH.md`), fan control is unwritten (T3, `ERISTA_T3_FAN_DESIGN.md`), the only thermal reading is one TMP451 one-shot (`ERISTA_T2_RESULT.md`, PASS), and the stop path after XNU owns the core is unproven. Device results reusable as they are: T1-R, T1-T and T1 v3 (buses, TMP451 ID `55`), T2 (one sensor write, PSCI reset back to hekate), T3-R and T4-R (reads and return only). Nothing here approves a run. The steps in the device plan above stay in that order, and steps 4 to 6 stay with the owner.
