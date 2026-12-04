@@ -543,6 +543,25 @@ py_test(
     deps = ["//tools/package:t4a1_screen"],
 )
 
+py_test(
+    name = "diag_package_check_test",
+    srcs = ["diag_package_check_test.py"],
+    data = [
+        "//bazel/pinned:firmware/bl31.bin",
+        "//bazel/pinned:firmware/bl33.bin",
+        "//bazel/pinned:firmware/erista-sku0.dtb",
+        "//boot:all_sources",
+        "//kits/SwitchBoard:SwitchBoard.h",
+    ],
+    deps = ["//tools/package:diag_package_check"],
+)
+
+py_test(
+    name = "diag_hash_compare_test",
+    srcs = ["diag_hash_compare_test.py"],
+    deps = ["//tools/package:diag_hash_compare"],
+)
+
 # Removes each refusal of the T4-A1 logic in a copy of the sources; the host tests must fail without it.
 py_test(
     name = "diag_t4a1_mutation_test",

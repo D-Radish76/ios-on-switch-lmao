@@ -271,6 +271,21 @@ py_binary(
     imports = ["."],
 )
 
+# Rebuilds a diagnostic package from the pinned inputs and the linked loader and compares it byte for byte (ERISTA_T4A1_PREP.md).
+py_binary(
+    name = "diag_package_check",
+    srcs = ["diag_package_check.py"],
+    imports = ["."],
+    deps = [":diag_loader"],
+)
+
+# Compares two diag_images.py runs from the same compiler (ERISTA_T4A1_PREP.md).
+py_binary(
+    name = "diag_hash_compare",
+    srcs = ["diag_hash_compare.py"],
+    imports = ["."],
+)
+
 # Lists the device-window addresses a diagnostic loader forms in code, from its loader.dis (ERISTA_T1T_RUN.md).
 py_binary(
     name = "diag_mmio_audit",

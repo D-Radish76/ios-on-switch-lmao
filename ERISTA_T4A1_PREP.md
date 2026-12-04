@@ -41,7 +41,9 @@ Result: nothing in the image writes outside the six words above. The audit does 
 | `diag_mmio_audit_test` | 13 of 13 |
 | `diag_t4a1_mutation_test` | 3 of 3 (about 265 s) |
 | `diag_loader_test` | 46 of 46 |
-| `t4a1_screen_test` (new, section "The screen") | 6 of 6 |
+| `t4a1_screen_test` (new) | 6 of 6 |
+| `diag_package_check_test` (new) | 7 of 7 |
+| `diag_hash_compare_test` (new) | 7 of 7 |
 | `wdtmodel_test` with the new T4-A1 and release scenarios | 2 of 2 on the patched model |
 
 Bazel, the Mac clang hashes and any device are not part of these.
@@ -60,11 +62,76 @@ PKG=<the path bazel prints for //boot:diag_t4a1, ending in package/>
 
 The list must have four lines: `switchroot/ios-diag-t4a1/bl31.bin`, `bl33.bin`, `script.txt` and `bootloader/ini/ios-diag-t4a1.ini`. `audit` must end with `AUDIT PASSED (T4-A1)` and `diag_images` must report 14 inspections with the thirteen other hashes unchanged against the Mac build of an earlier commit (the Mac clang gives hashes that differ from the Linux file). Record the commit, `loader.uboot.bin` SHA-256 and `~/t4a1-pkg.txt` together. The Linux flat hash of `diag_t4a1` is `90627fb4...` for reference only. The commit that is run is the one whose hashes are recorded: a later commit means a new record.
 
+## Mac record of `97931839f` (owner, 2026-12-04 11:23 JST)
+
+Commit `97931839f84a416001379f04880843120f0fe04d`. Bazel 5 of 5 pass, `diag_t4a1_mutation_test` passes (213 s). `diag_images` exit 0, 14 of 14 inspections. `llvm-objcopy` was missing, so Homebrew LLVM 23.1.7 was installed and put on PATH: `diag_images` now uses that clang, not Apple's. Package path `bazel-out/darwin_arm64-fastbuild/bin/boot/diag_t4a1/package`. `inspection.txt`: `D0 loader inspection passed`. No card was written and no device was touched.
+
+| Item | SHA-256 |
+| --- | --- |
+| `diag_t4a1` flat image (`diag_images`, Homebrew clang 23.1.7) | `4c43196423d4d306e6c1367523ed2e63227717b092125ebedb3e9d5cebe2724b` |
+| `loader.uboot.bin` | `6294963c2c628b7d46463825e99c36c58b6051181bfcd17d76bfdb243220b8a4` |
+| `bootloader/ini/ios-diag-t4a1.ini` | `73a26a1d6f5835ac693882c517ba930d7a5c5a7bc160518220b31f47d2154ff2` |
+| `switchroot/ios-diag-t4a1/bl31.bin` | `dea0ecd406cd110b8d475641900ed23223d24d32dd5cef4d8a9ea2459c34e2b4` (the pinned file, the same as the known good iOS run's) |
+| `switchroot/ios-diag-t4a1/bl33.bin` | `7fca8c427ccfc430d8a63e74bfef8bc43644aa3fbb8d14029492278f811a13fb` |
+| `switchroot/ios-diag-t4a1/script.txt` | `f762d2a30ce57ee1a4f38a96f7e2c2bc8e347669814dedb07d615dec48da01ef` |
+
+The `diag_images` hash and `loader.uboot.bin` are different files: the first is the flat binary from the host clang, the second is the loader Bazel links with its own toolchain, wrapped in a legacy image header. The run uses the package, so the package hashes above are the record. The Linux flat hash (`90627fb4...`, clang 18) is not comparable with either.
+
+## Four final checks (Mac, repository root)
+
+Set once:
+
+```
+O=$PWD/bazel-out/darwin_arm64-fastbuild/bin/boot/diag_t4a1
+PKG=$O/package
+```
+
+**1. The 13 other images, with the compiler you have now.** A hash is only comparable with another from the same clang, so the baseline is built again with Homebrew clang; the earlier Apple clang records are not used.
+
+```
+git worktree add /tmp/t4a1-base 1127102f9
+(cd /tmp/t4a1-base && python3 tools/package/diag_images.py > /tmp/base_hashes.txt)
+python3 tools/package/diag_images.py > /tmp/head_hashes.txt
+python3 tools/package/diag_hash_compare.py /tmp/base_hashes.txt /tmp/head_hashes.txt --changed diag_t4a1
+git worktree remove /tmp/t4a1-base
+```
+
+Pass: `SAME` and `13 images compared`. `1127102f9` is the commit of the executed T4-A1-R record, and the only loader inputs that differ from it to this commit are `t4a1.h` and `t4a1_time.c` (checked here with `git diff --stat 1127102f9 HEAD -- boot/diag/loader boot/loader boot/handoff kits/SwitchBoard tools/package`; `SwitchBoard.h` itself is unchanged). So any difference in the other images is a compiler or tool difference to find before the run, and no difference is what the sources predict. `diag_hash_compare.py` refuses to compare when the clang lines differ.
+
+**2. T4-A1's own MMIO audit on the Mac's linked loader.** The audit reads `loader.dis`; the second command rebuilds it from `loader.elf` so the file is not taken on trust.
+
+```
+llvm-objdump -d --no-show-raw-insn $O/loader.elf > /tmp/t4a1.dis
+cmp /tmp/t4a1.dis $O/loader.dis && echo dis-same
+python3 tools/package/diag_mmio_audit.py --disassembly $O/loader.dis --uboot-image $O/loader.uboot.bin --t4a1 | tee /tmp/t4a1-mac-audit.txt
+echo $?
+```
+
+Pass: exit 0 and the last line starts `AUDIT PASSED (T4-A1): the image holds exactly the seven listed timer register addresses, each once`. Section 3 must name `switch_t4a1_write32: str w1, [x8]` as the one store and `switch_t4a1_access` as its only caller. The instruction addresses differ from `boot/diag/erista-t4a1-mmio-audit.txt` (another compiler), so compare the words and function names, not the offsets. A `cmp` that differs means the Bazel `loader.dis` came from another objdump than yours: use the file you made. Keep `/tmp/t4a1-mac-audit.txt` with the run record.
+
+**3. `loader.uboot.bin` against the package's `bl33.bin`.** `bl33.bin` is the pinned U-Boot with the script, the loader and the DTB at fixed slots (the loader at offset `0x80000`). The check rebuilds the whole package from the pinned inputs and the loader, and compares all four files byte for byte.
+
+```
+python3 tools/package/diag_package_check.py --package "$PKG" --loader $O/loader.uboot.bin
+```
+
+Pass: `IDENTICAL`, with the four package hashes above printed. Any `problem:` line names the file that differs. It writes nothing into the package.
+
+**4. The recorded hashes against the package.**
+
+```
+(cd "$PKG" && find . -type f | sort | xargs shasum -a 256) | tee ~/t4a1-pkg.txt
+```
+
+Compare the four lines with the table above; the list must have exactly four lines.
+
 ## The card
 
 Every step before the copy only reads. The copy waits for the written final approval. The owner's card must hold no root partition for XNU and no `ios.ini` for this run.
 
 ```
+O=$PWD/bazel-out/darwin_arm64-fastbuild/bin/boot/diag_t4a1
+PKG=$O/package
 CARD=/Volumes/"NO NAME"
 (cd "$CARD" && find bootloader switchroot -type f | sort | xargs shasum -a 256) > ~/t4a1-before.txt
 ls "$CARD"/bootloader/ini/ios-diag-t4a1.ini "$CARD"/switchroot/ios-diag-t4a1 2>&1     # both must not exist
