@@ -1,4 +1,7 @@
 #include "t3_report.h"
+#ifdef SWITCH_DIAG_T3W
+#include "t3w.h"
+#endif
 
 static const char *const state_text[] = {
     [T3_STATE_OK] = "OK",
@@ -110,13 +113,47 @@ static void complete_line(struct switch_t3_line *out, const struct switch_t3_res
     out->bad = r->verdict != T3_VERDICT_PASS;
 }
 
+#ifdef SWITCH_DIAG_T3W
+static void timer_line(struct switch_t3_line *out, const struct switch_t3_result *r)
+{
+    out->row = 7;
+    switch_diag_line_add(&out->text, "7 TIMER PERIOD ");
+    switch_diag_line_decimal(&out->text, SWITCH_T3W_PERIOD);
+    switch_diag_line_add(&out->text, " S. ");
+    switch (r->wdt_action - 1) {
+    case T3W_STOP_TIMER:
+        if (r->stop == SWITCH_T3_WDT_STOP) {
+            switch_diag_line_add(&out->text, "STOP FAILED. THE CONSOLE MAY RESET. HOLD POWER");
+            out->bad = 1;
+        } else {
+            switch_diag_line_add(&out->text, "STOPPED AFTER THE RAIL READ OFF");
+        }
+        break;
+    case T3W_LEAVE_ARMED: switch_diag_line_add(&out->text, "LEFT ARMED"); out->bad = 1; break;
+    default:
+        switch_diag_line_add(&out->text, "RAIL NOT READ OFF. TIMER LEFT ARMED. HOLD POWER NOW");
+        out->bad = 1;
+    }
+}
+#endif
+
 void switch_t3_screen_line(unsigned step, const struct switch_t3_result *r, struct switch_t3_line *out)
 {
     out->bad = 0;
     out->row = 0;
     switch_diag_line_start(&out->text, "");
     if (step == SWITCH_T3_STEP_START) {
-        switch_diag_line_add(&out->text, "T3 START. EL1 STATE PASS. FAN DUTY 51 ONLY");
+        switch_diag_line_add(&out->text, 
+#ifdef SWITCH_DIAG_T3W
+                              "T3W START. EL1 STATE PASS. FAN DUTY 51 ONLY. RESET TIMER ARMS BEFORE THE RAIL"
+#else
+                              "T3 START. EL1 STATE PASS. FAN DUTY 51 ONLY"
+#endif
+);
+#ifdef SWITCH_DIAG_T3W
+    } else if (step == SWITCH_T3W_STEP_TIMER) {
+        timer_line(out, r);
+#endif
     } else if (step == SWITCH_T3_STEP_COMPLETE) {
         complete_line(out, r);
     } else {

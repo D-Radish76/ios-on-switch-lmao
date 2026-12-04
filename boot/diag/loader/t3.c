@@ -210,6 +210,10 @@ void switch_t3_run(const struct switch_t3_io *io, struct switch_t3_result *resul
         settle_timer(io, result);
 #endif
         shown(io, result, SWITCH_T3_STEP_DONE(T3_PHASE_OFF));
+#ifdef SWITCH_DIAG_T3W
+        if (result->wdt_armed)
+            shown(io, result, SWITCH_T3W_STEP_TIMER);
+#endif
         if (!result->stop && begin(io, result, T3_PHASE_STOPPED)) {
             switch_t3_count_window(io, result, T3_WINDOW_STOPPED, SWITCH_T3_WINDOW_MS);
             done(io, result, T3_PHASE_STOPPED);

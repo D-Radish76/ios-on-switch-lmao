@@ -61,6 +61,8 @@ def _impl(ctx):
         args.add("--t3r")
     if ctx.attr.t3:
         args.add("--t3")
+    if ctx.attr.t3w:
+        args.add("--t3w")
     if ctx.attr.t4a1:
         args.add("--t4a1")
     if ctx.attr.t4a3:
@@ -137,6 +139,7 @@ diag_loader_package = rule(
         "t3r": attr.bool(default = False, doc = "T3-R: the link carries 21 fan state register reads and the inspection holds them to its read allowlist"),
         "t3": attr.bool(default = False, doc = "T3: the link carries 20 fan state register reads and six reviewed writes and the inspection holds them to the T3 allowlist"),
         "t4a1": attr.bool(default = False, doc = "T4-A1: the link carries five timer register reads and six reviewed writes, none with an expiry action bit, and the inspection holds them to the T4-A1 allowlist"),
+        "t3w": attr.bool(default = False, doc = "T3-W: with t3, the link also carries the reset timer sequences and the six TKE words of T3's allowlist"),
         "t4a3": attr.bool(default = False, doc = "C2: with t4a1, the inspection allows the one extra event stream setup and wfe of the parked wait"),
         "t4a1r": attr.bool(default = False, doc = "T4-A1-R: the link carries five timer register reads and no store, and the inspection holds them to the T4-A1-R read allowlist"),
         "t1v3": attr.bool(default = False, doc = "T1 v3: the link carries the divisor test and the inspection holds it to its allowlist"),

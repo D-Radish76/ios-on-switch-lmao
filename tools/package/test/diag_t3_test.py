@@ -111,8 +111,11 @@ class Sources(unittest.TestCase):
                 continue
             lines = [ln for ln in (LOADER / name).read_text().splitlines() if DEVICE_LITERAL.search(ln)]
             self.assertEqual([], lines, name)
-        found = {int(m.rstrip('uU'), 16) for m in DEVICE_LITERAL.findall((LOADER / 't3_regs.c').read_text())}
+        text = (LOADER / 't3_regs.c').read_text()
+        timer = text[text.index('#ifdef SWITCH_DIAG_T3W\nstatic const uint32_t timer_table') : text.index('uint32_t switch_t3_address')]
+        found = {int(m.rstrip('uU'), 16) for m in DEVICE_LITERAL.findall(text.replace(timer, ''))}
         self.assertEqual(set(ADDRESSES), found)
+        self.assertEqual(6, len({int(m.rstrip('uU'), 16) for m in DEVICE_LITERAL.findall(timer)}))
 
     def test_the_six_words_are_the_designed_ones(self) -> None:
         text = (LOADER / 't3.h').read_text()

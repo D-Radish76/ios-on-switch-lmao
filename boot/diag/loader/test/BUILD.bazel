@@ -464,6 +464,7 @@ host_library(
         "//boot:diag/loader/t3_tach.c",
         "//boot:diag/loader/t3w.c",
         "//boot:diag/loader/t3w.h",
+        "//boot:diag/loader/t3w_wdt.c",
     ],
     hdrs = ["t3_test.cpp"],
     copts = ["-O1"],
@@ -476,15 +477,24 @@ host_test(
     deps = [":t3w_image"],
 )
 
-# T3-W's watchdog plan: pure functions, not linked into an image yet.
+# T3-W's watchdog plan (pure functions) and the timer sequences behind T3's gate.
 host_library(
     name = "t3w",
     srcs = [
         "//boot:diag/loader/t3.h",
+        "//boot:diag/loader/t3_regs.c",
         "//boot:diag/loader/t3w.c",
         "//boot:diag/loader/t3w.h",
+        "//boot:diag/loader/t3w_wdt.c",
     ],
     copts = ["-O1"],
+    defines = ["SWITCH_DIAG_T3W=1"],
+)
+
+host_test(
+    name = "t3w_wdt_test",
+    srcs = ["t3w_wdt_test.cpp"],
+    deps = [":t3w"],
 )
 
 host_test(

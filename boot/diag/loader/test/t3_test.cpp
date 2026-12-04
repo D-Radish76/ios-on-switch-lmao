@@ -212,7 +212,7 @@ TEST(T3, OnlyTheSixReviewedWordsPassTheWriteAllowlist)
 {
     const uint32_t probes[] = {0, 1, 0x20, 0x74, 0x80000000u, 0x80a00000u, 0x80b90000u, 0x81000000u, 0xffffffffu, 0x00000101};
     unsigned allowed = 0;
-    for (unsigned reg = 0; reg < T3_REG_COUNT + 3; ++reg)
+    for (unsigned reg = 0; reg < T3_REG_COUNT; ++reg)  // T3-W's timer registers have their own test
         for (uint32_t value : probes)
             allowed += switch_t3_may_write(reg, value);
     EXPECT_EQ(6u, allowed);
@@ -252,8 +252,10 @@ TEST(T3, ReadAllowlistHoldsTwentyRegistersAtThirtyTwoBitsOnly)
         addresses.insert(switch_t3_address(reg));
     }
     EXPECT_EQ(20u, addresses.size());
+#ifndef SWITCH_DIAG_T3W
     EXPECT_FALSE(switch_t3_may_read(T3_REG_COUNT, 32));
     EXPECT_EQ(0u, switch_t3_address(T3_REG_COUNT));
+#endif
     EXPECT_FALSE(addresses.count(0x60005010u)); // no timer read
     EXPECT_FALSE(addresses.count(0x60006000u));
 }
@@ -850,5 +852,32 @@ TEST(T3w, ARailTimeLimitStillRunsTheOffSequenceAndThenStopsTheTimer)
     const switch_t3_result result = fake.run();
     EXPECT_EQ(result.stop, SWITCH_T3_RAIL_TIME);
     EXPECT_EQ(fake.stops, 1);
+}
+
+TEST(T3w, TheTimerLineSaysWhatHappenedToTheTimerAndWhatThePersonDoes)
+{
+    Fake stopped;
+    EXPECT_NE(text_of(SWITCH_T3W_STEP_TIMER, stopped.run()).find("STOPPED AFTER THE RAIL READ OFF"), std::string::npos);
+
+    Fake rail;
+    rail.rail_off_ignored = 100;
+    const switch_t3_result held = rail.run();
+    EXPECT_NE(text_of(SWITCH_T3W_STEP_TIMER, held).find("TIMER LEFT ARMED. HOLD POWER NOW"), std::string::npos);
+
+    Fake failed;
+    failed.stop_ok = false;
+    EXPECT_NE(text_of(SWITCH_T3W_STEP_TIMER, failed.run()).find("STOP FAILED"), std::string::npos);
+}
+
+TEST(T3w, TheTimerLineIsShownOnlyWhenTheTimerWasArmedAndFitsTheLine)
+{
+    Fake fake;
+    fake.run();
+    EXPECT_EQ(fake.drawn.count(SWITCH_T3W_STEP_TIMER), 1u);
+    EXPECT_LE(text_of(SWITCH_T3W_STEP_TIMER, fake.drawn[SWITCH_T3W_STEP_TIMER]).size(), (size_t)SWITCH_DIAG_LINE_MAX);
+    Fake none;
+    none.arm_ok = false;
+    none.run();
+    EXPECT_EQ(none.drawn.count(SWITCH_T3W_STEP_TIMER), 0u);
 }
 #endif

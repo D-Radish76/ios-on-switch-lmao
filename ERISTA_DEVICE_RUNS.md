@@ -1,6 +1,6 @@
 # Erista: the three diagnostic runs, T2-L, C1, C2
 
-Status 2026-12-05 00:32 JST: C2 ran once (`erista-t4a3-run-record.txt`): the timer armed and started, six WAIT lines, the screen went dark about 40 s after the last line, no automatic return, POWER held about 5 s, then RCM and hekate by hand. Consistent with a WDT0 expiry reset at the derived 40 s; the reset cause was not read and the console's state right after was not looked at. C1's judge is CLEAN_PASS (exit 0) and its card restore was 9 of 9 OK.
+Status 2026-12-05 (T3-W): built on the host, `reset_seen` stays 0, nothing approved or run; see the T3-W section at the end. Status 2026-12-05 00:32 JST: C2 ran once (`erista-t4a3-run-record.txt`): the timer armed and started, six WAIT lines, the screen went dark about 40 s after the last line, no automatic return, POWER held about 5 s, then RCM and hekate by hand. Consistent with a WDT0 expiry reset at the derived 40 s; the reset cause was not read and the console's state right after was not looked at. C1's judge is CLEAN_PASS (exit 0) and its card restore was 9 of 9 OK.
 
 Status 2026-12-04 19:37 JST: C1 returned RESULT PASS on the Erista (`erista-t4a2-run-record.txt`; the screen judge and the card restore were still being checked). The reset-enabled timer started, counted (119 to 117 in 500001 us) and stopped (PTV `00000000`, STOP `0000`). Known defect: the T4A2 screen's top and bottom text is still T4-A1's (for example NO EXPIRY ACTION BIT) while CONFIG `00008785` and the START line show the reset bit set; not fixed, no rerun for it. WDT reset itself is not shown by C1. Next is C2, on its own approval.
 
@@ -150,3 +150,18 @@ Candidate A is not enough only if one of these holds: the run is shorter than ra
 Suggested wording for the two approvals the owner can give now: "Write the T2-L package (hashes in `boot/diag/erista-t2l-package-hashes.txt`) to the card with `card_run.sh` and run T2-L once on the Erista, Nyx case temperature at most 35 C, no retry after an abnormal result." and the same with `ios-diag-t4a2` and `erista-t4a2-package-hashes*.txt` for C1.
 
 T3-W waits for C2's landing result: `t3w.c` and the T3 hooks under `SWITCH_DIAG_T3W` exist, and the one fact they still need is whether a reset was seen.
+
+## T3-W
+
+Decision on `reset_seen` (2026-12-05, from C2's one run): it stays **0**. What C2 showed: the screen went dark about 40 s after the last line, no return to hekate, POWER held about 5 s, then RCM by hand. What it did not show: a reset cause, the console's state right after, or anything about GPIO A5, which C2 never touched. `LEAVE_ARMED` would rest on "the reset also turns the rail off", and nothing measured says so. It also lands dark, so the person holds POWER either way. With `reset_seen` 0 an unconfirmed rail gives `HOLD_POWER`: no timer write, the screen says HOLD POWER NOW. The constant is `SWITCH_T3W_RESET_SEEN` in `t3w.h`; a later measurement of the rail across a reset is what would change it.
+
+| | |
+| --- | --- |
+| Target | `//boot:diag_t3w`, `ios-diag-t3w`, `iOS Diag T3W`, `iDiagW3`; replaces T3's run (T3 itself has not run) |
+| Operation | T3's state reads, then the reset timer armed (PTV `C003D090`, CONFIG `00008285`, START) before GPIO A5 goes high; duty 51 for a few seconds; off sequence; the timer is stopped (UNLOCK, DISABLE, PTV 0) only after the rail latch reads off |
+| New MMIO over T3 | six words of the TKE block (`60005060`, `60005070`, `60005100`, `60005104`, `60005108`, `6000510C`) and six allowlisted (register, value) writes; the same words and stop sequence as C1 and C2 |
+| Risk | T3's own (the fan rail and PWM are first used), plus: if the rail is not read off, or the timer does not stop, the console resets at about 40 s and lands dark; whether that reset cuts the rail is unknown |
+| Recovery | when the screen says HOLD POWER NOW, hold POWER about 5 s at once, then RCM and hekate; otherwise hekate returns by itself |
+| Pass | T3's verdict PASS, STOP `0000`, the timer line `STOPPED AFTER THE RAIL READ OFF`, hekate back by itself with no dark gap |
+| Window | arming to rail off is under 30 s (rail limit 15 s twice); the period is 40 |
+| Mac | `mac_all.sh` now builds it and checks the audit (`--t3 --t3w`) and package; the Mac's bl33 and loader hashes go into `boot/diag/erista-t3w-package-hashes.txt` before `card_run.sh ios-diag-t3w check` will pass |

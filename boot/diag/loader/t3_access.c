@@ -63,11 +63,30 @@ static int io_window_over(void *context)
     return switch_t3_spent(clocks->window, clocks->window_ms);
 }
 
+#ifdef SWITCH_DIAG_T3W
+#include "t3w.h"
+
+static int io_wdt_arm(void *context)
+{
+    const struct switch_t3w_bus bus = {context, io_read, io_write};
+    return switch_t3w_wdt_arm(&bus);
+}
+
+static int io_wdt_stop(void *context)
+{
+    const struct switch_t3w_bus bus = {context, io_read, io_write};
+    return switch_t3w_wdt_stop(&bus);
+}
+#endif
+
 void switch_t3_run_on_hardware(struct switch_t3_result *result, switch_t3_show_fn show)
 {
     struct clocks clocks = {switch_t3_counter(), 0, 0, 0, 0};
     const struct switch_t3_io io = {
         &clocks, io_read, io_write, show, io_read_expired, io_rail_mark, io_rail_expired, io_window_begin, io_window_over,
+#ifdef SWITCH_DIAG_T3W
+        io_wdt_arm, io_wdt_stop, SWITCH_T3W_RESET_SEEN,
+#endif
     };
     switch_t3_run(&io, result);
 }

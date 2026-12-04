@@ -1662,3 +1662,5 @@ XNU package verified on the Mac at `7dc1150ab` (`xnu_mac_all.sh`). `ERISTA_DEVIC
 T2-L ran clean on the Erista (candidate A, 10 of 10, code 0000) and the C2 heat budget passed (projected 31.164 C against 50 C), so candidate B is dropped. Next device step: C1, on its own approval.
 
 C1 ran on the Erista and returned RESULT PASS (owner 2026-12-04 19:37 JST): the reset-enabled WDT0 started, counted and stopped as planned; the screen's T4-A1 header and footer text is stale and recorded as a display defect. Next device step: C2, on its own approval.
+
+C2 ran once on the Erista (owner 2026-12-05): dark at about 40 s, no return, recovered by hand; consistent with a WDT0 reset, cause not read. `reset_seen` stays 0 and T3-W was built on that basis (HOLD_POWER for an unconfirmed rail). Remaining before the first VM done run is the owner's list in `ERISTA_VM_DONE_PATH.md`.

@@ -1,0 +1,6 @@
+# T3-W package (ios-diag-t3w). The ini, bl31.bin and script.txt do not depend on the compiler: built on Linux from the pinned inputs
+# (2026-12-05, host test only, no card written). bl33.bin and loader.uboot.bin hold the compiled loader and are not recorded until the
+# Mac's build is reported; card_run.sh check refuses the package until those two lines are added here.
+5a2850502623cd5985d25966de6bd2bb0a8a10a0988105565bcb46dec918dd27  bootloader/ini/ios-diag-t3w.ini
+dea0ecd406cd110b8d475641900ed23223d24d32dd5cef4d8a9ea2459c34e2b4  switchroot/ios-diag-t3w/bl31.bin
+f762d2a30ce57ee1a4f38a96f7e2c2bc8e347669814dedb07d615dec48da01ef  switchroot/ios-diag-t3w/script.txt

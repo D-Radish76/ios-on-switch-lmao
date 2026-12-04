@@ -186,10 +186,10 @@ def link(args: argparse.Namespace) -> None:
             [args.objdump, '-d', '--no-show-raw-insn', args.elf], check=True, capture_output=True, text=True
         ).stdout
         args.disassembly.write_text(disassembly)
-        flags = {'sd': args.sd, 't1': args.t1, 't1r': args.t1r, 't1v3': args.t1v3, 't1t': args.t1t, 't2': args.t2, 's2': args.s2, 't4r': args.t4r, 't3r': args.t3r, 't3': args.t3, 't4a1': args.t4a1, 't4a1r': args.t4a1r, 't4a3': args.t4a3}
+        flags = {'sd': args.sd, 't1': args.t1, 't1r': args.t1r, 't1v3': args.t1v3, 't1t': args.t1t, 't2': args.t2, 's2': args.s2, 't4r': args.t4r, 't3r': args.t3r, 't3': args.t3, 't4a1': args.t4a1, 't4a1r': args.t4a1r, 't4a3': args.t4a3, 't3w': args.t3w}
         problems = inspect_map(args.map.read_text(), **flags)
         problems += inspect_disassembly(disassembly, **flags)
-        problems += inspect_image(flat.read_bytes(), t1v3=args.t1v3, t1t=args.t1t, t2=args.t2, s2=args.s2, t4r=args.t4r, t3r=args.t3r, t3=args.t3, t4a1=args.t4a1, t4a1r=args.t4a1r)
+        problems += inspect_image(flat.read_bytes(), t1v3=args.t1v3, t1t=args.t1t, t2=args.t2, s2=args.s2, t4r=args.t4r, t3r=args.t3r, t3=args.t3, t4a1=args.t4a1, t4a1r=args.t4a1r, t3w=args.t3w)
         if problems:
             raise SystemExit('D0 loader inspection failed:\n' + '\n'.join(problems))
         args.report.write_text('D0 loader inspection passed\n' + report() + '\n')
@@ -236,6 +236,7 @@ def main() -> None:
     p.add_argument('--t4r', action='store_true', help='the T4-R loader: link and inspect the four TKE register reads')
     p.add_argument('--t3r', action='store_true', help='the T3-R loader: link and inspect the 21 fan state register reads')
     p.add_argument('--t3', action='store_true', help='the T3 loader: link and inspect the fan state reads and six reviewed writes')
+    p.add_argument('--t3w', action='store_true', help='with --t3: the T3-W loader, which adds the reset timer and its six TKE words')
     p.add_argument('--t4a1', action='store_true', help='the T4-A1 loader: link and inspect the five timer reads and six reviewed writes')
     p.add_argument('--t4a3', action='store_true', help='with --t4a1: the C2 loader, which parks the core with one more wfe and event stream setup')
     p.add_argument('--t4a1r', action='store_true', help='the T4-A1-R loader: link and inspect the five timer reads, no store')

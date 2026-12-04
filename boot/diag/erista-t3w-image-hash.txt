@@ -1,0 +1,2 @@
+# T3-W (diag_t3w), Linux clang 18.1.3, host only. The Mac's hashes are not recorded yet. T3's own image (405adc93...) is unchanged.
+diag_t3w 0df593b5e93498a85e476a08aa4905afa943102b4584cce18791954846d8d7e7

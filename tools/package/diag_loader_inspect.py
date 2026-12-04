@@ -237,6 +237,10 @@ T3_SYMBOLS = (
     'switch_t3_verdict',
     'switch_t3_spent',
 )
+# T3-W adds the reset timer behind T3's own gate: two sequences, and the six TKE words its allowlist lists (t3_regs.c).
+T3W_SYMBOLS = ('switch_t3w_wdt_arm', 'switch_t3w_wdt_stop', 'switch_t3w_after_rail')
+T3W_PAGE = (0x60005000, 0x60006000)
+T3W_ADDRESSES = frozenset({0x60005060, 0x60005070, 0x60005100, 0x60005104, 0x60005108, 0x6000510C})
 T3_GATE = 'switch_t3_access'
 T3_CALL = re.compile(r'\b(?:bl|b)\s+0x[0-9a-f]+ <(switch_t3_read32|switch_t3_write32)>')
 # T3's allowlist as the linker laid it out: T3-R's read set without the TKE counter.
@@ -360,6 +364,7 @@ def inspect_map(  # noqa: PLR0913
     t4a1: bool = False,
     t4a1r: bool = False,
     t4a3: bool = False,  # C2 changes no linked symbol: the flag is accepted so one flag set serves the map and the disassembly
+    t3w: bool = False,
 ) -> list[str]:
     forbidden = [name for name in FORBIDDEN_SYMBOLS if not (sd and name == 'switch_sd_')]
     problems = [f'the link has {name}' for name in forbidden if name in text]
@@ -375,6 +380,7 @@ def inspect_map(  # noqa: PLR0913
         *(T4R_SYMBOLS if t4r else ()),
         *(T3R_SYMBOLS if t3r else ()),
         *(T3_SYMBOLS if t3 else ()),
+        *(T3W_SYMBOLS if t3w else ()),
         *(T4A1_SYMBOLS if t4a1 else ()),
         *(T4A1R_SYMBOLS if t4a1r else ()),
     )
@@ -388,6 +394,7 @@ def inspect_map(  # noqa: PLR0913
     problems += [f'the link has {name} outside T4-R' for name in T4R_SYMBOLS if not t4r and name in text]
     problems += [f'the link has {name} outside T3-R' for name in T3R_SYMBOLS if not t3r and name in text]
     problems += [f'the link has {name} outside T3' for name in T3_SYMBOLS if not t3 and name in text]
+    problems += [f'the link has {name} outside T3-W' for name in T3W_SYMBOLS if not t3w and name in text]
     problems += [f'the link has {name} outside T4-A1' for name in T4A1_SYMBOLS if not t4a1 and name in text]
     problems += [f'the link has {name} outside T4-A1-R' for name in T4A1R_SYMBOLS if not t4a1r and name in text]
     if t4a1r:
@@ -634,6 +641,7 @@ def inspect_image(  # noqa: PLR0913
     t3: bool = False,
     t4a1: bool = False,
     t4a1r: bool = False,
+    t3w: bool = False,
 ) -> list[str]:
     """Return what is wrong with the linked flat image: the register addresses it holds as data, each once."""
     if not (t1v3 or t1t or t2 or s2 or t4r or t3r or t3 or t4a1 or t4a1r):
@@ -657,6 +665,8 @@ def inspect_image(  # noqa: PLR0913
         if t4a1r
         else ('T1-T', T1T_PAGES, T1T_ADDRESSES)
     )
+    if t3w:
+        name, pages, listed = 'T3-W', (*pages, T3W_PAGE), listed | T3W_ADDRESSES
     found = [
         word
         for offset in range(0, len(flat) - 3, 4)
@@ -690,6 +700,7 @@ def inspect_disassembly(  # noqa: C901, PLR0913
     t4a1: bool = False,
     t4a1r: bool = False,
     t4a3: bool = False,
+    t3w: bool = False,
 ) -> list[str]:
     code = functions(disassembly)
     writes, special, problems = count_instructions(code, sd)
@@ -767,12 +778,14 @@ def main() -> int:
     parser.add_argument('--t4r', action='store_true', help='the T4-R image: the four TKE register reads are linked')
     parser.add_argument('--t3r', action='store_true', help='the T3-R image: the 21 fan state register reads are linked')
     parser.add_argument('--t3', action='store_true', help='the T3 image: the fan state reads and six reviewed writes are linked')
+    parser.add_argument('--t3w', action='store_true', help='with --t3: the T3-W image, which adds the reset timer and its six TKE words')
     parser.add_argument('--t4a1', action='store_true', help='the T4-A1 image: five timer reads and six reviewed writes are linked')
     parser.add_argument('--t4a1r', action='store_true', help='the T4-A1-R image: five timer reads and no store are linked')
     args = parser.parse_args()
     flags = {
         'sd': args.sd, 't1': args.t1, 't1r': args.t1r, 't1v3': args.t1v3, 't1t': args.t1t, 't2': args.t2, 's2': args.s2,
         't4r': args.t4r, 't3r': args.t3r, 't3': args.t3, 't4a1': args.t4a1, 't4a1r': args.t4a1r,
+        't3w': args.t3w,
     }  # fmt: skip
     problems = inspect_map(args.map.read_text(), **flags) + inspect_disassembly(args.disassembly.read_text(), **flags)
     if args.report:

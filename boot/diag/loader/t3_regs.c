@@ -1,4 +1,7 @@
 #include "t3.h"
+#ifdef SWITCH_DIAG_T3W
+#include "t3w.h"
+#endif
 
 static const uint32_t table[T3_REG_COUNT] = {
     [T3_CAR_RST_DEVICES_L] = 0x60006004u,
@@ -35,18 +38,58 @@ static const struct {
     [T3_O_PARK_PAD] = {T3_PINMUX_LCD_GPIO2, SWITCH_T3_PARK_PAD_WORD},
 };
 
+#ifdef SWITCH_DIAG_T3W
+static const uint32_t timer_table[T3W_REG_END - T3_REG_COUNT] = {
+    [T3W_TMR5_PTV - T3_REG_COUNT] = 0x60005060u,
+    [T3W_TMR7_PTV - T3_REG_COUNT] = 0x60005070u,
+    [T3W_WDT_CONFIG - T3_REG_COUNT] = 0x60005100u,
+    [T3W_WDT_STATUS - T3_REG_COUNT] = 0x60005104u,
+    [T3W_WDT_COMMAND - T3_REG_COUNT] = 0x60005108u,
+    [T3W_WDT_UNLOCK - T3_REG_COUNT] = 0x6000510cu,
+};
+
+static const struct {
+    uint8_t reg;
+    uint32_t value;
+} timer_writes[] = {
+    {T3W_TMR5_PTV, SWITCH_T3W_PTV_WORD},
+    {T3W_WDT_CONFIG, SWITCH_T3W_CONFIG_WORD},
+    {T3W_WDT_COMMAND, SWITCH_T3W_START_WORD},
+    {T3W_WDT_UNLOCK, SWITCH_T3W_UNLOCK_WORD},
+    {T3W_WDT_COMMAND, SWITCH_T3W_DISABLE_WORD},
+    {T3W_TMR5_PTV, SWITCH_T3W_ZERO_WORD},
+};
+
+_Static_assert((SWITCH_T3W_CONFIG_WORD & 0x0000f000u) == 0x00008000u, "only the PMC reset action bit is set");
+_Static_assert((SWITCH_T3W_CONFIG_WORD & 0xfu) == 5u, "CONFIG names timer 5");
+_Static_assert(((SWITCH_T3W_CONFIG_WORD >> 4) & 0xffu) == SWITCH_T3W_PERIOD, "CONFIG carries the period");
+#endif
+
 uint32_t switch_t3_address(unsigned reg)
 {
+#ifdef SWITCH_DIAG_T3W
+    if (reg >= T3_REG_COUNT && reg < T3W_REG_END)
+        return timer_table[reg - T3_REG_COUNT];
+#endif
     return reg < T3_REG_COUNT ? table[reg] : 0;
 }
 
 int switch_t3_may_read(unsigned reg, unsigned width)
 {
+#ifdef SWITCH_DIAG_T3W
+    if (reg >= T3_REG_COUNT)
+        return reg < T3W_READABLE_END && width == T3_WIDTH;
+#endif
     return reg < T3_REG_COUNT && width == T3_WIDTH;
 }
 
 int switch_t3_may_write(unsigned reg, uint32_t value)
 {
+#ifdef SWITCH_DIAG_T3W
+    for (unsigned w = 0; w < sizeof timer_writes / sizeof timer_writes[0]; ++w)
+        if (timer_writes[w].reg == reg && timer_writes[w].value == value)
+            return 1;
+#endif
     for (unsigned w = 0; w < T3_WRITE_COUNT; ++w)
         if (writes[w].reg == reg && writes[w].value == value)
             return 1;

@@ -1394,6 +1394,26 @@ py_test(
 )
 
 py_test(
+    name = "diag_t3w_package_test",
+    size = "medium",
+    srcs = ["diag_t3w_package_test.py"],
+    data = [
+        "//bazel/pinned:firmware/bl31.bin",
+        "//bazel/pinned:firmware/bl33.bin",
+        "//bazel/pinned:firmware/erista-sku0.dtb",
+        "//boot:all_sources",
+        "//boot:build_file",
+        "//kits/SwitchBoard:SwitchBoard.h",
+    ],
+    deps = [
+        "//tools/package:diag_images",
+        "//tools/package:diag_loader",
+        "//tools/package:diag_mmio_audit",
+        "//tools/package:diag_package_check",
+    ],
+)
+
+py_test(
     name = "wdt_wait_budget_test",
     srcs = ["wdt_wait_budget_test.py"],
     deps = ["//tools/package:wdt_wait_budget"],
