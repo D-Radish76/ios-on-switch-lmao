@@ -50,3 +50,5 @@ The limits in `//boot:diag_t2l` and `diag_images.T2L_ARGUMENTS` are placeholders
 ## Result
 
 The owner ran step 1 and the four new Bazel tests on 2026-12-04 at `69c37ca14`: all four images passed inspection and audit, `diag_t4a2` equals `diag_t4a1` and `diag_t2l` equals `diag_t2` in register accesses, and `t2l_test`, `t2l_report_test`, `diag_t2l_test` and `derived_check_test` pass. The Mac hashes are in `boot/diag/erista-derived-mac-hashes.txt`. Step 3 (`//boot:diag_t2l` object audit) was not reported.
+
+Owner, 2026-12-04 at `065a9c47f`: `bazel build //boot:diag_t4a2` succeeded, `AUDIT PASSED (T4-A1)`, `diag_package_check` said `IDENTICAL`, 5 of 5 Bazel tests pass, and the three compiler-independent files match. `bl33.bin` is `6e2a6b94…ebaec7` and `loader.uboot.bin` is `14b959cf…d0ff6` (full hashes in `boot/diag/erista-t4a2-package-hashes-mac.txt`). C1 is ready for an approval request; no run has been approved.

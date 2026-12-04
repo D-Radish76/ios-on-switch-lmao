@@ -75,4 +75,6 @@ T2's approval covered one sensor write and the divisor write. T2-L writes the on
 5. A written approval with the operation, the risk, the recovery and the pass condition, then the card steps. None of this is done.
 6. Judge the transcribed screen: `python3 tools/package/t2l_screen.py screen.txt`. The tool checks the limits and the plan against the parameters file, so a screen from another build fails.
 
-A host build now carries placeholders (A's stop limit is not used; the file holds 60000, 10 passes, 1 s, 20 s). The placeholder hash is `c663abf9…bad0` on Linux. It will change.
+The parameters file holds candidate A (50000 mC, 10 passes, 1 s, 20 s, stale 3 s, drop 15000 mC, 3 bad reads), which the owner named the adoption candidate. The status is still `PLACEHOLDER`: the owner sets `OWNER_SET` and approves a run. Linux hash with candidate A: `550b2fe0…3008` (`boot/diag/erista-t2l-image-hash.txt`).
+
+After `OWNER_SET`, `tools/package/mac_all.sh` on the Mac does steps 2 to 4 in one run.

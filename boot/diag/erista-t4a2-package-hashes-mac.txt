@@ -1,0 +1,5 @@
+# Mac Bazel build of //boot:diag_t4a2 at 065a9c47f, recorded by the owner on 2026-12-04 (13:47 JST). The ini, bl31.bin and script.txt
+# hashes matched erista-t4a2-package-hashes.txt; AUDIT PASSED (T4-A1); diag_package_check IDENTICAL; 5 of 5 Bazel tests pass.
+# Not checked by a host test: these two files hold the Mac's compiled loader.
+6e2a6b949739d434383e3598af43bbf4d0a361045eb4de3dd8d03b6458ebaec7  switchroot/ios-diag-t4a2/bl33.bin
+14b959cf4ccf1c157bc1d06b2346016f0e1d5e0479b0dde106c2c959d78d0ff6  loader.uboot.bin
