@@ -76,6 +76,7 @@ class T4a1ScreenTest(unittest.TestCase):
             'extra writes': lambda ls: [x.replace('WRITES 6', 'WRITES 7') for x in ls],
             'stop not idle': lambda ls: [x.replace('PTV 00000000 STATUS 00000000', 'PTV 00000000 STATUS 00000001') for x in ls],
             'no start line': lambda ls: ls[1:],
+            'stop words unreadable': lambda ls: [x.replace('PTV 00000000 STATUS 00000000', 'PTV NOT READ STATUS NOT READ') for x in ls],
         }
         for name, tamper in tampers.items():
             with self.subTest(name):

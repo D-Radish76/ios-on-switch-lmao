@@ -1,0 +1,40 @@
+# T4-A1 first hardware run. Erista HAC-001 (2017), BOARD ERISTA, BOOT=0, hekate, Auto Boot off, one menu entry, iOS Diag T4A1.
+# Source: the owner's text report of 2026-12-04 12:14 JST. The photograph was not available to the author of this file, so the nine
+# screen lines are NOT transcribed and t4a1_screen.py has NOT given a verdict. Only what the report states is below; nothing is filled in.
+# Not reported: screen rows 1, 2 and 5, the READS figure of row 6, the PTV and STATUS words of row 7, the temperature before, the time to
+# hekate's menu, whether the card was restored (hash result of the restore step).
+# Not shown by this run: that a WDT reset works, that bits 12 to 15 clear prevents every reset, a POWER hold with an armed timer,
+# the registers after the PSCI reset, anything about XNU.
+result=REPORTED_PASS_UNJUDGED
+run_date=2026-12-04
+attempts=1
+rerun=no
+commit_binary=97931839f
+commit_audit=f85e53302
+procedure=85931ecda
+board=ERISTA
+el1_state=PASS
+boot=0
+screen_result=PASS
+screen_stop_code=0000
+screen_writes=6
+screen_reads=69067
+tmr5_ptv_readback=C003D090
+wdt0_config_readback=00000785
+status_before=00000771
+status_after=00000751
+count_before=119
+count_after=117
+interval_tmrus_us=500007
+interval_cntpct_us=500000
+stop=STOPPED AND CONFIRMED BY READ
+manual_power_hold_needed=no
+returned_to_hekate_by_itself=yes
+end_temperature=31.5 C
+card_before_90_files_hash_match=yes
+card_stash=7 of 7
+card_package=4 of 4 OK
+card_old_hashes_missing=0
+card_new_hashes=4
+card_restore_after_run=not reported
+screen_judge_verdict=pending the photograph transcription
