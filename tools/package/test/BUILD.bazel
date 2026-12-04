@@ -538,6 +538,7 @@ py_test(
     data = [
         "t4a1_screen_driver.c",
         "//boot:all_sources",
+        "//boot:diag/erista-t4a1-measured-fields.txt",
         "//boot:diag/t4a1-expected-screen.txt",
     ],
     deps = ["//tools/package:t4a1_screen"],

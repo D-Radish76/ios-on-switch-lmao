@@ -16,16 +16,24 @@ It showed that timer 5 and WDT0 count with no action bit and stop by a read, wit
 
 ## Not ready
 
-- No loader step reads the TMP451 (I2C1, 0x4C). The temperature input of the fan decision has no device-side code yet.
+- The TMP451 read is measured (T2, 2026-11-26: ID 55, one-shot, remote 34.3125 C, local 31.9375 C), but only inside the T2 diagnostic. No code feeds a reading to `switch_fan_decide`, and no loader reads it twice in one run (age and staleness are untested).
 - The overheat limit has no value. `switch_fan_decide` takes it as a parameter on purpose; the owner sets it.
-- No allowlist entries for the TMP451 reads.
+- A loader that combines the T2 read path with the fan steps has no allowlist yet (T2 has 13 addresses, T3 has 20; the union is not audited).
 - Nothing says the fan can be left running safely during a long XNU run; no temperature was measured during one.
 
 ## Order, each step its own approval
 
 1. Owner decisions: the overheat limit; whether T3 stays on HOLD or T3-R (reads only) goes first. The author recommends T3-R first, because it moves no register.
-2. A read-only TMP451 step (new MMIO reads, own approval, own allowlist).
+2. A temperature read loop with the T2 path: two or more one-shot reads in one run, no fan write. Reuses measured MMIO (I2C1, 0x4C, one sensor write), but a new image needs its own audit and approval.
 3. T3 duty 51 with the off sequence, only after the HOLD reason is answered (a WDT expiry observation, approval C, or an accepted POWER-hold plan).
 4. Fan control with the curve and the limit, host tests first.
 
-Pass for any step is written before it is asked for, with the operation, risk, recovery and the pass condition.
+## Host work for B that needs no approval
+
+| Item | Output | Pass |
+| --- | --- | --- |
+| Decide loop model (done: `AWarmingRun...`, 11 tests pass, one stale-age mutant killed) | a host test that feeds sequences of readings (valid, stale, open, at the limit) to `switch_fan_decide` and the curve, and checks the duty and the stop request at each point | each sequence ends in the stated duty; a stale or invalid reading never lowers the duty |
+| Allowlist union | a host check that the T2 and T3 address lists have no overlap that changes a mode (read-only against write) | the union is listed with the mode of each address |
+| T2 sensor bytes into the decode (done: `TheWordsTheT2RunRead...`) | `switch_tmp451_decode` run on the measured T2 raw words (`22.50`, `1F.F0`) | 34312 and 31937 mC (the screen's 34.3125 and 31.9375 C, truncated to a whole mC) |
+
+Pass for any device step is written before it is asked for, with the operation, risk, recovery and the pass condition.

@@ -107,3 +107,44 @@ TEST(SwitchFan, TheStopLimitAsksForTheStopPathAndKeepsTheFanUp)
         EXPECT_EQ(d.duty, 102u) << m;
     }
 }
+
+TEST(SwitchFan, TheWordsTheT2RunReadAreThePartsOwnSteps)
+{
+    // ERISTA_T2_RESULT.md: after the one-shot, remote 22.50 and local 1F.F0, configuration C0, status 00.
+    const auto remote = switch_tmp451_decode(0x22, 0x50, 0x00, 0xC0, 1);
+    ASSERT_TRUE(remote.valid);
+    EXPECT_EQ(remote.millicelsius, 34312);  // 34.3125 C on the screen, truncated to a whole millidegree
+    const auto local = switch_tmp451_decode(0x1F, 0xF0, 0x00, 0xC0, 0);
+    ASSERT_TRUE(local.valid);
+    EXPECT_EQ(local.millicelsius, 31937);  // 31.9375 C
+    EXPECT_EQ(switch_fan_decide(&kLimits, remote, 0, 0).duty, 0u);
+}
+
+TEST(SwitchFan, AWarmingRunHoldsThenFallsAndAFailedReadGoesToTheTopStepAndBack)
+{
+    struct Step {
+        int32_t millicelsius;
+        int valid;
+        uint32_t age_ms;
+        uint32_t duty;
+        switch_fan_action action;
+    };
+    const Step steps[] = {
+        {38000, 1, 0, 0, SWITCH_FAN_RUN},
+        {43000, 1, 0, 51, SWITCH_FAN_RUN},
+        {48000, 1, 0, 76, SWITCH_FAN_RUN},
+        {53000, 1, 0, 102, SWITCH_FAN_RUN},
+        {0, 0, 0, 102, SWITCH_FAN_FULL},      // a busy or open read: the top step, not the last duty
+        {53000, 1, 10001, 102, SWITCH_FAN_FULL},  // a stale reading, even a warm one
+        {41000, 1, 0, 102, SWITCH_FAN_RUN},   // 41 C holds the duty it was at
+        {59000, 1, 0, 102, SWITCH_FAN_RUN},
+        {60000, 1, 0, 102, SWITCH_FAN_STOP_REQUEST},
+    };
+    uint32_t duty = 0;
+    for (const Step &s : steps) {
+        const auto d = switch_fan_decide(&kLimits, {s.valid, s.millicelsius}, s.age_ms, duty);
+        EXPECT_EQ(d.action, s.action) << s.millicelsius;
+        EXPECT_EQ(d.duty, s.duty) << s.millicelsius;
+        duty = d.duty;
+    }
+}

@@ -1,11 +1,12 @@
 # T4-A1 first hardware run. Erista HAC-001 (2017), BOARD ERISTA, BOOT=0, hekate, Auto Boot off, one menu entry, iOS Diag T4A1.
-# Source: the owner's text report of 2026-12-04 12:14 JST. The photograph was not available to the author of this file, so the nine
-# screen lines are NOT transcribed and t4a1_screen.py has NOT given a verdict. Only what the report states is below; nothing is filled in.
+# Source: the owner's text reports of 2026-12-04 12:14 and 12:22 JST. The owner ran t4a1_screen.py on the Mac from the photograph:
+# verdict=CLEAN_PASS, exit 0. The nine screen lines were not sent to the author, so they are not stored here and the full screen is not a fixture;
+# only the fields the owner reported are below, and nothing is filled in.
 # Not reported: screen rows 1, 2 and 5, the READS figure of row 6, the PTV and STATUS words of row 7, the temperature before, the time to
-# hekate's menu, whether the card was restored (hash result of the restore step).
+# hekate's menu.
 # Not shown by this run: that a WDT reset works, that bits 12 to 15 clear prevents every reset, a POWER hold with an armed timer,
 # the registers after the PSCI reset, anything about XNU.
-result=REPORTED_PASS_UNJUDGED
+result=CLEAN_PASS
 run_date=2026-12-04
 attempts=1
 rerun=no
@@ -36,5 +37,7 @@ card_stash=7 of 7
 card_package=4 of 4 OK
 card_old_hashes_missing=0
 card_new_hashes=4
-card_restore_after_run=not reported
-screen_judge_verdict=pending the photograph transcription
+card_restore=7 restored and verified, verify exit 0, 90 of 90 files equal by SHA-256 at the original paths, _ini_stash removed
+card_identity=32.0 GB (31952207872 bytes), FAT32, /dev/disk14s1, /Volumes/NO NAME
+card_anomaly=a storage of another size was recognised once and the restore failed; after the right card was recognised the restore worked; the cause is not determined
+screen_judge_verdict=CLEAN_PASS (owner, Mac, exit 0)

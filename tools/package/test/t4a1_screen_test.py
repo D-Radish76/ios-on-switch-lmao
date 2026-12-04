@@ -1,5 +1,6 @@
 """t4a1_screen.py against the screen the real T4-A1 loader logic draws on a model console (boot/diag/t4a1-expected-screen.txt)."""
 
+import re
 import shutil
 import subprocess
 import sys
@@ -81,6 +82,28 @@ class T4a1ScreenTest(unittest.TestCase):
         for name, tamper in tampers.items():
             with self.subTest(name):
                 self.assertNotEqual(t4a1_screen.judge(tamper(lines))[1], [], name)
+
+    def test_the_measured_fields_of_the_device_run_are_a_clean_pass(self):
+        fields = dict(
+            line.split('=') for line in (ROOT / 'boot/diag/erista-t4a1-measured-fields.txt').read_text().splitlines()
+            if line and not line.startswith('#')
+        )  # fmt: skip
+        lines = []
+        for line in self.screen():
+            if line.startswith('6 '):
+                line = (
+                    f"6 CONFIRM. STATUS {fields['status_before']} TO {fields['status_after']}. COUNT {fields['count_before']} TO "
+                    f"{fields['count_after']}. TMRUS {fields['tmrus_us']} US. CNTPCT {fields['cntpct_us']} US. READS 95999"
+                )
+            elif line.startswith('RESULT '):
+                line = re.sub(r'READS \d+', f"READS {fields['reads']}", line)
+            lines.append(line)
+        record, problems = t4a1_screen.judge(lines)
+        self.assertEqual(problems, [])
+        for key, field in (('ptv_readback', 'ptv_readback'), ('config_readback', 'config_readback'), ('screen_reads', 'reads')):
+            self.assertEqual(record[key], fields[field], key)
+        worse = [x.replace(f"COUNT {fields['count_before']} TO {fields['count_after']}", 'COUNT 119 TO 119') for x in lines]
+        self.assertNotEqual(t4a1_screen.judge(worse)[1], [])
 
     def test_the_cli_exit_codes(self):
         good = Path(self.scratch.name) / 'good.txt'
