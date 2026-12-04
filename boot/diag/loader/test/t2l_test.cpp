@@ -22,10 +22,10 @@ struct Rig2 {
         model.sensor = {{0xfe, 0x55}, {0x03, 0xc0}, {0x11, 0}, {0x12, 0}, {0x02, 0}, {0x01, 44}, {0x10, 0x80}, {0x00, 31}, {0x15, 0}};
         model.after_conversion = {{0x01, 44}, {0x10, 0x80}, {0x02, 0}};
     }
-    switch_t2l_result run(unsigned passes = 5, uint32_t period_us = 1000000)
+    switch_t2l_result run(unsigned passes = 5, uint32_t period_us = 1000000, uint32_t max_runtime_us = 60000000)
     {
         switch_t2l_result r;
-        switch_t2l_run_with(&io, &kLimits, passes, period_us, &r);
+        switch_t2l_run_with(&io, &kLimits, passes, period_us, max_runtime_us, &r);
         return r;
     }
 };
@@ -126,7 +126,7 @@ TEST(T2l, TheHighestReadingAndTheHighestDutyFollowTheWholeRunNotTheFirstPass)
     rig.model.after_conversion = {{0x01, 40}, {0x10, 0}, {0x02, 0}};
     switch_t2_io io{&rig, SWITCH_T2_TIMING_0_PIN, SWITCH_T2_TIMING_1_PIN, Rising::read, Rising::write, Rising::now};
     switch_t2l_result r;
-    switch_t2l_run_with(&io, &kLimits, 5, 1000000, &r);
+    switch_t2l_run_with(&io, &kLimits, 5, 1000000, 60000000, &r);
     EXPECT_EQ(r.stop, T2L_STOP_NONE);
     EXPECT_EQ(r.taken, 5u);
     EXPECT_EQ(r.first_millicelsius, 40000);
@@ -144,10 +144,44 @@ TEST(T2l, ThirtyThirtyFiveThirtyTwoFortyEndsWithFortyAsTheHighest)
     rig.model.after_conversion = {{0x01, 30}, {0x10, 0}, {0x02, 0}};
     switch_t2_io io{&rig, SWITCH_T2_TIMING_0_PIN, SWITCH_T2_TIMING_1_PIN, Rising::read, Rising::write, Rising::now};
     switch_t2l_result r;
-    switch_t2l_run_with(&io, &kLimits, 4, 1000000, &r);
+    switch_t2l_run_with(&io, &kLimits, 4, 1000000, 60000000, &r);
     EXPECT_EQ(r.stop, T2L_STOP_NONE);
     EXPECT_EQ(r.taken, 4u);
     EXPECT_EQ(r.first_millicelsius, 30000);
     EXPECT_EQ(r.last_millicelsius, 40000);
     EXPECT_EQ(r.highest_millicelsius, 40000);
+}
+
+TEST(T2l, ATimeCapEndsTheRunBeforeTheNextPassAndIsAStop)
+{
+    Rig2 rig;
+    const auto r = rig.run(10, 1000000, 2500000);
+    EXPECT_EQ(r.stop, T2L_STOP_TIME_CAP);
+    EXPECT_GE(r.passes, 2u);
+    EXPECT_LE(r.passes, 4u);
+    EXPECT_EQ(r.taken, r.passes);
+    EXPECT_EQ(rig.model.sensor_writes.size(), r.passes);
+    EXPECT_GE(r.elapsed_us, 1000000u);
+}
+
+TEST(T2l, ACapThatIsAlreadyOverWritesNothingToTheSensor)
+{
+    Rig2 rig;
+    const auto r = rig.run(5, 1000000, 0);
+    EXPECT_EQ(r.stop, T2L_STOP_TIME_CAP);
+    EXPECT_EQ(r.passes, 0u);
+    EXPECT_EQ(rig.model.sensor_writes.size(), 0u);
+}
+
+TEST(T2l, TheRunRecordsItsPlanElapsedTimeAndLongestPass)
+{
+    Rig2 rig;
+    const auto r = rig.run(5, 1000000, 60000000);
+    EXPECT_EQ(r.planned_passes, 5u);
+    EXPECT_EQ(r.period_us, 1000000u);
+    EXPECT_EQ(r.max_runtime_us, 60000000u);
+    EXPECT_GE(r.elapsed_us, 4u * 1000000u);
+    EXPECT_GT(r.longest_pass_us, 0u);
+    EXPECT_LT(r.longest_pass_us, 1000000u);
+    EXPECT_GE(r.elapsed_us, r.longest_pass_us);
 }

@@ -43,7 +43,8 @@ void switch_t2_run_on_hardware(struct switch_t2_image_result *result)
 
 #ifdef SWITCH_DIAG_T2L
 #if !defined(SWITCH_T2L_STOP_MILLICELSIUS) || !defined(SWITCH_T2L_STALE_MS) || !defined(SWITCH_T2L_MAX_DROP_MILLICELSIUS) || \
-    !defined(SWITCH_T2L_MAX_BAD_READS) || !defined(SWITCH_T2L_PASSES) || !defined(SWITCH_T2L_PERIOD_US)
+    !defined(SWITCH_T2L_MAX_BAD_READS) || !defined(SWITCH_T2L_PASSES) || !defined(SWITCH_T2L_PERIOD_US) || \
+    !defined(SWITCH_T2L_MAX_RUNTIME_US)
 #error "T2-L takes its limits and its run length from the build; the owner sets them and there is no default"
 #endif
 
@@ -52,6 +53,6 @@ void switch_t2l_run_on_hardware(struct switch_t2l_result *result)
     static const struct switch_t2_io io = {0, SWITCH_T2_TIMING_0_PIN, SWITCH_T2_TIMING_1_PIN, io_read, io_write, io_now_us};
     static const struct switch_fan_control_limits limits = {{SWITCH_T2L_STOP_MILLICELSIUS, SWITCH_T2L_STALE_MS},
                                                            SWITCH_T2L_MAX_DROP_MILLICELSIUS, SWITCH_T2L_MAX_BAD_READS};
-    switch_t2l_run_with(&io, &limits, SWITCH_T2L_PASSES, SWITCH_T2L_PERIOD_US, result);
+    switch_t2l_run_with(&io, &limits, SWITCH_T2L_PASSES, SWITCH_T2L_PERIOD_US, SWITCH_T2L_MAX_RUNTIME_US, result);
 }
 #endif

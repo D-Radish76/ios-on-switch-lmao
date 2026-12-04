@@ -263,6 +263,7 @@ py_binary(
     imports = ["."],
     deps = [
         ":diag_loader_inspect",
+        ":t2l_params",
         ":t4a2_patch",
     ],
 )
@@ -276,6 +277,21 @@ py_binary(
         ":diag_images",
         ":diag_mmio_audit",
     ],
+)
+
+# Reads and checks boot/diag/t2l_params.bzl, T2-L's run parameters (ERISTA_T2L_PREP.md). Run from the repository root.
+py_binary(
+    name = "t2l_params",
+    srcs = ["t2l_params.py"],
+    imports = ["."],
+)
+
+# Judges a transcribed T2-L screen against the parameters it was built from (ERISTA_T2L_PREP.md).
+py_binary(
+    name = "t2l_screen",
+    srcs = ["t2l_screen.py"],
+    imports = ["."],
+    deps = [":t2l_params"],
 )
 
 # Judges a transcribed T4-A1 screen (ERISTA_T4A1_PREP.md): python3 tools/package/t4a1_screen.py screen.txt

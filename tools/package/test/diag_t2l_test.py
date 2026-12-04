@@ -93,8 +93,8 @@ class DiagT2lTest(unittest.TestCase):
         self.assertEqual(device_accesses(body), device_accesses((ROOT / 'boot/diag/erista-t2-mmio-audit.txt').read_text().split('\n', 3)[3]))
 
     def test_the_build_refuses_to_run_without_the_owners_limits(self):
-        for missing in diag_images.T2L_ARGUMENTS[2:]:
-            arguments = [a for a in diag_images.T2L_ARGUMENTS if a != missing]
+        for missing in diag_images.t2l_arguments()[2:]:
+            arguments = [a for a in diag_images.t2l_arguments() if a != missing]
             result = subprocess.run(
                 ['clang', *diag_images.COPTS, *arguments, '-Iboot/diag/loader', '-Iboot/handoff', '-Ikits/SwitchBoard', '-c',
                  'boot/diag/loader/t2_access.c', '-o', str(self.dir / 'refused.o')],

@@ -16,6 +16,7 @@ import tempfile
 from pathlib import Path
 
 from diag_loader_inspect import inspect_disassembly, inspect_image, inspect_map
+import t2l_params
 from t4a2_patch import PATCHES as T4A2_PATCHES
 from t4a2_patch import patched as t4a2_patched
 
@@ -154,24 +155,20 @@ IMAGES = {
 }
 # Images built from a patched copy of boot/. They are not in IMAGES, so a plain run, the recorded hash list and the tests that count
 # the images are as they were; name one with --only. C1 is T4-A1's sources with t4a2_patch.py applied (ERISTA_WDT_EXPIRY_DESIGN.md).
-# T2-L is T2's image with the temperature loop in place of the single conversion; its limits are build arguments with no default
-# (t2_access.c refuses to build without them). The values here only make a host image to inspect and hash: they are not the owner's
-# limits and no run is approved. Its hash is the hash of these values.
-T2L_ARGUMENTS = (
-    '-DSWITCH_DIAG_T2=1',
-    '-DSWITCH_DIAG_T2L=1',
-    '-DSWITCH_T2L_STOP_MILLICELSIUS=60000',
-    '-DSWITCH_T2L_STALE_MS=10000',
-    '-DSWITCH_T2L_MAX_DROP_MILLICELSIUS=15000',
-    '-DSWITCH_T2L_MAX_BAD_READS=3',
-    '-DSWITCH_T2L_PASSES=10',
-    '-DSWITCH_T2L_PERIOD_US=1000000',
-)
+# T2-L is T2's image with the temperature loop in place of the single conversion. Its parameters come from boot/diag/t2l_params.bzl,
+# which is placeholder until the owner sets it; the hash is the hash of those values. No default exists in the sources
+# (t2_access.c refuses to build without them).
+
+
+def t2l_arguments() -> tuple[str, ...]:
+    return tuple(t2l_params.defines(t2l_params.load()[1]))
+
+
 DERIVED = {
     'diag_t4a2': (COMMON + T4A1 + TAIL, ('-DSWITCH_DIAG_T4A1=1',), 't4a1'),
     'diag_t2l': (
         COMMON + T2 + ('diag/t2/t2_loop.c', 'diag/loader/t2l.c', 'diag/loader/t2l_report.c') + TAIL,
-        T2L_ARGUMENTS,
+        t2l_arguments,
         't2',
     ),
 }
@@ -190,6 +187,8 @@ def patched_boot(scratch: Path, name: str) -> Path:
 
 def build(name: str, tools: argparse.Namespace, scratch: Path) -> tuple[str, list[str]]:
     sources, defines, flag = (IMAGES | DERIVED)[name]
+    if callable(defines):
+        defines = defines()
     boot = patched_boot(scratch, name) if name in PATCHED else BOOT
     includes = [f'-I{boot / d}' for d in INCLUDES] + [f'-I{BOARD_INCLUDE}']
     objects = []

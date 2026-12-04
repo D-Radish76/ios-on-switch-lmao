@@ -32,3 +32,7 @@ Run from the repository root.
    Expect `AUDIT PASSED (T2)`.
 
 The limits in `//boot:diag_t2l` and `diag_images.T2L_ARGUMENTS` are placeholders for a host build. The owner's values replace them before any run is requested, and the hashes change with them.
+
+## Result
+
+The owner ran step 1 and the four new Bazel tests on 2026-12-04 at `69c37ca14`: all four images passed inspection and audit, `diag_t4a2` equals `diag_t4a1` and `diag_t2l` equals `diag_t2` in register accesses, and `t2l_test`, `t2l_report_test`, `diag_t2l_test` and `derived_check_test` pass. The Mac hashes are in `boot/diag/erista-derived-mac-hashes.txt`. Step 3 (`//boot:diag_t2l` object audit) was not reported.

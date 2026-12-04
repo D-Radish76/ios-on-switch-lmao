@@ -26,6 +26,8 @@ static const char *stop_name(int stop)
         return "THE CONTROL ASKED FOR THE STOP PATH. RUN ENDED EARLY";
     case T2L_STOP_NO_READING:
         return "NO PASS GAVE A READING";
+    case T2L_STOP_TIME_CAP:
+        return "THE TIME CAP CAME BEFORE THE LAST PASS";
     default:
         return switch_t2_stop_name(stop);
     }
@@ -54,34 +56,44 @@ void switch_t2l_lines(const struct switch_t2l_result *r, struct switch_t2l_line 
     celsius(&lines[2].text, r->limits.max_drop_millicelsius);
     switch_diag_line_add(&lines[2].text, " C. MAX BAD READS ");
     switch_diag_line_decimal(&lines[2].text, r->limits.max_bad_reads);
-    switch_diag_line_add(&lines[3].text, "PASSES ");
-    switch_diag_line_decimal(&lines[3].text, r->passes);
-    switch_diag_line_add(&lines[3].text, ". READINGS TAKEN ");
-    switch_diag_line_decimal(&lines[3].text, r->taken);
-    switch_diag_line_add(&lines[3].text, ". REFUSED OR FAILED ");
-    switch_diag_line_decimal(&lines[3].text, r->refused_or_failed);
-    lines[3].bad = r->refused_or_failed != 0;
+    switch_diag_line_add(&lines[3].text, "PLAN PASSES ");
+    switch_diag_line_decimal(&lines[3].text, r->planned_passes);
+    switch_diag_line_add(&lines[3].text, ". PERIOD US ");
+    switch_diag_line_decimal(&lines[3].text, r->period_us);
+    switch_diag_line_add(&lines[3].text, ". TIME CAP US ");
+    switch_diag_line_decimal(&lines[3].text, r->max_runtime_us);
+    switch_diag_line_add(&lines[4].text, "PASSES ");
+    switch_diag_line_decimal(&lines[4].text, r->passes);
+    switch_diag_line_add(&lines[4].text, ". READINGS TAKEN ");
+    switch_diag_line_decimal(&lines[4].text, r->taken);
+    switch_diag_line_add(&lines[4].text, ". REFUSED OR FAILED ");
+    switch_diag_line_decimal(&lines[4].text, r->refused_or_failed);
+    lines[4].bad = r->refused_or_failed != 0;
     if (r->taken) {
-        switch_diag_line_add(&lines[4].text, "REMOTE FIRST ");
-        celsius(&lines[4].text, r->first_millicelsius);
-        switch_diag_line_add(&lines[4].text, " C. LAST ");
-        celsius(&lines[4].text, r->last_millicelsius);
-        switch_diag_line_add(&lines[4].text, " C. HIGHEST ");
-        celsius(&lines[4].text, r->highest_millicelsius);
-        switch_diag_line_add(&lines[4].text, " C");
-        switch_diag_line_add(&lines[5].text, "HIGHEST DUTY THE CURVE WOULD ASK ");
-        switch_diag_line_decimal(&lines[5].text, r->highest_duty);
-        switch_diag_line_add(&lines[5].text, " OF 102. SHOWN, NOT WRITTEN. NOT A LIMIT");
+        switch_diag_line_add(&lines[5].text, "REMOTE FIRST ");
+        celsius(&lines[5].text, r->first_millicelsius);
+        switch_diag_line_add(&lines[5].text, " C. LAST ");
+        celsius(&lines[5].text, r->last_millicelsius);
+        switch_diag_line_add(&lines[5].text, " C. HIGHEST ");
+        celsius(&lines[5].text, r->highest_millicelsius);
+        switch_diag_line_add(&lines[5].text, " C");
+        switch_diag_line_add(&lines[6].text, "HIGHEST DUTY THE CURVE WOULD ASK ");
+        switch_diag_line_decimal(&lines[6].text, r->highest_duty);
+        switch_diag_line_add(&lines[6].text, " OF 102. SHOWN, NOT WRITTEN. NOT A LIMIT");
     }
+    switch_diag_line_add(&lines[7].text, "ELAPSED US ");
+    switch_diag_line_decimal(&lines[7].text, r->elapsed_us);
+    switch_diag_line_add(&lines[7].text, ". LONGEST PASS US ");
+    switch_diag_line_decimal(&lines[7].text, r->longest_pass_us);
     if (r->passes) {
-        switch_diag_line_add(&lines[6].text, "LAST PASS SENSOR CODE ");
-        switch_diag_line_hex(&lines[6].text, (uint64_t)r->last.sensor.stop, 4);
-        switch_diag_line_add(&lines[6].text, ". ");
-        switch_diag_line_add(&lines[6].text, switch_t2_stop_name(r->last.sensor.stop));
+        switch_diag_line_add(&lines[8].text, "LAST PASS SENSOR CODE ");
+        switch_diag_line_hex(&lines[8].text, (uint64_t)r->last.sensor.stop, 4);
+        switch_diag_line_add(&lines[8].text, ". ");
+        switch_diag_line_add(&lines[8].text, switch_t2_stop_name(r->last.sensor.stop));
     }
-    switch_diag_line_add(&lines[7].text, r->stop ? "T2L STOPPED CODE " : "T2L COMPLETE CODE ");
-    switch_diag_line_hex(&lines[7].text, (uint64_t)r->stop, 4);
-    switch_diag_line_add(&lines[7].text, ". ");
-    switch_diag_line_add(&lines[7].text, stop_name(r->stop));
-    lines[7].bad = r->stop != 0;
+    switch_diag_line_add(&lines[9].text, r->stop ? "T2L STOPPED CODE " : "T2L COMPLETE CODE ");
+    switch_diag_line_hex(&lines[9].text, (uint64_t)r->stop, 4);
+    switch_diag_line_add(&lines[9].text, ". ");
+    switch_diag_line_add(&lines[9].text, stop_name(r->stop));
+    lines[9].bad = r->stop != 0;
 }

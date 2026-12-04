@@ -1256,6 +1256,7 @@ py_test(
         "//boot:diag/erista-t2-mmio-audit.txt",
         "//boot:diag/erista-t2l-image-hash.txt",
         "//boot:diag/erista-t2l-mmio-audit.txt",
+        "//boot:diag/t2l_params.bzl",
         "//kits/SwitchBoard:SwitchBoard.h",
         "//kits/SwitchFan:SwitchFan.h",
         "//kits/SwitchFan:SwitchFanControl.h",
@@ -1277,5 +1278,31 @@ py_test(
         "//kits/SwitchFan:SwitchFanControl.h",
     ],
     deps = ["//tools/package:derived_check"],
+)
+
+py_test(
+    name = "t2l_params_test",
+    srcs = ["t2l_params_test.py"],
+    data = [
+        "//:ERISTA_T2L_PREP.md",
+        "//boot:diag/t2l_params.bzl",
+    ],
+    deps = ["//tools/package:t2l_params"],
+)
+
+# The T2-L screen judge against the lines the real report code draws from scripted results.
+py_test(
+    name = "t2l_screen_test",
+    srcs = ["t2l_screen_test.py"],
+    data = [
+        "t2l_screen_driver.c",
+        "//boot:all_sources",
+        "//kits/SwitchFan:SwitchFan.h",
+        "//kits/SwitchFan:SwitchFanControl.h",
+    ],
+    deps = [
+        "//tools/package:t2l_params",
+        "//tools/package:t2l_screen",
+    ],
 )
 

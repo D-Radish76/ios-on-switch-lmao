@@ -1,0 +1,6 @@
+# derived_check.py on the Mac, commit 69c37ca14 (owner report 2026-12-04 13:27 JST), Homebrew clang version 23.1.7.
+# Comparable only with another run of the same clang; not the Linux hashes of erista-diag-image-hashes.txt, not Bazel package hashes.
+4c43196423d4d306e6c1367523ed2e63227717b092125ebedb3e9d5cebe2724b  diag_t4a1
+d7b450187d77800e087590c0b1b80480e44ab76082159bc7fe395d8dc0a2e91b  diag_t4a2
+75135794988a164b59c815b6046fd926ab4e9855d03aba535f2d235524932c91  diag_t2
+388ffdec69c0664d257bc25c7018693edda4bbae0f2d74679e85167813f4d089  diag_t2l

@@ -106,6 +106,7 @@ enum {
     D_T2L_PASSES,
     D_T2L_TEMPERATURES,
     D_T2L_HIGHEST_DUTY,
+    D_T2L_ELAPSED,
 #else
     D_T2_STOP,
     D_T2_WRITES_TRANSFERS,
@@ -183,7 +184,7 @@ _Static_assert(D_T1V3_ID_STATUS < R_RECORD_WORDS, "T1 v3 results fit the probe r
 #endif
 #ifdef SWITCH_DIAG_T2
 #ifdef SWITCH_DIAG_T2L
-_Static_assert(D_T2L_HIGHEST_DUTY < R_RECORD_WORDS, "T2-L results fit the probe record");
+_Static_assert(D_T2L_ELAPSED < R_RECORD_WORDS, "T2-L results fit the probe record");
 #else
 _Static_assert(D_T2_TIMES < R_RECORD_WORDS, "T2 results fit the probe record");
 #endif
@@ -643,6 +644,7 @@ static void report_t2(void)
     probe_record[D_T2L_PASSES] = (uint64_t)result.passes << 32 | result.taken;
     probe_record[D_T2L_TEMPERATURES] = (uint64_t)(uint32_t)result.first_millicelsius << 32 | (uint32_t)result.last_millicelsius;
     probe_record[D_T2L_HIGHEST_DUTY] = (uint64_t)(uint32_t)result.highest_millicelsius << 32 | result.highest_duty;
+    probe_record[D_T2L_ELAPSED] = result.elapsed_us << 32 | (uint32_t)result.longest_pass_us;
 }
 #else
 static void report_t2(void)
