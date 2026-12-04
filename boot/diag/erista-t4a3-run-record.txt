@@ -1,0 +1,15 @@
+# C2 (ios-diag-t4a3), one run on the Erista, no retry. Owner's report, 2026-12-05 00:32 JST. Transcribed, not a screen record file.
+board=ERISTA
+boot=0
+el1_state=PASS
+ptv_readback=C003D090
+config_readback=00008285
+start=success
+wait_lines_shown=6
+dark_after_last_line_s=about 40
+dark_for_s=about 3 minutes, no automatic return to hekate
+recovery=POWER held about 5 s, then RCM and the hekate payload by hand: succeeded
+# Not observed: the reset cause register, the console's state right after it went dark (RCM or not), what ran after the dark screen, the
+# rail state of anything. "Consistent with a WDT0 expiry reset" is the owner's reading and is the whole claim: the 40 s fits the derived
+# period (period 40, four expiries), but a reset was not read out.
+# C1 judge (owner, same message): CLEAN_PASS, judge exit 0. Card restore: 9 of 9 OK, 0 changed or missing.
