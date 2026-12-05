@@ -174,7 +174,12 @@ def _compile_loader(ctx, out, profile, layout_h, runs_h, constants, markers, hea
 _BOOT_ENABLE_TARGETS = {
     "erista_first_xnu": ["erista"],
     "erista_first_xnu_seeded": ["erista"],
+    "erista_ios17_boot": ["erista"],
 }
+
+# The one target that boots without the planned stop after VM done: the iOS 17 run the owner chose on 2026-12-05. The first XNU
+# targets keep their stop; this one may not have it.
+_FULL_RUN_TARGETS = ["erista_ios17_boot"]
 _BOARD_TABLE_PACKAGE = "kits/SwitchBoard"
 _BOARD_TABLE_NAME = "SwitchBoard.h"
 
@@ -197,7 +202,8 @@ def _derive_boards(ctx, out, release, smp, prebuilt, early_trace_check):
         (not release and not prebuilt, "a release profile or prebuilt loader"),
         (ctx.attr.require_early_trace, "no require_early_trace"),
         (early_trace_check != None, "no early-trace stamp"),
-        (ctx.attr.stop_after_vm, "no stop_after_vm"),
+        (ctx.attr.stop_after_vm != ctx.attr.full_run, "neither stop_after_vm nor full_run, or both"),
+        (ctx.attr.full_run == (ctx.label.name in _FULL_RUN_TARGETS), "full_run on a target that is not the iOS 17 boot, or off on it"),
         (not smp, "more than one core"),
     ):
         if not ok:
@@ -213,7 +219,7 @@ def _derive_boards(ctx, out, release, smp, prebuilt, early_trace_check):
     args.add("--board", rows[0])
     args.add("--header", real)
     args.add("--out", derived)
-    args.add_all(["--early-trace", "--stop-after-vm", "--single-core", "--profile", "debug"])
+    args.add_all(["--early-trace", "--full-run" if ctx.attr.full_run else "--stop-after-vm", "--single-core", "--profile", "debug"])
     args.add("--trace-stamp", early_trace_check)
     _run(ctx, ctx.executable._board_header, [args], [real, early_trace_check], [derived], "BoardHeader", "Deriving the board table that boots %s" % rows[0])
     return derived
@@ -251,6 +257,8 @@ def _boot_package_impl(ctx):
 
     # --- boot-args, overlay plan, ADT ------------------------------------------------------------------------------
     boot_args = out("boot-args.txt")
+    if ctx.attr.full_run and not ctx.attr.require_early_trace:
+        fail("%s: full_run needs require_early_trace" % ctx.label)
     if ctx.attr.stop_after_vm and not ctx.attr.require_early_trace:
         fail("%s: stop_after_vm needs require_early_trace (the stop is the trace build's)" % ctx.label)
     if ctx.attr.stop_after_vm and (ctx.attr.vm_reset_seconds < 1 or ctx.attr.vm_reset_seconds > 60):
@@ -642,6 +650,7 @@ boot_package = rule(
                   "stop_after_vm, one core and a debug profile",
         ),
         "private_seed": attr.bool(doc = "the ADT carries a per-install seed: no action of this target may be cached, locally or remotely"),
+        "full_run": attr.bool(doc = "enable_boot_rows without the stop after VM done: the iOS 17 boot, for the one target in _FULL_RUN_TARGETS"),
         "stop_after_vm": attr.bool(doc = "bake switch_stop_after_vm=<vm_reset_seconds> into the boot-args: the trace kernel resets the console that long after arm_vm_init returned"),
         "vm_reset_seconds": attr.int(default = 15, doc = "the wait of stop_after_vm, 1 to 60 seconds; a setting, not a safe duration"),
         "require_early_trace": attr.bool(doc = "refuse a release profile, and a kernel whose start.s was not built with early_trace"),

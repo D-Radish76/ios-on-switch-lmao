@@ -15,6 +15,11 @@
 set -eu
 action="$1"; shift
 FILES="bootloader/ini/ios.ini bootloader/res/icon_ios_hue.bmp switchroot/ios/bl31.bin switchroot/ios/bl33.bin switchroot/ios/bootlogo.bmp"
+# The iOS 17 boot adds files that must be new on the card (for example bootloader/payloads/install-ios.bin when the root partition is
+# still to be written): EXTRA_FILES="path ..." lists them, relative to the package. They are never stashed or overwritten, a name
+# already on the card refuses, and restore removes each one only if it still hashes as recorded.
+EXTRA="${EXTRA_FILES:-}"
+FILES="$FILES $EXTRA"
 record="${RECORD:-$HOME/first-xnu-record.txt}"
 if command -v shasum >/dev/null; then SHA="shasum -a 256"; else SHA=sha256sum; fi
 sha() { $SHA "$@"; }
@@ -33,6 +38,7 @@ card_ok() {
   card="${1%/}"
   [ -d "$card/bootloader" ] && [ -d "$card/switchroot" ] || die "$card does not look like the hekate card"
   [ ! -e "$card/$stash" ] || die "$card/$stash already exists: look at it, nothing is moved over it"
+  for f in $EXTRA; do [ ! -e "$card/$f" ] || die "$f is already on the card: extra files are never overwritten"; done
 }
 against_record() { # DIR
   (cd "$1" && sha -c "$record") || die "a file differs from the record $record"
@@ -63,7 +69,7 @@ case "$action" in
     [ -e "$card/bootloader/res/icon_ios_hue.bmp" ] && mv -n "$card/bootloader/res/icon_ios_hue.bmp" "$card/$stash/res/"
     [ -d "$card/switchroot/ios" ] && mv -n "$card/switchroot/ios" "$card/$stash/switchroot-ios"
     mkdir -p "$card/bootloader/ini" "$card/bootloader/res" "$card/switchroot/ios"
-    for f in $FILES; do cp -n "$pkg/$f" "$card/$f"; done
+    for f in $FILES; do mkdir -p "$(dirname "$card/$f")"; cp -n "$pkg/$f" "$card/$f"; done
     sync
     against_record "$card"; echo "copied and hashed on the card (5 files); eject, re-insert, then run verify"
     list "$card" > "$HOME/first-xnu-after.txt"

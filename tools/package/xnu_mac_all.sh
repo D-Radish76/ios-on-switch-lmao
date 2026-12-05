@@ -63,6 +63,8 @@ if bazel build "${flags[@]}" --config=release //boot:erista_first_xnu >/dev/null
 step "board gate, analysis only"
 off=$(bazel aquery "${flags[@]}" --//kernel:early_trace=true 'mnemonic("BoardHeader|BoardAgree", //boot:erista_first_xnu)' 2>&1)
 echo "$off" | grep -q "BoardHeader" && fail "gate off but a BoardHeader action exists" || echo "flag off: no BoardHeader action"
+off17=$(bazel aquery "${flags[@]}" --//kernel:early_trace=true 'mnemonic("BoardHeader|BoardAgree", //boot:erista_ios17_boot)' 2>&1)
+echo "$off17" | grep -q "BoardHeader" && fail "iOS 17 gate off but a BoardHeader action exists" || echo "iOS 17 flag off: no BoardHeader action"
 
 step "tests"
 bazel test --keep_going --test_output=errors "${flags[@]}" \

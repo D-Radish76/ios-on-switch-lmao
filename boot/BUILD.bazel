@@ -231,6 +231,34 @@ boot_entry(
     tags = ["manual"],
 )
 
+# The Erista's iOS 17 boot (ERISTA_IOS17_DIRECT_BOOT.md): the first XNU package's trace kernel, one core and features 0, with no planned stop
+# after VM done. It has its own flag, so the first XNU permission cannot build it, and the real board table keeps the Erista at boot 0
+# without the flag. Not approved to build with the flag on.
+bool_flag(
+    name = "erista_ios17_boot_run",
+    build_setting_default = False,
+)
+
+config_setting(
+    name = "erista_ios17_boot_run_on",
+    flag_values = {":erista_ios17_boot_run": "True"},
+)
+
+boot_entry(
+    name = "erista_ios17_boot",
+    adt = ":erista_adt",
+    dtb = "//bazel/pinned:firmware/erista-sku0.dtb",
+    out = "erista-ios17-boot",
+    enable_boot_rows = select({
+        ":erista_ios17_boot_run_on": ["erista"],
+        "//conditions:default": [],
+    }),
+    full_run = True,
+    require_early_trace = True,
+    smp = ":single_core",
+    tags = ["manual"],
+)
+
 # What the loader would link to once the Erista's row boots and brings its MC values (carveout.h, every row's values
 # in). Only its loader.uboot.bin is exposed, so there is no package to put on a card: a build that links is a loader
 # below the stamps slot (link.ld ASSERT).

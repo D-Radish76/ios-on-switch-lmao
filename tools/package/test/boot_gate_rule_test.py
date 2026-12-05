@@ -28,18 +28,18 @@ IMPL = function('_boot_package_impl')
 
 
 class Allowlist(unittest.TestCase):
-    def test_only_the_two_first_xnu_targets_may_enable_a_row_and_only_the_erista(self) -> None:
+    def test_only_the_three_run_targets_may_enable_a_row_and_only_the_erista(self) -> None:
         table = re.search(r'_BOOT_ENABLE_TARGETS = \{(.*?)\n\}', DEFS, re.DOTALL).group(1)
         self.assertEqual(
-            [('erista_first_xnu', 'erista'), ('erista_first_xnu_seeded', 'erista')],
+            [('erista_first_xnu', 'erista'), ('erista_first_xnu_seeded', 'erista'), ('erista_ios17_boot', 'erista')],
             re.findall(r'"(\w+)": \["(\w+)"\]', table),
         )
 
     def test_the_other_packages_do_not_name_the_attribute(self) -> None:
         for name in ('package', 'erista_package', 'erista_rows_work'):
             self.assertNotIn('enable_boot_rows', target(name), name)
-        self.assertEqual(2, len(re.findall(r'enable_boot_rows = select\(', BUILD)))
-        self.assertEqual(2, len(re.findall(r'enable_boot_rows', BUILD)))
+        self.assertEqual(3, len(re.findall(r'enable_boot_rows = select\(', BUILD)))
+        self.assertEqual(3, len(re.findall(r'enable_boot_rows', BUILD)))
 
     def test_the_two_targets_enable_it_only_behind_the_off_by_default_flag(self) -> None:
         for name in ('erista_first_xnu', 'erista_first_xnu_seeded'):
@@ -55,13 +55,45 @@ class Allowlist(unittest.TestCase):
         self.assertNotRegex(DEFS, r'"enable_boot_rows": attr\.string_list\([^)]*default')
 
 
+class FullRun(unittest.TestCase):
+    def test_the_ios17_boot_has_its_own_off_by_default_flag(self) -> None:
+        text = target('erista_ios17_boot')
+        self.assertIn(':erista_ios17_boot_run_on": ["erista"]', text)
+        self.assertIn('"//conditions:default": []', text)
+        self.assertNotIn('erista_boot_run_on', text)
+        flag = re.search(r'bool_flag\(\n    name = "erista_ios17_boot_run",\n    build_setting_default = (\w+),', BUILD)
+        self.assertEqual('False', flag.group(1))
+        for name in ('erista_first_xnu', 'erista_first_xnu_seeded'):
+            self.assertNotIn('erista_ios17_boot_run_on', target(name))
+
+    def test_the_ios17_boot_has_no_stop_and_the_first_xnu_targets_have_no_full_run(self) -> None:
+        text = target('erista_ios17_boot')
+        self.assertIn('full_run = True', text)
+        self.assertNotIn('stop_after_vm', text)
+        self.assertIn('require_early_trace = True', text)
+        self.assertIn('smp = ":single_core"', text)
+        for name in ('erista_first_xnu', 'erista_first_xnu_seeded'):
+            self.assertNotIn('full_run', target(name))
+            self.assertIn('stop_after_vm = True', target(name))
+
+    def test_only_that_target_may_be_a_full_run_and_exactly_one_of_stop_and_full_run_is_demanded(self) -> None:
+        self.assertEqual(['erista_ios17_boot'], re.findall(r'"(\w+)"', re.search(r'_FULL_RUN_TARGETS = \[(.*?)\]', DEFS).group(1)))
+        self.assertIn('ctx.attr.stop_after_vm != ctx.attr.full_run', DERIVE)
+        self.assertIn('ctx.attr.full_run == (ctx.label.name in _FULL_RUN_TARGETS)', DERIVE)
+        self.assertIn('"--full-run" if ctx.attr.full_run else "--stop-after-vm"', DERIVE)
+
+    def test_the_other_packages_do_not_name_full_run(self) -> None:
+        for name in ('package', 'erista_package', 'erista_rows_work'):
+            self.assertNotIn('full_run', target(name), name)
+
+
 class Conditions(unittest.TestCase):
     def test_each_condition_fails_the_analysis(self) -> None:
         for condition, reason in (
             ('not release and not prebuilt', 'a release profile or prebuilt loader'),
             ('ctx.attr.require_early_trace', 'no require_early_trace'),
             ('early_trace_check != None', 'no early-trace stamp'),
-            ('ctx.attr.stop_after_vm', 'no stop_after_vm'),
+            ('ctx.attr.stop_after_vm != ctx.attr.full_run', 'neither stop_after_vm nor full_run, or both'),
             ('not smp', 'more than one core'),
         ):
             self.assertIn(f'({condition}, "{reason}")', DERIVE, condition)
@@ -77,7 +109,7 @@ class Conditions(unittest.TestCase):
 
     def test_the_tool_is_told_every_condition_again(self) -> None:
         self.assertIn(
-            'args.add_all(["--early-trace", "--stop-after-vm", "--single-core", "--profile", "debug"])', DERIVE
+            'args.add_all(["--early-trace", "--full-run" if ctx.attr.full_run else "--stop-after-vm", "--single-core", "--profile", "debug"])', DERIVE
         )
         self.assertIn('args.add("--board", rows[0])', DERIVE)
         self.assertIn('args.add("--trace-stamp", early_trace_check)', DERIVE)

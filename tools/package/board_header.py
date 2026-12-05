@@ -2,13 +2,13 @@
 """Derives the board table one package boots a row from, while kits/SwitchBoard/SwitchBoard.h keeps that row at boot 0.
 
     board_header.py derive --board erista --header SwitchBoard.h --out OUT \
-        --early-trace --stop-after-vm --single-core --profile debug --trace-stamp early-trace.ok
+        --early-trace --stop-after-vm --single-core --profile debug --trace-stamp early-trace.ok    (or --full-run in place of --stop-after-vm)
     board_header.py verify --board erista --header SwitchBoard.h --derived OUT
     board_header.py agree --derived OUT --script boot-script.txt --stamp OK
 
 derive writes a copy of the header whose only difference is that row's boot field, 0 to 1. It refuses unless every
-condition of the first-XNU diagnostic is stated on the command line, so a package that cannot state them cannot get a
-booting row. The stamp is the one first_xnu_check.py writes after finding the trace in the kernel, and derive refuses
+condition of the run is stated on the command line, so a package that cannot state them cannot get a booting row. A run is
+either the first-XNU diagnostic (--stop-after-vm) or the iOS 17 boot with no planned stop (--full-run); never both, never neither. The stamp is the one first_xnu_check.py writes after finding the trace in the kernel, and derive refuses
 without it. The row's other fields are pinned here: a header that changed them is refused until this file changes too.
 """
 
@@ -68,11 +68,11 @@ def checked_row(header: str, board: str) -> dict:
     return row
 
 
-def derive(header: str, board: str, *, early_trace: bool, stop_after_vm: bool, single_core: bool, profile: str) -> str:  # noqa: PLR0913
+def derive(header: str, board: str, *, early_trace: bool, stop_after_vm: bool, single_core: bool, profile: str, full_run: bool = False) -> str:  # noqa: PLR0913
     for ok, reason in (
         (profile == 'debug', f'the {profile} profile'),
         (early_trace, 'no early_trace kernel'),
-        (stop_after_vm, 'no stop_after_vm'),
+        (stop_after_vm != full_run, 'neither stop_after_vm nor full_run, or both'),
         (single_core, 'more than one core'),
     ):
         if not ok:
@@ -112,7 +112,7 @@ def main() -> None:
     parser.add_argument('--stamp', type=Path)
     parser.add_argument('--profile', default='')
     parser.add_argument('--trace-stamp', type=Path)
-    for flag in ('early-trace', 'stop-after-vm', 'single-core'):
+    for flag in ('early-trace', 'stop-after-vm', 'full-run', 'single-core'):
         parser.add_argument(f'--{flag}', action='store_true')
     args = parser.parse_args()
     if args.command == 'derive':
@@ -123,6 +123,7 @@ def main() -> None:
             args.board,
             early_trace=args.early_trace,
             stop_after_vm=args.stop_after_vm,
+            full_run=args.full_run,
             single_core=args.single_core,
             profile=args.profile,
         )

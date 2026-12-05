@@ -46,8 +46,10 @@ class CardXnu(unittest.TestCase):
     def tearDown(self):
         self.scratch.cleanup()
 
+    extra = ''
+
     def run_script(self, *args):
-        env = dict(os.environ, HOME=str(self.home))
+        env = dict(os.environ, HOME=str(self.home), EXTRA_FILES=self.extra)
         return subprocess.run(['bash', str(SCRIPT), *map(str, args)], capture_output=True, text=True, env=env)
 
     def card_state(self):
@@ -60,7 +62,7 @@ class CardXnu(unittest.TestCase):
     def test_record_hashes_the_five_card_files_only_and_is_not_overwritten(self):
         self.assertEqual(self.run_script('record', self.pkg).returncode, 0)
         lines = (self.home / 'first-xnu-record.txt').read_text().splitlines()
-        self.assertEqual(sorted(l.split()[1] for l in lines), sorted(n for n in PKG_FILES if n.split('/')[0] in ('bootloader', 'switchroot')))
+        self.assertEqual(sorted(l.split()[1] for l in lines), sorted([n for n in PKG_FILES if n.split('/')[0] in ('bootloader', 'switchroot')] + self.extra.split()))
         self.assertNotEqual(self.run_script('record', self.pkg).returncode, 0)
 
     def test_check_reads_only_and_a_changed_package_is_refused(self):
@@ -123,3 +125,25 @@ class CardXnu(unittest.TestCase):
         (self.card / 'switchroot/ios/bl33.bin').write_bytes(b'someone else')
         self.assertNotEqual(self.run_script('restore', self.card, *APPROVED).returncode, 0)
         self.assertEqual((self.card / 'switchroot/ios/bl33.bin').read_bytes(), b'someone else')
+
+
+class CardXnuExtra(CardXnu):
+    extra = 'bootloader/payloads/install-ios.bin'
+
+    def setUp(self):
+        super().setUp()
+        put(self.pkg, {'bootloader/payloads/install-ios.bin': b'installer'})
+
+    def test_an_extra_file_is_copied_recorded_and_removed_again(self):
+        before = self.card_state()
+        self.ready()
+        self.assertEqual(self.run_script('apply', self.pkg, self.card, *APPROVED).returncode, 0)
+        self.assertEqual(self.card_state()['bootloader/payloads/install-ios.bin'], b'installer')
+        self.assertEqual(self.run_script('verify', self.card).returncode, 0)
+        self.assertEqual(self.run_script('restore', self.card, *APPROVED).returncode, 0)
+        self.assertEqual(self.card_state(), before)
+
+    def test_an_extra_file_already_on_the_card_refuses_the_check(self):
+        put(self.card, {'bootloader/payloads/install-ios.bin': b'other'})
+        self.assertEqual(self.run_script('record', self.pkg).returncode, 0)
+        self.assertNotEqual(self.run_script('check', self.pkg, self.card).returncode, 0)

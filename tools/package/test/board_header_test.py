@@ -97,6 +97,14 @@ class Refusals(unittest.TestCase):
     def test_no_stop_after_vm_is_refused(self) -> None:
         self.assertIn('stop_after_vm', refused(self, stop_after_vm=False))
 
+    def test_a_full_run_is_a_run_without_stop_after_vm_and_never_both_or_neither(self) -> None:
+        text = derive(HEADER, 'erista', **{**ALL, 'stop_after_vm': False, 'full_run': True})
+        self.assertEqual(text, derive(HEADER, 'erista', **ALL))
+        self.assertIn('both', refused(self, stop_after_vm=True, full_run=True))
+        self.assertIn('neither', refused(self, stop_after_vm=False, full_run=False))
+        for missing in ({'early_trace': False}, {'single_core': False}, {'profile': 'release'}):
+            self.assertTrue(refused(self, stop_after_vm=False, full_run=True, **missing))
+
     def test_more_than_one_core_is_refused(self) -> None:
         self.assertIn('core', refused(self, single_core=False))
 
