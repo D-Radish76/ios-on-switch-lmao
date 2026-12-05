@@ -29,3 +29,14 @@ Nothing here is approved to run. Each step that writes needs its own written wor
 - A hang that does not panic: hold POWER about 5 s, then RCM. Do not rely on a watchdog reset returning to hekate.
 - Limit the first run to a time the owner sets. Nothing in the kernel ends it.
 - The fan protection has two gaps by design: the span before `switch_root_boot_prepare` is unmonitored, and in a total kernel hang the start cap's thread call and the fan timer do not run (`ERISTA_IOS17_DIRECT_BOOT.md`).
+
+## A later package on a card that already ran
+
+When a new build replaces the one on the card, the container, the stash and the old record stay. Only the FAT files whose hash changed are rewritten. The script refuses unless the card holds exactly the old record's files, and writes nothing to any partition.
+
+1. Build as in step 1 above. The record `~/ios17-record.txt` is not overwritten, so give the new one its own name: `RECORD=~/ios17-record-2.txt tools/package/card_ios17.sh record PKG2`.
+2. `RECORD=~/ios17-record-2.txt tools/package/card_ios17.sh update-check PKG2 CARD ~/ios17-record.txt` (reads only). It lists which files are replaced and which are kept.
+3. After the owner's written word `ios-ios17-boot` for this write: the same line with `update` and `--approved ios-ios17-boot` at the end.
+4. Eject, re-insert, `RECORD=~/ios17-record-2.txt tools/package/card_ios17.sh verify CARD`.
+
+Each file is copied beside its target as `.new`, hashed, then renamed over it. A `.new` left by an interrupted run makes the next run refuse. `restore` afterwards needs the newer record. To go back, run the same steps with the old package and swap the two records.

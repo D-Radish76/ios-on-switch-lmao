@@ -564,7 +564,9 @@ arm_init(
 
 	/* Setup debugging output. */
 	const unsigned int serial_exists = serial_init();
+	switch_boot_mark(SWITCH_BOOT_SERIAL_INIT);
 	kernel_startup_initialize_upto(STARTUP_SUB_KPRINTF);
+	switch_boot_mark(SWITCH_BOOT_KPRINTF);
 	kprintf("kprintf initialized\n");
 
 	serialmode = 0;
@@ -609,6 +611,7 @@ arm_init(
 
 	/* setup console output */
 	PE_init_printf(FALSE);
+	switch_boot_mark(SWITCH_BOOT_CONSOLE);
 
 #if __arm64__
 #if DEBUG
@@ -618,7 +621,9 @@ arm_init(
 
 	cpu_machine_idle_init(TRUE);
 
+	switch_boot_mark(SWITCH_BOOT_PLATFORM_ENTER);
 	PE_init_platform(TRUE, &BootCpuData);
+	switch_boot_mark(SWITCH_BOOT_PLATFORM_DONE);
 	switch_diag_stage("platform interrupts initialized");
 
 #if __arm64__
@@ -685,6 +690,7 @@ arm_init(
 	 * against string vulnerabilities
 	 */
 	__stack_chk_guard &= ~(0xFFULL << 8);
+	switch_boot_mark(SWITCH_BOOT_MACHINE_STARTUP);
 	machine_startup(args);
 }
 

@@ -11,6 +11,7 @@
 #   random_seed_source_test   the order of the first random-seed consumers and the gates ERISTA_RANDOM_SEED.md rests on
 #   sd_audit_source_test      the SD driver facts ERISTA_FIRST_XNU_BOOT.md's audit rests on: PMIC writers, the HIDREV skip, the
 #                             partition gate, the extension-register writes
+#   boot_trace_source_test    the post VM marks: their order against the source, debug only, attached only past VM done
 #   vm_done_source_test       SwitchVmDone.c: where it is called, that it is debug only, its one firmware call, the timer registers
 #   vm_reset_test             SwitchVmReset.h: the boot-arg (1 to 60, duplicates and overflow refused) and the tick arithmetic
 #
@@ -26,6 +27,7 @@ host_library(
     name = "debug_view",
     srcs = [
         "switch_diag_debug_view.c",
+        "//diagnostics/switch:SwitchBootMark.h",
         "//diagnostics/switch:SwitchDiag.h",
     ],
     hdrs = ["switch_diag_debug_view.h"],
@@ -40,6 +42,7 @@ host_test(
     name = "switch_diag_release_test",
     srcs = [
         "switch_diag_release_test.cpp",
+        "//diagnostics/switch:SwitchBootMark.h",
         "//diagnostics/switch:SwitchDiag.h",
     ],
     data = ["//diagnostics/switch:SwitchDiagHud.c"],
@@ -151,5 +154,29 @@ py_test(
         "//diagnostics/switch:SwitchVmDone.c",
         "//kernel/xnu-10063.141.1/osfmk:arm/arm_init.c",
         "//tools/package:sources",
+    ],
+)
+
+py_test(
+    name = "boot_trace_source_test",
+    srcs = ["boot_trace_source_test.py"],
+    data = [
+        "//diagnostics/switch:SwitchBootMark.h",
+        "//diagnostics/switch:SwitchBootTrace.c",
+        "//diagnostics/switch:SwitchDiagHud.c",
+        "//diagnostics/switch:SwitchRootBoot.c",
+        "//diagnostics/switch:SwitchVmDone.c",
+        "//diagnostics/switch:build_file",
+        "//drivers/SwitchPower:SwitchEristaFan.cpp",
+        "//drivers/SwitchPower:build_file",
+        "//kernel/switch:boot/bsd_init.c",
+        "//kernel/xnu-10063.141.1/bsd:kern/bsd_init.c",
+        "//kernel/xnu-10063.141.1/bsd:kern/kern_exec.c",
+        "//kernel/xnu-10063.141.1/osfmk:arm/arm_init.c",
+        "//kernel/xnu-10063.141.1/osfmk:kern/startup.c",
+        "//kernel/xnu-12377.121.6/bsd:kern/bsd_init.c",
+        "//kernel/xnu-12377.121.6/bsd:kern/kern_exec.c",
+        "//kernel/xnu-12377.121.6/osfmk:arm/arm_init.c",
+        "//kernel/xnu-12377.121.6/osfmk:kern/startup.c",
     ],
 )

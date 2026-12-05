@@ -110,8 +110,11 @@ void switch_diag_vm_done(void)
         (void)switch_diag_text(pixels, 16, 64, 704, "ARM_VM_INIT RETURNED AFTER STAGE 21", 104, SWITCH_WHITE);
         __asm__ volatile("dsb sy" ::: "memory");
     }
-    if (arg == SWITCH_VM_RESET_ABSENT)
+    if (arg == SWITCH_VM_RESET_ABSENT) {
+        /* Only a run that goes on past VM done draws further marks; the stop images' frame stays as the emulator judges it. */
+        switch_boot_trace_attach(pixels);
         return;
+    }
     if (arg == SWITCH_VM_RESET_INVALID) {
         message(pixels, "BAD SWITCH_STOP_AFTER_VM. NO RESET. HOLD POWER", SWITCH_RED);
         park();

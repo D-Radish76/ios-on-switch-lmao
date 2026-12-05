@@ -30,7 +30,7 @@ Everything between a Nintendo Switch (2017) and the first XNU instruction, in th
 | 19 | `boot/loader/loader.c:537` | SE2 seed mixing only if the board has `SWITCH_FEATURE_SE2` | None: the Erista row has no SE2 and keeps the pinned seed | The Erista DTB has one `se` node |
 | 20 | `boot/loader/loader.c:544` | `loader_enter_kernel(LOAD_ARGS, LOAD_ENTRY)` | None | |
 | 21 | `tools/package/native_oled_adt.py:186` (`generate_adt`) | Only the root identity and SoC naming follow the board. Everything else is the OLED's tree | An Erista ADT (panel, touch, PMIC set, SDMMC tuning, no SE2). Its own docstring says the tree is not usable until audited | DTB comparison in A-3 |
-| 22 | `diagnostics/switch/SwitchRootBoot.c:55-84` | Drivers start per feature bit. The Erista mask is 0, so the minimal set starts | Add bits only after the matching driver row in A-3 is closed | |
+| 22 | `diagnostics/switch/SwitchRootBoot.c:58-94` | Drivers start per feature bit. The Erista mask is 0, so the minimal set starts | Add bits only after the matching driver row in A-3 is closed | |
 | 23 | `boot/BUILD.bazel:28-33` (`SMP = True`) | Default build is four cores | `--//boot:smp=false` for the first boot (see A-2) | |
 | 24 | `native_gate` is compiled under `LOAD_NATIVE_GATES` (`loader.c:246`) | Release and normal builds define it. The diagnostics do not use this loader | None | |
 

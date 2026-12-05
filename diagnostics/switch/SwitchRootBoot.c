@@ -44,6 +44,7 @@ static void switch_board_driver(unsigned feature, int (*start)(void), const char
 {
     if (feature && !switch_board_has((enum switch_feature)feature))
         return;
+    switch_boot_note(name);
     if (start())
         printf("Switch: %s did not start\n", name);
 }
@@ -56,6 +57,7 @@ static void switch_board_driver(unsigned feature, int (*start)(void), const char
  * right after their sources (thermalmonitord rebuilds a partial list only every 20 s). */
 static void switch_board_thread(void *parameter __unused, wait_result_t result __unused)
 {
+    switch_boot_mark(SWITCH_BOOT_BOARD_THREAD);
     static const struct {
         unsigned feature; /* 0: runs on every board */
         int (*start)(void);
@@ -101,15 +103,20 @@ static void switch_board_start(void)
 
 void switch_root_boot_prepare(void)
 {
+    switch_boot_mark(SWITCH_BOOT_ROOT_PREPARE);
     switch_root_record_begin();
     /* A board whose fan service cannot start must not run on unwatched: this panics if no duty is set in time. */
     if (switch_board_has(SWITCH_FEATURE_ERISTA_FAN))
         switch_erista_fan_arm_start_cap();
     /* The SD block driver owns the controller and finds the APFS partition;
      * IOKit and APFS publish the container and volumes from there. */
+    switch_boot_mark(SWITCH_BOOT_SD_START);
     int error = switch_block_publish();
-    if (error)
+    if (error) {
+        switch_boot_fail(SWITCH_BOOT_SD_DONE);
         panic("Switch: SD block device publish failed (%d); see SwitchSD lines above", error);
+    }
+    switch_boot_mark(SWITCH_BOOT_SD_DONE);
     /* NVRAM controller: IODTNVRAM gains a backend and the "IONVRAM" resource is
      * published (AppleImage4's NVRAM writes wait on it forever). It keeps the
      * NVRAM in RAM until Data is mounted, then in /private/var/Switch/nvram.bin. */

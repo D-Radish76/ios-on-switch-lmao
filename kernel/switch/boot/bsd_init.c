@@ -73,6 +73,7 @@ void switch_boot_bufferinit_done(void)
 void switch_boot_vfs_ready(void)
 {
     switch_boot_load_apfs();
+    switch_boot_mark(SWITCH_BOOT_APFS_LOADED);
     switch_boot_load_mobile_graphics();
     /*
      * After IOMobileGraphicsFamily: IOGPUFamily then brings no new dependency (AppleARMPlatform, AMFI, IOSurface,
@@ -84,6 +85,10 @@ void switch_boot_vfs_ready(void)
 
 kern_return_t switch_boot_iokit_bsd_ready(kern_return_t result)
 {
+    if (result == KERN_SUCCESS)
+        switch_boot_mark(SWITCH_BOOT_BSD_READY);
+    else
+        switch_boot_fail(SWITCH_BOOT_BSD_READY);
     /*
      * The original IOSurface personality requires the genuine IOBSD resource. The default-off framebuffer instrument
      * may start only after publication.
@@ -105,6 +110,7 @@ void switch_boot_autoconf_done(void)
 
 void switch_boot_mountroot_begin(void)
 {
+    switch_boot_mark(SWITCH_BOOT_MOUNT_BEGIN);
     switch_root_event(6, 0, 0);
 }
 
@@ -112,9 +118,11 @@ void switch_boot_mountroot_done(int err)
 {
     if (!err) {
         switch_power_trail_mark(SWITCH_MARK_BOOT_ROOT);
+        switch_boot_mark(SWITCH_BOOT_ROOT_MOUNTED);
     }
     switch_root_event(7, err, 0);
     if (err) {
+        switch_boot_fail(SWITCH_BOOT_ROOT_MOUNTED);
         panic("native original root mount failed: %d", err);
     }
 }

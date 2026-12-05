@@ -47,7 +47,7 @@ the candidate. It is not written: it needs an approval and a place (`ArmCpu` own
 ## random-seed
 
 The loader mixes SE2's DRBG output into `/chosen/random-seed` (`seed.c`). The Erista has no SE2, so the pinned seed is
-used unchanged and every boot starts XNU's early generator from the same state (`pe_gen.c:178`, `arm_init.c:682` stack
+used unchanged and every boot starts XNU's early generator from the same state (`pe_gen.c:178`, `arm_init.c:687` stack
 guard). Candidates, in the order to try them:
 
 | Source | Per boot | Needs | Open |

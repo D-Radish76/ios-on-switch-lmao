@@ -7,7 +7,7 @@ Design and host checks (N7-E). Nothing here touches the Security Engine, and `bo
 | Order | Consumer | Where | Mark in a trace build |
 | --- | --- | --- | --- |
 | 1 | `early_random()` for the physmap slide, first call: `bootseed_init` reads `/chosen/random-seed` (the first 64 of 256 bytes) | `arm_vm_init.c:1884` | stage 18 |
-| 2 | `early_random()` for the stack guard | `arm_init.c:682` | after stage 21 |
+| 2 | `early_random()` for the stack guard | `arm_init.c:687` | after stage 21 |
 | 3 | The kernel PRNG (`cckprng`), initialised from the same seed and then fed by `entropy_provide` | `prng_random.c:275` | |
 | 4 | `write_random()` from a driver, later | `TegraSE.cpp` (after the AES, SHA and CMAC known answers) | board thread |
 

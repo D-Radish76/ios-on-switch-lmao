@@ -180,3 +180,19 @@ Decision on `reset_seen` (2026-12-05, from C2's one run): it stays **0**. What C
 | Pass | T3's verdict PASS, STOP `0000`, the timer line `STOPPED AFTER THE RAIL READ OFF`, hekate back by itself with no dark gap |
 | Window | arming to rail off is under 30 s (rail limit 15 s twice); the period is 40 |
 | Mac | owner, 2026-12-05 12:23 JST (Mac HEAD `e645db95a` on `4856c0dd6`): `mac_all.sh` ALL PASSED (Bazel 120 of 120, four packages, `derived_check` five images, T3-W MMIO audit PASSED with 20 + 6 addresses, package check IDENTICAL). bl33 `e134c963...a505`, loader `ecf5c333...8c40`; all five hashes are in `boot/diag/erista-t3w-package-hashes.txt`, so `card_run.sh ios-diag-t3w check` can run. SD card write and the device run are not approved |
+
+## iOS 17 direct boot, first real run
+
+Owner, 2026-12-05 14:29 JST, `//boot:erista_ios17_boot` at `4f60669a5` (boot=1), 64 GB card with a hybrid MBR/GPT (FAT32 15.3 GB, APFS 47.2 GB), iPadOS 17.7.11 (21H461) on it. Real `bl33.bin` SHA256 `880fe41ffea1b0eb67950d4955a0e2fb15745ddd695e8dd217aa29a5fa5610f3`. Card hashes 5 of 5 after the re-insert.
+
+| | |
+| --- | --- |
+| Observed | the Apple logo, the early marks of stages 1 to 21 in green, then the text `XNU VM INITIALIZED` and `ARM_VM_INIT RETURNED AFTER STAGE 21` |
+| Observed | no change on the screen for about 30 s; the owner powered off by hand, hekate came back; no retry |
+| Observed | Nyx 29 C before, 32.2 C after, a run of about 30 s |
+| Observed | the fan spinning. The owner does not count it as evidence that the new cooling service ran |
+| Established | `arm_vm_init` returned |
+| Not established | whether the kernel hung after that or only drew nothing: the kernel draws no text in graphics mode and there is no `-v` console |
+| Not established | whether the fan service, the SD driver or any later step ran, and what the fan service did |
+
+The next run uses the same package with the post VM marks (`ERISTA_IOS17_DIRECT_BOOT.md`, "Boot progress after VM done"). Nothing is drawn from them yet.

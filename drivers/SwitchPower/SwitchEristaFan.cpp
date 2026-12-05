@@ -23,6 +23,7 @@
 #include "../../kits/SwitchCAR/SwitchPMC.h"
 #include "../../kits/SwitchFan/SwitchEristaFan.h"
 #include "../../kits/SwitchMMIO/SwitchMMIOKernel.h"
+#include "../../diagnostics/switch/SwitchBootMark.h"
 #include "SwitchPower.h"
 
 namespace {
@@ -47,6 +48,7 @@ class SwitchEristaFan : public IOService {
     struct switch_fan_control control {};
     uint32_t duty = 0;
     bool sensorRunning = false;
+    bool sawReading = false;
     uint64_t startMs = 0;
 
     static void timerFired(OSObject *owner, IOTimerEventSource *sender);
@@ -184,7 +186,10 @@ void SwitchEristaFan::tick()
         sensorRunning = startSensor();
     if (sensorRunning && readByte(0x02, &status) && readByte(0x03, &config) && readByte(0x01, &high) &&
         readByte(0x10, &low)) {
-        (void)switch_fan_control_feed(&control, static_cast<uint32_t>(now), high, low, status, config);
+        if (switch_fan_control_feed(&control, static_cast<uint32_t>(now), high, low, status, config) && !sawReading) {
+            sawReading = true;
+            switch_boot_mark(SWITCH_BOOT_TMP451_OK);
+        }
     } else {
         switch_fan_control_fail(&control);
     }
@@ -229,13 +234,20 @@ bool SwitchEristaFan::start(IOService *provider)
             return false;
         }
     }
+    switch_boot_mark(SWITCH_BOOT_FAN_START);
     startMs = nowMs();
     IOLog("SwitchEristaFan: starting at %llu ms of uptime; nothing watched the temperature before this\n", startMs);
     const struct switch_fan_control_limits limits = switch_efan_limits();
     switch_fan_control_init(&control, &limits);
-    if (!bringUpRail())
+    if (!bringUpRail()) {
+        switch_boot_fail(SWITCH_BOOT_FAN_COOLING);
         return false;
+    }
     setDuty(SWITCH_ERISTA_FAN_SAFE_DUTY);
+    if (duty == SWITCH_ERISTA_FAN_SAFE_DUTY)
+        switch_boot_mark(SWITCH_BOOT_FAN_COOLING);
+    else
+        switch_boot_fail(SWITCH_BOOT_FAN_COOLING);
     __atomic_store_n(&gFanRunning, true, __ATOMIC_RELEASE);
     loop = IOWorkLoop::workLoop();
     timer = loop ? IOTimerEventSource::timerEventSource(this, &SwitchEristaFan::timerFired) : nullptr;

@@ -16,6 +16,9 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(switch_diag_user_syscall)
 _Static_assert(__builtin_types_compatible_p(__typeof__(switch_diag_stage), void(const char *)), "the stage line");
 _Static_assert(__builtin_types_compatible_p(__typeof__(switch_root_event), void(unsigned, int, uint64_t)),
                "the root record");
+_Static_assert(__builtin_types_compatible_p(__typeof__(switch_boot_mark), void(enum switch_boot_point)),
+               "the post VM marks");
+_Static_assert(__builtin_types_compatible_p(__typeof__(switch_boot_note), void(const char *)), "the post VM step line");
 
 int switch_diag_debug_view_hooks(void)
 {

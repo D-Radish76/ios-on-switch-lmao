@@ -16,12 +16,12 @@ STAGE_CALLS = {
 }  # fmt: skip
 
 CITED_LINES = (
-    ('bsd/kern/bsd_init.c', 699, 'IOKitInitializeTime'), ('bsd/kern/bsd_init.c', 808, 'bsd_autoconf'),
-    ('bsd/kern/bsd_init.c', 809, 'switch_boot_autoconf_done'), ('bsd/kern/bsd_init.c', 898, 'vfs_mountroot'),
-    ('bsd/kern/bsd_init.c', 1098, 'vm_init_before_launchd'), ('bsd/kern/bsd_init.c', 1110, 'load_init_program'),
+    ('bsd/kern/bsd_init.c', 700, 'IOKitInitializeTime'), ('bsd/kern/bsd_init.c', 809, 'bsd_autoconf'),
+    ('bsd/kern/bsd_init.c', 810, 'switch_boot_autoconf_done'), ('bsd/kern/bsd_init.c', 899, 'vfs_mountroot'),
+    ('bsd/kern/bsd_init.c', 1099, 'vm_init_before_launchd'), ('bsd/kern/bsd_init.c', 1111, 'load_init_program'),
     ('iokit/bsddev/IOKitBSDInit.cpp', 795, 'waitForMatchingService'), ('iokit/bsddev/IOKitBSDInit.cpp', 823, 'root-matching'),
-    ('iokit/Kernel/IOStartIOKit.cpp', 93, 'switch_pmic_start'), ('osfmk/kern/startup.c', 821, 'PE_init_iokit'),
-    ('osfmk/arm/arm_init.c', 548, 'arm_vm_init'), ('osfmk/arm/arm_init.c', 688, 'machine_startup'),
+    ('iokit/Kernel/IOStartIOKit.cpp', 93, 'switch_pmic_start'), ('osfmk/kern/startup.c', 824, 'PE_init_iokit'),
+    ('osfmk/arm/arm_init.c', 548, 'arm_vm_init'), ('osfmk/arm/arm_init.c', 694, 'machine_startup'),
     ('osfmk/arm/rtclock.c', 85, 'rtclock_early_init'), ('osfmk/arm64/cpu.c', 734, 'cpu_init'),
     ('osfmk/arm64/machine_routines.c', 998, 'ml_parse_cpu_topology'), ('config/recipes_development.bzl', 14, 'BCM2837'),
     ('osfmk/arm/arm_init.c', 566, 'serial_init'), ('pexpert/arm/pe_serial.c', 792, 'serial_init'),

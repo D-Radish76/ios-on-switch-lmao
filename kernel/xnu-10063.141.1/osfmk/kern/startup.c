@@ -557,6 +557,7 @@ kernel_bootstrap(void)
 
 	code_signing_config_t cs_config;
 
+	switch_boot_mark(SWITCH_BOOT_BOOTSTRAP);
 	printf("%s\n", version); /* log kernel version */
 
 	scale_setup();
@@ -725,6 +726,7 @@ static void
 kernel_bootstrap_thread(void)
 {
 	processor_t processor = current_processor();
+	switch_boot_mark(SWITCH_BOOT_BOOTSTRAP_THREAD);
 
 #if (DEVELOPMENT || DEBUG)
 	platform_stall_panic_or_spin(PLATFORM_STALL_XNU_LOCATION_KERNEL_BOOTSTRAP);
@@ -818,7 +820,9 @@ kernel_bootstrap_thread(void)
 
 #ifdef  IOKIT
 	kernel_bootstrap_log("PE_init_iokit");
+	switch_boot_mark(SWITCH_BOOT_IOKIT_ENTER);
 	PE_init_iokit();
+	switch_boot_mark(SWITCH_BOOT_IOKIT_DONE);
 #endif
 
 	assert(ml_get_interrupts_enabled() == FALSE);

@@ -24,7 +24,7 @@ audits it.
 | `/arm-io/intc` compatible | `arm,cortex-a15-gic` | DTB | ArmGIC match | matches |
 | `/cpus/cpu0` | reg 0, state running, `arm,cortex-a57`, timebase 19.2 MHz | DTB `/cpus/cpu@0` and `/timer` clock-frequency; CNTFRQ and MIDR read by D0 | `pe_identify_machine.c:64-70` (state and timebase), `ArmCpu.cpp:329` (reg) | matches. Only the running core is read for the timebase |
 | `/psci` | absent | single core | `ArmCpu.cpp` PSCI conduit (`psciConduit`) | no secondary core is started |
-| `/chosen` dram-base, dram-size | `0x80000000`, 4 GiB | both measured banks lie inside it (`memory.c:205` checks the exact banks) | `osfmk/arm/arm_init.c:584-593` | same as the OLED, and the banks are equal |
+| `/chosen` dram-base, dram-size | `0x80000000`, 4 GiB | both measured banks lie inside it (`memory.c:205` checks the exact banks) | `osfmk/arm/arm_init.c:586-595` | same as the OLED, and the banks are equal |
 | `/chosen` switch-sd-reference, switch-ram-ledger, root-matching, nvram proxy | as the OLED's | board independent | `SwitchSD.c:594`, loader `memory.c`, IODTNVRAM | not Erista specific |
 | `/chosen` random-seed | pinned, mixed by the loader | board independent. The Erista has no SE2, so the loader keeps the pinned seed | `pe_gen.c:178` | open: every Erista boot would start from the same seed |
 | `/memory-map`, `/defaults`, `/options`, `/product` | as the OLED's | board independent | arm_vm_init, XNU | not Erista specific |

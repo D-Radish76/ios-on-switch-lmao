@@ -188,6 +188,7 @@ void switch_diag_hud_init(const boot_args *args, int cpus)
 
 void switch_diag_stage(const char *message)
 {
+    switch_boot_note(message);
     if (!switch_diag_record.ready || switch_diag_record.panicked)
         return;
     boolean_t previous = ml_set_interrupts_enabled(FALSE);

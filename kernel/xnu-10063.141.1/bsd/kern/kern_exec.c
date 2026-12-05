@@ -8937,7 +8937,10 @@ load_init_program_at_path(proc_t p, user_addr_t scratch_addr, const char* path, 
 
 #if defined(XNU_SWITCH_VERIFIED_ROOT) && XNU_SWITCH_VERIFIED_ROOT
 	error=execve(p, &init_exec_args, retval);
-	if (!strcmp(path,"/sbin/launchd")) switch_root_event(13,error,0);
+	if (!strcmp(path,"/sbin/launchd")) {
+		switch_root_event(13,error,0);
+		if (error) switch_boot_fail(SWITCH_BOOT_LAUNCHD_EXEC);
+	}
 	return error;
 #else
 	return execve(p, &init_exec_args, retval);
@@ -8987,6 +8990,7 @@ void
 load_init_program(proc_t p)
 {
 	switch_diag_stage("launchd exec attempt - EL0 not established");
+	switch_boot_mark(SWITCH_BOOT_LAUNCHD_EXEC);
 	uint32_t i;
 	int error;
 	vm_map_t map = current_map();

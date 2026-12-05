@@ -19,7 +19,8 @@ extern "C" {
 
 #if !defined(switch_diag_user_syscall) || !defined(switch_diag_stage) || !defined(switch_diag_process_event) ||  \
     !defined(switch_diag_console_active) || !defined(switch_diag_console_putc) || !defined(switch_root_event) || \
-    !defined(switch_root_data_ownership) || !defined(switch_root_record_begin) || !defined(switch_root_record_stage)
+    !defined(switch_root_data_ownership) || !defined(switch_root_record_begin) || !defined(switch_root_record_stage) || \
+    !defined(switch_boot_mark) || !defined(switch_boot_fail) || !defined(switch_boot_note)
 #error "a release kernel's debug hooks are macros"
 #endif
 #if defined(switch_diag_panic) || defined(switch_diag_init) || defined(switch_diag_early_stage) || \
@@ -49,6 +50,9 @@ TEST(SwitchDiagRelease, DebugHooksNeverEvaluateTheirArguments)
     switch_root_data_ownership(uint64_t{0}, Evaluate(), uint64_t{0});
     switch_root_record_stage(Evaluate());
     switch_root_record_begin();
+    switch_boot_mark(static_cast<switch_boot_point>(Evaluate()));
+    switch_boot_fail(static_cast<switch_boot_point>(Evaluate()));
+    switch_boot_note(Evaluate() ? "step" : "");
     EXPECT_EQ(evaluated, 0);
     EXPECT_EQ(Evaluate(), 1) << "a call outside the hooks counts";
     EXPECT_EQ(switch_diag_console_active(), 0);

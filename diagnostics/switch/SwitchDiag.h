@@ -2,6 +2,7 @@
 #define SWITCH_XNU_DIAG_H
 #include <stdarg.h>
 #include <stdint.h>
+#include "SwitchBootMark.h"
 struct boot_args;
 /* Release kernels keep the root boot, the early exception screen and the panic entry. Every other hook here is debug
  * kernels' only: in release it is a macro whose arguments are type-checked and never evaluated, so XNU's one-line hooks
@@ -47,6 +48,7 @@ int switch_diag_console_active(void);
 void switch_diag_console_putc(char c);
 void switch_diag_process_event(int pid, const char *name, const char *event, int status);
 void switch_diag_vm_done(void);
+void switch_boot_trace_attach(volatile uint32_t *framebuffer);
 #else
 #define switch_diag_vm_done() ((void)0)
 #define switch_diag_user_syscall(code, error, pid, pc, cpsr, result) \

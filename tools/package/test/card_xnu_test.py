@@ -177,3 +177,122 @@ class CardIos17(CardXnu):
         self.assertEqual(self.run_script('apply', self.pkg, self.card, '--approved', 'ios-ios17-boot').returncode, 0)
         self.assertTrue((self.card / '_ios17_stash').is_dir())
         self.assertFalse((self.card / '_first_xnu_stash').exists())
+
+
+class CardIos17Update(unittest.TestCase):
+    """A later package on a card that apply already did: only changed FAT files are written, the stash and the old record stay."""
+
+    approved = ('--approved', 'ios-ios17-boot')
+
+    def setUp(self):
+        self.scratch = tempfile.TemporaryDirectory()
+        root = Path(self.scratch.name)
+        self.pkg, self.pkg2, self.card, self.home = root / 'pkg', root / 'pkg2', root / 'card', root / 'home'
+        self.home.mkdir()
+        self.old_record = self.home / 'ios17-record.txt'
+        self.new_record = self.home / 'ios17-record-2.txt'
+        put(self.pkg, PKG_FILES)
+        put(self.pkg2, PKG_FILES)
+        (self.pkg2 / 'switchroot/ios/bl33.bin').write_bytes(b'bl33 second build')
+        (self.pkg2 / 'bootloader/ini/ios.ini').write_bytes(PKG_FILES['bootloader/ini/ios.ini'] + b'\n')
+        put(self.card, OLD)
+        (self.card / 'APFS-container-stand-in').write_bytes(b'untouched')
+        self.original = self.card_state()
+        self.assertEqual(self.script('record', self.pkg, record=self.old_record).returncode, 0)
+        self.script('check', self.pkg, self.card, record=self.old_record)
+        done = self.script('apply', self.pkg, self.card, *self.approved, record=self.old_record)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.script('record', self.pkg2, record=self.new_record).returncode, 0)
+
+    def tearDown(self):
+        self.scratch.cleanup()
+
+    def script(self, *args, record):
+        env = dict(os.environ, HOME=str(self.home), RECORD=str(record), EXTRA_FILES='')
+        wrapper = SCRIPT.with_name('card_ios17.sh')
+        return subprocess.run(['bash', str(wrapper), *map(str, args)], capture_output=True, text=True, env=env)
+
+    def update_check(self):
+        return self.script('update-check', self.pkg2, self.card, self.old_record, record=self.new_record)
+
+    def update(self, *approval):
+        return self.script('update', self.pkg2, self.card, self.old_record, *approval, record=self.new_record)
+
+    def card_state(self):
+        return {str(p.relative_to(self.card)): p.read_bytes() for p in sorted(self.card.rglob('*')) if p.is_file()}
+
+    def test_update_check_reads_only_and_names_what_would_change(self):
+        before = self.card_state()
+        checked = self.update_check()
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+        self.assertEqual(self.card_state(), before)
+        self.assertIn('replaced  switchroot/ios/bl33.bin', checked.stdout)
+        self.assertIn('replaced  bootloader/ini/ios.ini', checked.stdout)
+        self.assertIn('kept      switchroot/ios/bl31.bin', checked.stdout)
+
+    def test_update_needs_the_check_and_the_approval_word(self):
+        before = self.card_state()
+        self.assertNotEqual(self.update(*self.approved).returncode, 0)
+        self.update_check()
+        self.assertNotEqual(self.update().returncode, 0)
+        self.assertNotEqual(self.update('--approved', 'ios-first-xnu').returncode, 0)
+        self.assertEqual(self.card_state(), before)
+
+    def test_update_replaces_only_the_changed_files_and_keeps_the_stash_and_the_old_record(self):
+        before = self.card_state()
+        kept = self.card / 'switchroot/ios/bl31.bin'
+        kept_time = kept.stat().st_mtime_ns
+        old_record = self.old_record.read_text()
+        self.update_check()
+        done = self.update(*self.approved)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        after = self.card_state()
+        self.assertEqual(after['switchroot/ios/bl33.bin'], b'bl33 second build')
+        self.assertEqual(after['bootloader/ini/ios.ini'], PKG_FILES['bootloader/ini/ios.ini'] + b'\n')
+        changed = {name for name in after if before.get(name) != after[name]}
+        self.assertEqual(changed, {'switchroot/ios/bl33.bin', 'bootloader/ini/ios.ini'})
+        self.assertEqual({k: v for k, v in after.items() if k.startswith('_ios17_stash')}, {k: v for k, v in before.items() if k.startswith('_ios17_stash')})
+        self.assertEqual(after['APFS-container-stand-in'], b'untouched')
+        self.assertEqual(kept.stat().st_mtime_ns, kept_time)
+        self.assertEqual(self.old_record.read_text(), old_record)
+        self.assertFalse([n for n in after if n.endswith('.new')])
+        self.assertEqual(self.script('verify', self.card, record=self.new_record).returncode, 0)
+        self.assertNotEqual(self.script('verify', self.card, record=self.old_record).returncode, 0)
+
+    def test_update_refuses_a_card_that_is_not_the_old_records(self):
+        (self.card / 'switchroot/ios/bl31.bin').write_bytes(b'someone else')
+        before = self.card_state()
+        self.assertNotEqual(self.update_check().returncode, 0)
+        self.assertNotEqual(self.update(*self.approved).returncode, 0)
+        self.assertEqual(self.card_state(), before)
+
+    def test_update_refuses_a_package_that_is_not_its_record_and_a_left_over_new_file(self):
+        (self.pkg2 / 'switchroot/ios/bl33.bin').write_bytes(b'changed after the record')
+        self.assertNotEqual(self.update_check().returncode, 0)
+        (self.pkg2 / 'switchroot/ios/bl33.bin').write_bytes(b'bl33 second build')
+        self.assertEqual(self.update_check().returncode, 0)
+        (self.card / 'switchroot/ios/bl33.bin.new').write_bytes(b'half')
+        self.assertNotEqual(self.update(*self.approved).returncode, 0)
+
+    def test_update_needs_an_applied_card_and_two_different_records(self):
+        (self.card / '_ios17_stash').rename(self.card / 'moved')
+        self.assertNotEqual(self.update_check().returncode, 0)
+        (self.card / 'moved').rename(self.card / '_ios17_stash')
+        same = self.script('update-check', self.pkg, self.card, self.old_record, record=self.old_record)
+        self.assertNotEqual(same.returncode, 0)
+
+    def test_going_back_and_restoring_the_original_card_still_work(self):
+        applied = self.card_state()
+        self.update_check()
+        self.assertEqual(self.update(*self.approved).returncode, 0)
+        back = self.script('update-check', self.pkg, self.card, self.new_record, record=self.old_record)
+        self.assertEqual(back.returncode, 0, back.stdout + back.stderr)
+        done = self.script('update', self.pkg, self.card, self.new_record, *self.approved, record=self.old_record)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.card_state(), applied)
+        self.update_check()
+        self.update(*self.approved)
+        restored = self.script('restore', self.card, *self.approved, record=self.new_record)
+        self.assertEqual(restored.returncode, 0, restored.stdout + restored.stderr)
+        self.assertEqual(self.card_state(), self.original)
+        self.assertNotEqual(self.original, applied)

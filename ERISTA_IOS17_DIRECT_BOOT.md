@@ -39,6 +39,19 @@ Read from `kernel/xnu-10063.141.1`, nothing run:
 - `ml_init_timebase` is never reached (no interrupt controller or timer node in the Erista ADT). Its handlers are read only behind null checks (`machine_routines.c:2174`, `:2302`), and `cpu_get_fiq_handler` has no other reader, so a null set is the same as registering empty ones. The emulator reaches SpringBoard with the same ADT.
 - The GPU is off by feature, but `SwitchAccelStub` published only on the boot-arg `switch-no-gpu`. Without it QuartzCore polls `IOAcceleratorES` for 30 s. The stub now publishes when the board lacks `SWITCH_FEATURE_GPU` too, so the Erista needs no word (the log line keeps its format).
 
+## Boot progress after VM done
+
+The first real run (`ERISTA_DEVICE_RUNS.md`) ended on the VM-done text with no further change, so the screen cannot tell a hang from a kernel that draws nothing. Debug kernels in a trace build now mark 24 points on the same framebuffer, in the order the source runs them. Each is a 16 by 16 cell in the row at y 320, under the early stages' row at y 280, at x `16 + 40 * point`.
+
+- Outline is not reached yet, green is reached, red is a step that failed.
+- The line at y 344 names the last point. The line at y 368 holds a step counter in hex and the last step as text: every `kernel_bootstrap` log line, `bsd_init`, the launchd attempt, and the name of the board driver being started.
+- Every point mark redraws the whole row and the first line, so a console that paints over part of the screen cannot leave a stale cell. A step note redraws only the step line.
+- The points, in order: VM done, `serial_init`, kprintf, `PE_init_printf`, `PE_init_platform` enter and return, `machine_startup`, `kernel_bootstrap`, `kernel_bootstrap_thread`, `PE_init_iokit` enter and return, `bsd_init`, APFS kext loaded, IOBSD published, `switch_root_boot_prepare`, SD publish start and done, board driver thread, fan service start, cooling on (top step written), first accepted TMP451 reading, `vfs_mountroot` begin, root mounted, launchd exec.
+- Fan service start, cooling on and the first TMP451 reading are three cells. Cooling on is marked only when the duty reads back as the top step; the reading is marked only when the sensor's bytes were accepted by the fan control, not when a read merely returned.
+- The first outlined cell after the green ones is the next point the run did not reach. The step line changes only when a new step starts, so a frozen screen says the run is inside the last step or has stopped there; it does not separate a hang from a long wait.
+
+What it cannot show: a hang inside the drawing, a panic before `arm_vm_init` returned (the early screens cover that), and anything the console overpaints after the last mark. A run that has the VM-done stop does not draw the row, so the emulator's VM-done frame is unchanged. The row is drawn only in a debug kernel with the early trace; a release kernel has none of it.
+
 ## Limits of the fan protection on the first real run
 
 Adopted by the owner (13:33 JST): stop 50 C, period 1 s, stale 3 s, three bad reads, glitch drop 15 C, start cap 30 s (provisional). Recorded as constraints of the run:
@@ -56,7 +69,7 @@ Adopted by the owner (13:33 JST): stop 50 C, period 1 s, stale 3 s, three bad re
 
 ## Card and build scripts
 
-`ERISTA_IOS17_CARD.md` has the layout and order. `card_ios17.sh` is `card_xnu.sh` with its own approval word (`ios-ios17-boot`), record and stash, so the first XNU approval cannot open it. `ios17_boot_build.sh --approved ios-ios17-build` is the only script that builds with the flag on; it ends by recording the card hashes and writes no card.
+`ERISTA_IOS17_CARD.md` has the layout and order. `card_ios17.sh` is `card_xnu.sh` with its own approval word (`ios-ios17-boot`), record and stash, so the first XNU approval cannot open it. `update-check` and `update` put a later package on a card that already ran, rewriting only changed FAT files and keeping the stash, the old record and the container (`ERISTA_IOS17_CARD.md`). `ios17_boot_build.sh --approved ios-ios17-build` is the only script that builds with the flag on; it ends by recording the card hashes and writes no card.
 
 ## Mac check (E)
 

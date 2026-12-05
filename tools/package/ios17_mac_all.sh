@@ -20,6 +20,12 @@ else
   fail "kernel or driver build (full log: $log)"; tail -n 60 "$log"
 fi
 
+step "release kernel and fan driver (the debug marks must compile out), and the iOS 27 kernel (shared files changed)"
+if bazel build "${flags[@]}" --config=release //kernel:prelinked //drivers/SwitchPower:SwitchEristaFan >"$log" 2>&1; then tail -n 3 "$log"; else fail "release kernel build (full log: $log)"; tail -n 60 "$log"; fi
+bazel test --test_output=errors "${flags[@]}" --config=release //diagnostics/switch/test:switch_diag_link_test 2>&1 | tail -n 5
+[ "${PIPESTATUS[0]}" -eq 0 ] || fail "release switch_diag_link_test"
+if bazel build --config=ios27 --//install:prebuilt=local //kernel:prelinked >"$log" 2>&1; then tail -n 3 "$log"; else fail "iOS 27 kernel build (full log: $log)"; tail -n 60 "$log"; fi
+
 step "iOS 17 boot package (boot stays 0 in the board table)"
 if ! bazel build "${flags[@]}" "${trace[@]}" --output_groups=+loader //boot:erista_ios17_boot >"$log" 2>&1; then
   fail "erista_ios17_boot build (full log: $log)"; tail -n 60 "$log"
@@ -85,7 +91,7 @@ step "tests"
 bazel test --keep_going --test_output=errors "${flags[@]}" \
   //tools/package/test:boot_args_test //tools/package/test:boot_args_contract_test //tools/package/test:first_xnu_check_test \
   //tools/package/test:board_header_test //tools/package/test:boot_gate_rule_test //tools/package/test:boot_script_board_test \
-  //tools/package/test:card_xnu_test //tools/package/test:erista_package_test \
+  //tools/package/test:card_xnu_test //tools/package/test:erista_package_test //tools/package/test:diag_xnu_port_docs_test \
   //kits/SwitchFan/test:all //kits/SwitchBoard/test:all //boot/loader/test:carveout_gate_test //diagnostics/switch/test/... 2>&1 | tail -n 20
 [ "${PIPESTATUS[0]}" -eq 0 ] || fail "bazel test"
 

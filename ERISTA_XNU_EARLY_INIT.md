@@ -17,13 +17,13 @@ Consequences read in the code:
 
 | Subsystem | Hook (source) | Touches |
 | --- | --- | --- |
-| TUNABLES | `stack_init` (`kern/stack.c:131`), `panic_init` (`kern/debug.c:455`, reads the kernel UUID and the `debug` boot-arg), `zone_leaks_init_zrecs`, `kasan_tbi_init_zrecs`, `zone_tunables_fixup` (`kern/zalloc.c`), `smr_cpu_checkin_init_min_interval_us` (`kern/smr.c:2008`), `csr_bootstrap` (`bsd/kern/kern_csr.c`), `parse_bsd_args` (`bsd/kern/bsd_init.c:1279`), `legacy_footprint_entitlement_mode_init` (`bsd/kern/kern_exec.c:3411`), `PE_init_kprintf_config` (`pexpert/arm/pe_kprintf.c:56`), `exclaves_check_sk` (`kern/exclaves_boot.c:150`, reads `SPTMArgs`; whether it is compiled here was not checked) | boot-args and kernel globals in DRAM |
+| TUNABLES | `stack_init` (`kern/stack.c:131`), `panic_init` (`kern/debug.c:455`, reads the kernel UUID and the `debug` boot-arg), `zone_leaks_init_zrecs`, `kasan_tbi_init_zrecs`, `zone_tunables_fixup` (`kern/zalloc.c`), `smr_cpu_checkin_init_min_interval_us` (`kern/smr.c:2008`), `csr_bootstrap` (`bsd/kern/kern_csr.c`), `parse_bsd_args` (`bsd/kern/bsd_init.c:1280`), `legacy_footprint_entitlement_mode_init` (`bsd/kern/kern_exec.c:3411`), `PE_init_kprintf_config` (`pexpert/arm/pe_kprintf.c:56`), `exclaves_check_sk` (`kern/exclaves_boot.c:150`, reads `SPTMArgs`; whether it is compiled here was not checked) | boot-args and kernel globals in DRAM |
 | TIMEOUTS | `hw_lock_test_to_init` (`kern/locks.c:501`), `ml_init_lock_timeout` (`arm64/machine_routines.c:701`), `ml_io_init_timeouts` (`kern/machine.c:733`) | boot-args, the timebase from stage 9 |
 | LOCKS | `lck_group_init` (`kern/lock_group.c:151`), `rw_lock_init` (`kern/lock_rw.c:277`), `lck_init_pv` (`arm/locks_arm.c:221`), `workload_config_setup` (`kern/workload_config.c:95`) | DRAM |
 
 **Confirmed** for the hooks named: none reads or writes a device register in the code read. The timeout hooks convert nanoseconds with the timebase that `pe_identify_machine` took from the ADT (19.2 MHz in the Erista tree); a wrong timebase would scale every lock timeout (**inferred**). `ml_init_lock_timeout` defaults come from `MACHINE_TIMEOUT` values in timebase ticks (`machine_routines.c:107-112`).
 
-Later subsystems (`KPRINTF` and after) run from `arm_init.c:567` and `kernel_bootstrap`; they are outside stage 13.
+Later subsystems (`KPRINTF` and after) run from `arm_init.c:568` and `kernel_bootstrap`; they are outside stage 13.
 
 ## `CPUFAMILY_UNKNOWN`
 

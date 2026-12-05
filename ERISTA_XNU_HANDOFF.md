@@ -29,7 +29,7 @@ No new hardware initialisation is needed for any of these; each uses a mechanism
 | `arm_init` | `switch_diag_early_stage` 7 | On an early exception or panic screen (LAST STAGE) |
 | `PE_init_platform` | stage 9 (platform expert ready) | Same |
 | Early memory | stages 16 to 21 | Same |
-| GIC init | `switch_diag_stage` "platform interrupts initialized" (`arm_init.c:621`) | DEVELOPMENT console only |
+| GIC init | `switch_diag_stage` "platform interrupts initialized" (`arm_init.c:625`) | DEVELOPMENT console only |
 | IOKit init | `bsd_init entered` (`arm_init.c:486`), `switch_root_record_stage` | DEVELOPMENT console only |
 | First storage access | SwitchSD logs, `switch_root_event` 6 and 7 | DEVELOPMENT console only |
 

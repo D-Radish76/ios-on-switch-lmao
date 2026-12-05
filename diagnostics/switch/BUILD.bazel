@@ -83,6 +83,7 @@ kernel_driver(
     srcs = [
         "SwitchDiagHud.c",
         "SwitchVmDone.c",
+        "SwitchBootTrace.c",
         "SwitchPowerTrail.c",
         "SwitchPanicHeartbeat.c",
         "SwitchFiles.c",

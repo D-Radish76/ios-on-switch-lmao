@@ -52,9 +52,9 @@ Stage 21 is set before `arm_vm_init` returns. Whether it returned is shown by th
 | Step | Function and source | State |
 | --- | --- | --- |
 | `arm_vm_init` returns, panic-save init, the VM-done text | `arm_init.c:548-553` (`switch_diag_init`, `switch_panic_save_init`, `switch_diag_vm_done`) | text drawn by `SwitchVmDone.c`; with `switch_stop_after_vm=<n>` in the boot args it then ends with a timed PSCI `SYSTEM_RESET` before `PE_init_platform(TRUE)`, IOKit and the SD driver (`ERISTA_FIRST_XNU_BOOT.md`). Built and host-checked only |
-| `PE_create_console`, `PE_init_printf`, interrupt platform (`PE_init_platform(TRUE, &BootCpuData)`) | `arm_init.c:600-621`; `pe_init.c:481-483`; `pe_identify_machine.c:200-245` | `pe_arm_map_interrupt_controller` looks for a node with `interrupt-controller` = `master` and a `device_type` `timer`; the generated ADT has neither (`native_adt_common.py:261`), so it prints that it found none and returns 0, and `pe_arm_init_timer` is not reached. **Inferred harmless**: on arm64 that function only passes empty timebase callbacks (`empty_funcs`), so `ml_init_timebase` registers nothing either way. `ArmGIC` and `ArmCpu` bring up the GIC and the virtual timer later; read only on the Erista, no interrupt taken |
-| `machine_startup`, `kernel_bootstrap`, `kernel_bootstrap_thread` | `arm_init.c:688`, `osfmk/kern/startup.c:696-939` | next document |
-| `PE_init_iokit`, then `bsd_init` | `startup.c:820-821`, `:939` | see `ERISTA_IOKIT_DEPENDENCIES.md` |
+| `PE_create_console`, `PE_init_printf`, interrupt platform (`PE_init_platform(TRUE, &BootCpuData)`) | `arm_init.c:602-625`; `pe_init.c:481-483`; `pe_identify_machine.c:200-245` | `pe_arm_map_interrupt_controller` looks for a node with `interrupt-controller` = `master` and a `device_type` `timer`; the generated ADT has neither (`native_adt_common.py:261`), so it prints that it found none and returns 0, and `pe_arm_init_timer` is not reached. **Inferred harmless**: on arm64 that function only passes empty timebase callbacks (`empty_funcs`), so `ml_init_timebase` registers nothing either way. `ArmGIC` and `ArmCpu` bring up the GIC and the virtual timer later; read only on the Erista, no interrupt taken |
+| `machine_startup`, `kernel_bootstrap`, `kernel_bootstrap_thread` | `arm_init.c:694`, `osfmk/kern/startup.c:697-943` | next document |
+| `PE_init_iokit`, then `bsd_init` | `startup.c:822-824`, `:939` | see `ERISTA_IOKIT_DEPENDENCIES.md` |
 
 ## Erista against Mariko in these stages
 

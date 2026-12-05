@@ -484,6 +484,7 @@ void
 bsd_init(void)
 {
 	switch_diag_stage("bsd_init entered");
+	switch_boot_mark(SWITCH_BOOT_BSD_INIT);
 	struct uthread *ut;
 	vnode_t init_rootvnode = NULLVP;
 	struct proc_ro_data kernproc_ro_data = {

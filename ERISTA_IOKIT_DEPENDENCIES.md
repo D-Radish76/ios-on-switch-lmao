@@ -7,14 +7,14 @@ Source reading of 2026-11-27. No code or image changed, nothing run, `boot` 0, f
 | Step | Function and source | Notes |
 | --- | --- | --- |
 | 1 | `arm_init` continues: `switch_diag_init`, `switch_panic_save_init`, `switch_diag_vm_done` (`osfmk/arm/arm_init.c:548-553`) | **confirmed**. With `switch_stop_after_vm` the run ends here (`ERISTA_FIRST_XNU_BOOT.md`) |
-| 2 | `PE_create_console`, `PE_init_printf`, `PE_init_platform(TRUE, ...)` (`arm_init.c:600-621`) | the interrupt controller side of the platform expert; the GIC-400 words were only read on the Erista |
-| 3 | `machine_startup` then `kernel_bootstrap` then `kernel_bootstrap_thread` (`arm_init.c:688`, `osfmk/kern/startup.c:696-939`) | scheduler, clock service, `hv_support_init`; bodies not read here |
-| 4 | `PE_init_iokit` (`startup.c:820-821`, `pexpert/arm/pe_init.c`) | creates the IOKit root; the platform expert class is matched by the ADT root (`IONameMatch device-tree`, `drivers/ArmDTPlatform/Info.plist:13-14`) |
-| 5 | `bsd_init` (`startup.c:939`; `bsd/kern/bsd_init.c`) | `IOKitInitializeTime` at `:699`, which calls `switch_pmic_start` (`iokit/Kernel/IOStartIOKit.cpp:93`) |
-| 6 | `bsd_autoconf` then `IOKitBSDInit` (`bsd_init.c:808`, `:1131`), `switch_boot_iokit_bsd_ready` | starts IOService matching, then late display probe (`kernel/switch/boot/bsd_init.c`) |
-| 7 | `switch_boot_autoconf_done` calls `switch_root_boot_prepare` (`bsd_init.c:809`; `diagnostics/switch/SwitchRootBoot.c:99`) | **confirmed**. Publishes the SD block device (`switch_block_publish`), the NVRAM controller, and starts the board driver thread (`switch_board_start`) |
-| 8 | `IOFindBSDRoot` then `vfs_mountroot` (`bsd_init.c:896-902`; `iokit/bsddev/IOKitBSDInit.cpp:764`) | waits for the root device, see below. A failed mount panics (`switch_boot_mountroot_done`) |
-| 9 | `vm_init_before_launchd`, `load_init_program` (`bsd_init.c:1098-1110`) | launchd is `/sbin/launchd` from the mounted root (**inferred** from XNU's usual `init_program_name`; the Switch override was not read) |
+| 2 | `PE_create_console`, `PE_init_printf`, `PE_init_platform(TRUE, ...)` (`arm_init.c:602-625`) | the interrupt controller side of the platform expert; the GIC-400 words were only read on the Erista |
+| 3 | `machine_startup` then `kernel_bootstrap` then `kernel_bootstrap_thread` (`arm_init.c:694`, `osfmk/kern/startup.c:697-943`) | scheduler, clock service, `hv_support_init`; bodies not read here |
+| 4 | `PE_init_iokit` (`startup.c:822-824`, `pexpert/arm/pe_init.c`) | creates the IOKit root; the platform expert class is matched by the ADT root (`IONameMatch device-tree`, `drivers/ArmDTPlatform/Info.plist:13-14`) |
+| 5 | `bsd_init` (`startup.c:943`; `bsd/kern/bsd_init.c`) | `IOKitInitializeTime` at `:699`, which calls `switch_pmic_start` (`iokit/Kernel/IOStartIOKit.cpp:93`) |
+| 6 | `bsd_autoconf` then `IOKitBSDInit` (`bsd_init.c:809`, `:1132`), `switch_boot_iokit_bsd_ready` | starts IOService matching, then late display probe (`kernel/switch/boot/bsd_init.c`) |
+| 7 | `switch_boot_autoconf_done` calls `switch_root_boot_prepare` (`bsd_init.c:810`; `diagnostics/switch/SwitchRootBoot.c:104`) | **confirmed**. Publishes the SD block device (`switch_block_publish`), the NVRAM controller, and starts the board driver thread (`switch_board_start`) |
+| 8 | `IOFindBSDRoot` then `vfs_mountroot` (`bsd_init.c:897-903`; `iokit/bsddev/IOKitBSDInit.cpp:764`) | waits for the root device, see below. A failed mount panics (`switch_boot_mountroot_done`) |
+| 9 | `vm_init_before_launchd`, `load_init_program` (`bsd_init.c:1099-1111`) | launchd is `/sbin/launchd` from the mounted root (**inferred** from XNU's usual `init_program_name`; the Switch override was not read) |
 
 ## The SD card and the root file system
 

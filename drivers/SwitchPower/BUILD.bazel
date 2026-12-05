@@ -25,6 +25,11 @@ filegroup(
     ),
 )
 
+filegroup(
+    name = "build_file",
+    srcs = ["BUILD.bazel"],
+)
+
 # This package's headers (kernel_headers): what other drivers' hdr_deps name.
 kernel_headers()
 
@@ -74,6 +79,7 @@ kernel_driver(
     name = "SwitchEristaFan",
     srcs = ["SwitchEristaFan.cpp"],
     hdr_deps = [
+        "diagnostics/switch",
         "drivers/TegraI2C",
         "kits/SwitchBoard",
         "kits/SwitchCAR",

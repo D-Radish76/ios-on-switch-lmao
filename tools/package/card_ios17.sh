@@ -7,6 +7,12 @@
 #     tools/package/card_ios17.sh apply   PKG CARD --approved ios-ios17-boot
 #     tools/package/card_ios17.sh verify  CARD
 #     tools/package/card_ios17.sh restore CARD --approved ios-ios17-boot
+#
+# A later package on a card that apply already did (the container, the stash and the old record stay; only changed FAT files are written):
+#     RECORD=~/ios17-record-2.txt tools/package/card_ios17.sh record PKG2
+#     RECORD=~/ios17-record-2.txt tools/package/card_ios17.sh update-check PKG2 CARD ~/ios17-record.txt
+#     RECORD=~/ios17-record-2.txt tools/package/card_ios17.sh update PKG2 CARD ~/ios17-record.txt --approved ios-ios17-boot
+#     RECORD=~/ios17-record-2.txt tools/package/card_ios17.sh verify CARD
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 export APPROVAL=ios-ios17-boot
