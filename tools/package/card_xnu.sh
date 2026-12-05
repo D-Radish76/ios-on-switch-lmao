@@ -1,0 +1,98 @@
+#!/bin/bash
+# The card steps of the first XNU run (ERISTA_FIRST_XNU_RUN.md rows 5 and 6). Run from the repository root.
+#
+#     tools/package/card_xnu.sh record  PKG                     the five card files' hashes, taken from the package once
+#     tools/package/card_xnu.sh check   PKG CARD                reads only: package against the record, the card, a dry run
+#     tools/package/card_xnu.sh apply   PKG CARD --approved ios-first-xnu
+#     tools/package/card_xnu.sh verify  CARD                    after the card is re-inserted: the five files against the record
+#     tools/package/card_xnu.sh restore CARD --approved ios-first-xnu
+#
+# The package is the first XNU package Bazel built (erista-first-xnu). Only five of its files go on the card: bootloader/ini/ios.ini,
+# bootloader/res/icon_ios_hue.bmp and switchroot/ios/{bl31.bin,bl33.bin,bootlogo.bmp}. overlay/, bootstrap/ and installer-bundle.json
+# stay off: the run stops after arm_vm_init and has no root. The package overwrites an existing iOS entry, so apply moves every
+# bootloader/ini/ios*.ini, the old icon and the old switchroot/ios into _first_xnu_stash first, and restore puts them back after
+# removing the five new files (each only if it still hashes as recorded). Nothing else on the card is touched.
+set -eu
+action="$1"; shift
+FILES="bootloader/ini/ios.ini bootloader/res/icon_ios_hue.bmp switchroot/ios/bl31.bin switchroot/ios/bl33.bin switchroot/ios/bootlogo.bmp"
+record="${RECORD:-$HOME/first-xnu-record.txt}"
+if command -v shasum >/dev/null; then SHA="shasum -a 256"; else SHA=sha256sum; fi
+sha() { $SHA "$@"; }
+die() { echo "REFUSED: $*" >&2; exit 1; }
+stash=_first_xnu_stash
+list() { (cd "$1" && find bootloader switchroot "$stash" -type f 2>/dev/null | LC_ALL=C sort | xargs $SHA); }
+approved() { [ "${1:-}" = "--approved" ] && [ "${2:-}" = "ios-first-xnu" ] || die "$action needs --approved ios-first-xnu, after the owner's written approval"; }
+
+package_ok() {
+  pkg="${1%/}"; [ -d "$pkg" ] || die "no package directory $pkg"
+  for f in $FILES; do [ -f "$pkg/$f" ] || die "the package lacks $f"; done
+  [ -z "$(find "$pkg" -name '._*' -print -quit)" ] || die "the package holds ._ files"
+  grep -q '^\[iOS\]$' "$pkg/bootloader/ini/ios.ini" && grep -q '^boot_prefixes=/switchroot/ios/$' "$pkg/bootloader/ini/ios.ini" || die "ios.ini is not the iOS entry"
+}
+card_ok() {
+  card="${1%/}"
+  [ -d "$card/bootloader" ] && [ -d "$card/switchroot" ] || die "$card does not look like the hekate card"
+  [ ! -e "$card/$stash" ] || die "$card/$stash already exists: look at it, nothing is moved over it"
+}
+against_record() { # DIR
+  (cd "$1" && sha -c "$record") || die "a file differs from the record $record"
+}
+
+case "$action" in
+  record)
+    package_ok "$1"
+    [ ! -e "$record" ] || die "$record exists: it is the reported hashes of this package, not overwritten"
+    (cd "$pkg" && sha $FILES) > "$record"
+    cat "$record"; echo "recorded in $record: report these hashes before the card is touched"
+    ;;
+  check)
+    package_ok "$1"; card_ok "$2"
+    [ -s "$record" ] || die "no record $record: run record on the package first"
+    against_record "$pkg"; echo "package matches the record (5 files)"
+    echo "on the card now that apply would move aside:"
+    (cd "$card" && ls bootloader/ini/ios*.ini bootloader/res/icon_ios_hue.bmp 2>/dev/null; [ -d switchroot/ios ] && find switchroot/ios -type f) || true
+    echo "other inis (left alone, they stay in hekate's list):"; (cd "$card" && ls bootloader/ini | grep -v '^ios') || true
+    list "$card" > "$HOME/first-xnu-before.txt"; echo "card listed in ~/first-xnu-before.txt"
+    ;;
+  apply)
+    package_ok "$1"; card_ok "$2"; approved "${3:-}" "${4:-}"
+    [ -s "$HOME/first-xnu-before.txt" ] || die "no ~/first-xnu-before.txt: run check first so the card as it was is on record"
+    against_record "$pkg"
+    mkdir -p "$card/$stash/ini" "$card/$stash/res"
+    for ini in "$card"/bootloader/ini/ios*.ini; do [ -e "$ini" ] && mv -n "$ini" "$card/$stash/ini/"; done
+    [ -e "$card/bootloader/res/icon_ios_hue.bmp" ] && mv -n "$card/bootloader/res/icon_ios_hue.bmp" "$card/$stash/res/"
+    [ -d "$card/switchroot/ios" ] && mv -n "$card/switchroot/ios" "$card/$stash/switchroot-ios"
+    mkdir -p "$card/bootloader/ini" "$card/bootloader/res" "$card/switchroot/ios"
+    for f in $FILES; do cp -n "$pkg/$f" "$card/$f"; done
+    sync
+    against_record "$card"; echo "copied and hashed on the card (5 files); eject, re-insert, then run verify"
+    list "$card" > "$HOME/first-xnu-after.txt"
+    ;;
+  verify)
+    card="${1%/}"; [ -s "$record" ] || die "no record $record"
+    against_record "$card"
+    [ -z "$(find "$card/bootloader" "$card/switchroot" -name '._*' -print -quit)" ] || die "._ files on the card"
+    [ "$(ls "$card"/bootloader/ini/ios*.ini | wc -l | tr -d ' ')" = 1 ] || die "another ios*.ini is still on the card"
+    echo "the card holds the five recorded files after the re-insert, and ios.ini is the only ios*.ini"
+    ;;
+  restore)
+    card="${1%/}"; approved "${2:-}" "${3:-}"
+    [ -s "$HOME/first-xnu-before.txt" ] || die "no ~/first-xnu-before.txt: the card as it was is not on record"
+    [ -d "$card/$stash" ] || die "no $stash on the card"
+    for f in $FILES; do
+      [ -e "$card/$f" ] || continue
+      grep "  $f\$" "$record" | (cd "$card" && sha -c -) >/dev/null || die "$f is not the recorded file: not removed"
+    done
+    for f in $FILES; do [ -e "$card/$f" ] && rm "$card/$f"; done
+    rmdir "$card/switchroot/ios" 2>/dev/null || true
+    for name in $(cd "$card/$stash/ini" 2>/dev/null && ls); do
+      [ ! -e "$card/bootloader/ini/$name" ] || die "$name is already in bootloader/ini"; mv -n "$card/$stash/ini/$name" "$card/bootloader/ini/"
+    done
+    for name in $(cd "$card/$stash/res" 2>/dev/null && ls); do mv -n "$card/$stash/res/$name" "$card/bootloader/res/"; done
+    [ -d "$card/$stash/switchroot-ios" ] && { [ ! -e "$card/switchroot/ios" ] || die "switchroot/ios is not empty"; mv -n "$card/$stash/switchroot-ios" "$card/switchroot/ios"; }
+    rmdir "$card/$stash/ini" "$card/$stash/res" "$card/$stash" 2>/dev/null || echo "$stash is not empty: look at it"
+    list "$card" > "$HOME/first-xnu-restored.txt"
+    echo "lines of the old card that changed or went missing: $(diff "$HOME/first-xnu-before.txt" "$HOME/first-xnu-restored.txt" | grep -c '^[<>]' || true)"
+    ;;
+  *) die "action is record, check, apply, verify or restore" ;;
+esac

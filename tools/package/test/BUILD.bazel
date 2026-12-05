@@ -1114,6 +1114,13 @@ py_test(
     ],
 )
 
+# The first XNU run's card steps, on a scratch package and card.
+py_test(
+    name = "card_xnu_test",
+    srcs = ["card_xnu_test.py"],
+    data = ["//tools/package:card_xnu.sh"],
+)
+
 # The VM done stop sits before serial, the platform expert, the timebase and the STARTUP chain (iOS 17's arm_init.c; iOS 27's has none).
 py_test(
     name = "vm_done_order_test",

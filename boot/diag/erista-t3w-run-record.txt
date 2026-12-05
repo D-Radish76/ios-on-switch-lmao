@@ -1,0 +1,8 @@
+# T3-W (ios-diag-t3w), one run on the Erista, no retry. Owner's report, 2026-12-05 12:40 JST. Transcribed, not a screen record file.
+nyx_start_c=29
+nyx_end_c=31.2
+hekate_return=automatic, about 30 s
+fan=a fan sound may have been heard (not certain)
+sd_restore=11 of 11 OK, existing files changed or missing: 0
+# Not reported: T3's verdict, the STOP code, the timer line (STOPPED AFTER THE RAIL READ OFF or not), the tach or any register value.
+# The owner's decision: no rerun; reset_seen stays 0. A fan that may have been heard is not a measurement of the rail or the fan.

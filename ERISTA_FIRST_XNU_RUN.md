@@ -17,7 +17,7 @@ protection exists; no temperature is read by any layer during the run.
 | 5 | The card holds only this entry's files, hashed on the Mac, copied, hashed again after a re-insert; no `._` files; `iOS` is not in hekate's list | `ERISTA_FIRST_XNU_BOOT.md` "Real-hardware preparation" |
 | 6 | The normal Erista package is not on the card | `ERISTA_FIRST_XNU_MAC.md` section 1 |
 | 6a | Known from C2 (one run): a console that is dark after a WDT0 timeout stays dark; hold POWER about 5 s, then RCM and the hekate payload. The first XNU run arms no timer, so this applies only if the console is dark for another reason | `boot/diag/erista-t4a3-run-record.txt` |
-| 7 | hekate 6.5.5; cold start (off 10 s); Nyx temperature written down before selecting the entry, below the provisional 40 C; battery charged, console on a table, Joy-Con off | as D1-min and T2 |
+| 7 | hekate 6.5.5; cold start (off at least 5 minutes); Nyx temperature written down before selecting the entry, 35 C or less (owner, 2026-12-05); battery charged, console on a table, Joy-Con off | as D1-min and T2 |
 | 8 | Video on from the first U-Boot line; someone has read the stops below | |
 
 ## What the screen shows
@@ -31,6 +31,7 @@ screen, whose LAST STAGE line names the stage. If no mark appears the screen can
 | Condition | Action |
 | --- | --- |
 | A panic, an exception screen, garbage or black | hold POWER; photograph first if the screen is readable |
+| No `XNU VM INITIALIZED` 60 s after mark 1 | hold POWER (proposed in `ERISTA_FIRST_XNU_DECISIONS.md`, not yet the owner's; unmeasured, a person enforces it) |
 | No new mark for 30 s | hold POWER (provisional) |
 | `RESETTING IN <n> S` shown and the console has not reset n + 10 s later | hold POWER (provisional). The line is drawn once and does not count down; time it from when it appears. `wfe` waking under XNU's `cntkctl_el1` and the reset call after XNU are what this run tests; if they fail only POWER ends it |
 | `SMC RETURNED <x0>. NO RETRY` or `NO RESET` on screen | the core parks; hold POWER |
