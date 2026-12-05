@@ -10,8 +10,13 @@ fail() { printf 'FAILED: %s\n' "$1"; status=1; }
 flags=(--config=ios17 --//install:prebuilt=local --//kernel:early_trace=true --//boot:erista_ios17_boot_run=true)
 log=$(mktemp -t ios17_boot_build.XXXXXX)
 
-bazel build "${flags[@]}" --output_groups=+loader //boot:erista_ios17_boot >"$log" 2>&1 || { tail -n 60 "$log"; echo "FAILED: build (full log: $log)"; exit 1; }
+# The cooling driver and the accelerator stub are compiled and linked here, into the kernel this package carries.
+bazel build "${flags[@]}" --output_groups=+loader //boot:erista_ios17_boot //kernel:prelinked \
+  //drivers/SwitchPower:SwitchEristaFan //drivers/SwitchAccelStub:SwitchAccelStub >"$log" 2>&1 || { tail -n 60 "$log"; echo "FAILED: build (full log: $log)"; exit 1; }
 tail -n 3 "$log"
+python3 tools/package/first_xnu_check.py kernel bazel-bin/kernel/kernel.macho || fail "first_xnu_check kernel"
+nm_out=$(nm bazel-bin/kernel/kernel.macho 2>/dev/null | grep -c "switch_erista_fan_start\|switch_erista_fan_arm_start_cap")
+if [ "${nm_out:-0}" -ge 2 ]; then echo "kernel links switch_erista_fan_start and switch_erista_fan_arm_start_cap"; else echo "WARNING: nm found ${nm_out:-0} of 2 Erista fan entry points in the kernel (a stripped kernel shows none); the driver target itself built"; fi
 resolve() { local p="$1"; [ -e "$p" ] || p="$(bazel info "${flags[@]}" execution_root 2>/dev/null)/$1"; printf '%s' "$p"; }
 loader_rel=$(bazel cquery "${flags[@]}" --output=files --output_groups=loader //boot:erista_ios17_boot 2>"$log.q1" | grep 'loader.uboot.bin$' | tail -n 1)
 package_rel=$(bazel cquery "${flags[@]}" --output=files //boot:erista_ios17_boot 2>"$log.q2" | tail -n 1)

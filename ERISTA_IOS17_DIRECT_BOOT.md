@@ -39,6 +39,15 @@ Read from `kernel/xnu-10063.141.1`, nothing run:
 - `ml_init_timebase` is never reached (no interrupt controller or timer node in the Erista ADT). Its handlers are read only behind null checks (`machine_routines.c:2174`, `:2302`), and `cpu_get_fiq_handler` has no other reader, so a null set is the same as registering empty ones. The emulator reaches SpringBoard with the same ADT.
 - The GPU is off by feature, but `SwitchAccelStub` published only on the boot-arg `switch-no-gpu`. Without it QuartzCore polls `IOAcceleratorES` for 30 s. The stub now publishes when the board lacks `SWITCH_FEATURE_GPU` too, so the Erista needs no word (the log line keeps its format).
 
+## Limits of the fan protection on the first real run
+
+Adopted by the owner (13:33 JST): stop 50 C, period 1 s, stale 3 s, three bad reads, glitch drop 15 C, start cap 30 s (provisional). Recorded as constraints of the run:
+
+- Before `switch_root_boot_prepare` nothing is monitored and nothing times the run. That span is the kernel's early start (loader, `arm_init`, `bsd_init` up to that call). It is not measured.
+- The start cap is a thread call. In a complete kernel hang, or with interrupts masked everywhere, it does not fire, and neither does the fan service's timer. The last PWM word then stays in the block. The duty floor (51) is the only protection in that case, and it assumes the fan has been started.
+- If the fan service never starts, the cap's panic is the only thing that ends the run, and it needs a working timer.
+- No CPU throttling exists on this board in this configuration.
+
 ## Recovery (D)
 
 - The panic path arms WDT0 with TMR5 only at panic. The debug heartbeat uses WDT4 with TMR6, armed when watchdogd first connects, and refuses to arm unless the block reads idle. The diagnostic images' T3-W timer uses TMR5 and TMR7 and stops itself. No two of them share a register.

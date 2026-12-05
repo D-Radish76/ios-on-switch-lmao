@@ -105,6 +105,13 @@ class Scripts(unittest.TestCase):
                 if not line.lstrip().startswith('#') and ('erista_ios17_boot_run=true' in line or 'erista_boot_run=true' in line):
                     self.assertIn('aquery', line, line)
 
+    def test_the_build_script_builds_and_checks_the_cooling_driver(self) -> None:
+        self.assertIn('//drivers/SwitchPower:SwitchEristaFan', self.BUILD_SCRIPT)
+        self.assertIn('//drivers/SwitchAccelStub:SwitchAccelStub', self.BUILD_SCRIPT)
+        self.assertIn('//kernel:prelinked', self.BUILD_SCRIPT)
+        self.assertIn('switch_erista_fan_start', self.BUILD_SCRIPT)
+        self.assertIn('first_xnu_check.py kernel', self.BUILD_SCRIPT)
+
     def test_the_build_script_writes_no_card(self) -> None:
         self.assertNotIn('apply', self.BUILD_SCRIPT.replace('applying', ''))
         self.assertIn('card_ios17.sh record', self.BUILD_SCRIPT)

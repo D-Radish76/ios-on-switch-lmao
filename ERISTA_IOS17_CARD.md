@@ -28,3 +28,4 @@ Nothing here is approved to run. Each step that writes needs its own written wor
 - The fan service logs each duty change with the SoC temperature in the debug kernel, and panics at the top step on a bad sensor or at 50 C, and panics if it has not started 30 s after root boot began. It is the only thermal protection: the first run has no CPU throttling.
 - A hang that does not panic: hold POWER about 5 s, then RCM. Do not rely on a watchdog reset returning to hekate.
 - Limit the first run to a time the owner sets. Nothing in the kernel ends it.
+- The fan protection has two gaps by design: the span before `switch_root_boot_prepare` is unmonitored, and in a total kernel hang the start cap's thread call and the fan timer do not run (`ERISTA_IOS17_DIRECT_BOOT.md`).
