@@ -101,6 +101,16 @@ class MacScriptTest(unittest.TestCase):
         self.assertIn('first_xnu_check.py slot', text)
         self.assertIn('first_xnu_check.py margin "$loader"', text)
 
+    def test_a_failed_build_or_cquery_is_a_failure_and_skips_the_margin_and_slot_checks(self):
+        text = (ROOT / 'tools/package/xnu_mac_all.sh').read_text()
+        build = text.index('if ! bazel build')
+        self.assertLess(build, text.index('else', build))
+        self.assertLess(text.index('else', build), text.index('first_xnu_check.py margin'))
+        self.assertIn('fail "erista_first_xnu build (full log', text)
+        self.assertIn('fail "cquery of the loader output group', text)
+        self.assertIn('fail "cquery of the package', text)
+        self.assertIn('tail -n 60 "$log"', text)
+
 
 if __name__ == '__main__':
     unittest.main()

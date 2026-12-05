@@ -509,13 +509,19 @@ py_library(
     name = "first_xnu_check_lib",
     srcs = ["first_xnu_check.py"],
     imports = ["."],
-    deps = [":macho_check_lib"],
+    deps = [
+        ":loader_abi",
+        ":macho_check_lib",
+    ],
 )
 
 py_binary(
     name = "first_xnu_check",
     srcs = ["first_xnu_check.py"],
-    deps = [":macho_check_lib"],
+    deps = [
+        ":loader_abi",
+        ":macho_check_lib",
+    ],
 )
 
 # The derived board table the first-XNU diagnostic's loader and script are built from (ERISTA_FIRST_XNU_BOOT_GATE.md).
@@ -640,6 +646,7 @@ py_test(
 # //boot:snapshot copies a build to ~/Library/Application Support/switch-ios/lkg/<name> (its py_binary lives in boot/).
 exports_files([
     "card_run.sh",
+    "xnu_mac_all.sh",
     "adt_edit.py",
     "erista_adt_seeded.py",
     "overlay.py",

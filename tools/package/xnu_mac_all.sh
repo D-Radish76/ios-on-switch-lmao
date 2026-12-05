@@ -13,25 +13,47 @@ flags=(--config=ios17 --//install:prebuilt=local)
 
 step "kernel with the early trace, and its check (must pass)"
 bazel build "${flags[@]}" --//kernel:early_trace=true //kernel:prelinked 2>&1 | tail -n 3
-[ "${PIPESTATUS[0]}" -eq 0 ] || fail "trace kernel build"
-python3 tools/package/first_xnu_check.py kernel bazel-bin/kernel/kernel.macho || fail "first_xnu_check kernel"
+if [ "${PIPESTATUS[0]}" -eq 0 ]; then
+  python3 tools/package/first_xnu_check.py kernel bazel-bin/kernel/kernel.macho || fail "first_xnu_check kernel"
+else
+  fail "trace kernel build"
+fi
 
 step "first XNU package (boot stays 0 in the board table)"
 trace=(--//kernel:early_trace=true)
-bazel build "${flags[@]}" "${trace[@]}" --output_groups=+loader //boot:erista_first_xnu 2>&1 | tail -n 3
-[ "${PIPESTATUS[0]}" -eq 0 ] || fail "erista_first_xnu build"
-# bazel-bin is not used: the output directory depends on the flags (a non-default flag can name it differently), so the paths come from
-# cquery under the same flags, the loader from its own output group, the package from the default outputs.
-resolve() { local p="$1"; [ -e "$p" ] || p="$(bazel info "${flags[@]}" execution_root 2>/dev/null)/$1"; printf '%s' "$p"; }
-loader_rel=$(bazel cquery "${flags[@]}" "${trace[@]}" --output=files --output_groups=loader //boot:erista_first_xnu 2>/dev/null | grep 'loader.uboot.bin$' | tail -n 1)
-package_rel=$(bazel cquery "${flags[@]}" "${trace[@]}" --output=files //boot:erista_first_xnu 2>/dev/null | tail -n 1)
-loader=$(resolve "$loader_rel"); package=$(resolve "$package_rel")
-echo "loader:  $loader"; echo "package: $package"
-if [ -z "$loader_rel" ] || [ ! -f "$loader" ]; then fail "the first XNU loader was not found (cquery output group loader: '${loader_rel}')"
+log=$(mktemp -t xnu_mac_all.XXXXXX)
+if ! bazel build "${flags[@]}" "${trace[@]}" --output_groups=+loader //boot:erista_first_xnu >"$log" 2>&1; then
+  fail "erista_first_xnu build (full log: $log)"
+  tail -n 60 "$log"
 else
-  python3 tools/package/first_xnu_check.py margin "$loader" || fail "loader margin"
-  python3 tools/package/first_xnu_check.py slot "$package/switchroot/ios/bl33.bin" --loader "$loader" || fail "the package's loader slot"
-  shasum -a 256 "$loader" "$package"/switchroot/*/* 2>/dev/null
+  tail -n 3 "$log"
+  # bazel-bin is not used: the output directory depends on the flags (a non-default flag can name it differently), so the paths come from
+  # cquery under the same flags, the loader from its own output group, the package from the default outputs.
+  resolve() { local p="$1"; [ -e "$p" ] || p="$(bazel info "${flags[@]}" execution_root 2>/dev/null)/$1"; printf '%s' "$p"; }
+  loader_rel=""; package_rel=""
+  if bazel cquery "${flags[@]}" "${trace[@]}" --output=files --output_groups=loader //boot:erista_first_xnu >"$log.o1" 2>"$log.q1"; then
+    loader_rel=$(grep 'loader.uboot.bin$' "$log.o1" | tail -n 1)
+  else
+    fail "cquery of the loader output group (stderr: $log.q1)"; tail -n 20 "$log.q1"
+  fi
+  if bazel cquery "${flags[@]}" "${trace[@]}" --output=files //boot:erista_first_xnu >"$log.o2" 2>"$log.q2"; then
+    package_rel=$(tail -n 1 "$log.o2")
+  else
+    fail "cquery of the package (stderr: $log.q2)"; tail -n 20 "$log.q2"
+  fi
+  if [ -n "$loader_rel" ] && [ -n "$package_rel" ]; then
+    loader=$(resolve "$loader_rel"); package=$(resolve "$package_rel")
+    echo "loader:  $loader"; echo "package: $package"
+    if [ ! -f "$loader" ] || [ ! -f "$package/switchroot/ios/bl33.bin" ]; then
+      fail "the first XNU loader or package file was not found at the cquery paths"
+    else
+      python3 tools/package/first_xnu_check.py margin "$loader" || fail "loader margin"
+      python3 tools/package/first_xnu_check.py slot "$package/switchroot/ios/bl33.bin" --loader "$loader" || fail "the package's loader slot"
+      shasum -a 256 "$loader" "$package"/switchroot/*/* 2>/dev/null
+    fi
+  else
+    fail "the first XNU loader or package path was not given by cquery"
+  fi
 fi
 
 step "builds that must fail (no trace kernel, release)"

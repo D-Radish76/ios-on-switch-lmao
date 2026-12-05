@@ -1099,6 +1099,7 @@ py_test(
     data = [
         "//boot:build_file",
         "//boot:defs.bzl",
+        "//tools/package:xnu_mac_all.sh",
     ],
     deps = ["//tools/package:first_xnu_check_lib"],
 )
