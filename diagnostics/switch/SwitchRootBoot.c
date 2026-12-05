@@ -14,6 +14,7 @@ extern void thread_terminate_self(void);
 extern int tegra_gpio_start(void);
 extern int switch_thermal_start(void);
 extern int switch_erista_fan_start(void);
+extern void switch_erista_fan_arm_start_cap(void);
 extern int switch_battery_start(void);
 extern int switch_touch_start(void);
 extern int switch_buttons_start(void);
@@ -101,6 +102,9 @@ static void switch_board_start(void)
 void switch_root_boot_prepare(void)
 {
     switch_root_record_begin();
+    /* A board whose fan service cannot start must not run on unwatched: this panics if no duty is set in time. */
+    if (switch_board_has(SWITCH_FEATURE_ERISTA_FAN))
+        switch_erista_fan_arm_start_cap();
     /* The SD block driver owns the controller and finds the APFS partition;
      * IOKit and APFS publish the container and volumes from there. */
     int error = switch_block_publish();

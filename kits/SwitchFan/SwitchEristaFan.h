@@ -13,11 +13,14 @@
 #include "SwitchFan.h"
 #include "SwitchFanControl.h"
 
-// Proposed by the implementation, for the owner to confirm: nothing in the repository measured an Erista iOS run's
-// temperature. T2-L's three stop limits were 50, 60 and 70 C; the Linux passive trip is far above.
-#define SWITCH_ERISTA_FAN_STOP_MILLICELSIUS 70000
-#define SWITCH_ERISTA_FAN_PERIOD_MS         2000u
-#define SWITCH_ERISTA_FAN_STALE_MS          10000u
+// The owner's values (2026-12-05 13:29 JST): stop 50 C, stale window 3 s. The 1 s period and the start cap are the
+// implementation's proposals. Nothing in the repository measured an Erista iOS run's temperature.
+#define SWITCH_ERISTA_FAN_STOP_MILLICELSIUS 50000
+#define SWITCH_ERISTA_FAN_PERIOD_MS         1000u
+#define SWITCH_ERISTA_FAN_STALE_MS          3000u
+// The longest the kernel runs from the start of root boot preparation before the fan service has set its first duty. Past it the
+// kernel panics: nothing watched the temperature for that long.
+#define SWITCH_ERISTA_FAN_START_CAP_S       30u
 #define SWITCH_ERISTA_FAN_MAX_DROP_MC       15000
 #define SWITCH_ERISTA_FAN_MAX_BAD_READS     3u
 // The first run never lets the fan stand still: below the curve's first step it runs at that step. A hung kernel leaves the

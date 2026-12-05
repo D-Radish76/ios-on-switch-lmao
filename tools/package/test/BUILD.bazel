@@ -669,6 +669,10 @@ py_test(
     data = [
         "//boot:build_file",
         "//boot:defs.bzl",
+        "//tools/package:card_ios17.sh",
+        "//tools/package:ios17_boot_build.sh",
+        "//tools/package:ios17_mac_all.sh",
+        "//tools/package:xnu_mac_all.sh",
     ],
 )
 
@@ -1125,7 +1129,10 @@ py_test(
 py_test(
     name = "card_xnu_test",
     srcs = ["card_xnu_test.py"],
-    data = ["//tools/package:card_xnu.sh"],
+    data = [
+        "//tools/package:card_ios17.sh",
+        "//tools/package:card_xnu.sh",
+    ],
 )
 
 # The VM done stop sits before serial, the platform expert, the timebase and the STARTUP chain (iOS 17's arm_init.c; iOS 27's has none).

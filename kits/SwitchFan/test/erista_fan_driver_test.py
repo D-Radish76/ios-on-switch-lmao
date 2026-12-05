@@ -57,6 +57,14 @@ class DriverAccess(unittest.TestCase):
         self.assertEqual(1, tick.count('IOLog('))
         self.assertRegex(tick, r'#if DEVELOPMENT \|\| DEBUG\n\s+if \(duty != before\) \{\n\s+IOLog\(')
 
+    def test_the_start_cap_is_armed_first_and_cleared_only_once_the_duty_is_at_the_top_step(self) -> None:
+        prepare = ROOT_BOOT[ROOT_BOOT.index('void switch_root_boot_prepare(void)') :]
+        self.assertLess(prepare.index('switch_erista_fan_arm_start_cap();'), prepare.index('switch_block_publish()'))
+        self.assertRegex(prepare, r'if \(switch_board_has\(SWITCH_FEATURE_ERISTA_FAN\)\)\n\s+switch_erista_fan_arm_start_cap\(\);')
+        start = body('start')
+        self.assertLess(start.index('setDuty(SWITCH_ERISTA_FAN_SAFE_DUTY)'), start.index('gFanRunning, true'))
+        self.assertIn('panic(', DRIVER[DRIVER.index('startCapExpired') :])
+
     def test_the_first_i2c_read_comes_after_the_duty_is_at_the_top_step(self) -> None:
         start = body('start')
         self.assertLess(start.index('bringUpRail()'), start.index('setDuty(SWITCH_ERISTA_FAN_SAFE_DUTY)'))

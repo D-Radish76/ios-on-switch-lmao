@@ -30,6 +30,10 @@ TEST(SwitchEristaFan, TheLimitsAreCoherent)
     EXPECT_GE(l.max_bad_reads * SWITCH_ERISTA_FAN_PERIOD_MS, 2 * SWITCH_ERISTA_FAN_PERIOD_MS);
     EXPECT_LE(l.max_bad_reads * SWITCH_ERISTA_FAN_PERIOD_MS, l.fan.stale_after_ms);
     EXPECT_EQ(SWITCH_ERISTA_FAN_SAFE_DUTY, 102u);
+    EXPECT_EQ(l.fan.stop_millicelsius, 50000);
+    EXPECT_EQ(l.fan.stale_after_ms, 3000u);
+    EXPECT_GE(SWITCH_ERISTA_FAN_START_CAP_S, 10u);
+    EXPECT_LE(SWITCH_ERISTA_FAN_START_CAP_S, 60u);
     EXPECT_GT(SWITCH_ERISTA_FAN_FLOOR_DUTY, 0u);
 }
 
@@ -176,11 +180,14 @@ TEST(SwitchEristaFan, ThreeBadReadsInARowOrTheStopLimitAskForTheStopPath)
     switch_fan_control_init(&c, &limits);
     ASSERT_EQ(switch_fan_control_feed(&c, 0, 40, 0, 0, 0x80), 1);
     for (unsigned i = 0; i < SWITCH_ERISTA_FAN_MAX_BAD_READS; ++i) {
-        EXPECT_NE(switch_fan_control_decide(&c, 2000 * (i + 1)).action, SWITCH_FAN_STOP_REQUEST) << i;
+        EXPECT_NE(switch_fan_control_decide(&c, SWITCH_ERISTA_FAN_PERIOD_MS * (i + 1)).action, SWITCH_FAN_STOP_REQUEST) << i;
         switch_fan_control_fail(&c);
     }
     EXPECT_EQ(switch_fan_control_decide(&c, 8000).action, SWITCH_FAN_STOP_REQUEST);
     switch_fan_control_init(&c, &limits);
-    ASSERT_EQ(switch_fan_control_feed(&c, 0, 70, 0, 0, 0x80), 1);
+    ASSERT_EQ(switch_fan_control_feed(&c, 0, 50, 0, 0, 0x80), 1);
     EXPECT_EQ(switch_fan_control_decide(&c, 10).action, SWITCH_FAN_STOP_REQUEST);
+    switch_fan_control_init(&c, &limits);
+    ASSERT_EQ(switch_fan_control_feed(&c, 0, 49, 0xf0, 0, 0x80), 1);
+    EXPECT_EQ(switch_fan_control_decide(&c, 10).action, SWITCH_FAN_RUN) << "49.9 C is under the limit";
 }

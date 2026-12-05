@@ -8,12 +8,15 @@
 // The duty never goes under the floor, so a hung kernel leaves a running fan. Every doubt (a failed read, a stale or
 // implausible reading, a sensor still in shutdown) keeps the top step; three bad reads in a row, or a reading at the stop
 // limit, set the top step and panic with the cause, which ends the run through the panic path.
+// A thread call armed before the SD block device is published panics if this service has not set its first duty within
+// SWITCH_ERISTA_FAN_START_CAP_S: a boot that cannot start the fan does not run on.
 // The tachometer, ALERT and SOC_THERM are not used: a timer re-reads the sensor every SWITCH_ERISTA_FAN_PERIOD_MS.
 #include <IOKit/IOLib.h>
 #include <IOKit/IOService.h>
 #include <IOKit/IOTimerEventSource.h>
 #include <IOKit/IOWorkLoop.h>
 #include <kern/clock.h>
+#include <kern/thread_call.h>
 #include <libkern/c++/OSNumber.h>
 #include <os/log.h>
 #include "../TegraI2C/TegraI2C.h"
@@ -65,6 +68,8 @@ public:
 OSDefineMetaClassAndStructors(SwitchEristaFan, IOService)
 
 static SwitchEristaFan *gFan;
+static bool gFanRunning;
+static thread_call_t gStartCap;
 
 uint64_t SwitchEristaFan::nowMs() const
 {
@@ -231,6 +236,7 @@ bool SwitchEristaFan::start(IOService *provider)
     if (!bringUpRail())
         return false;
     setDuty(SWITCH_ERISTA_FAN_SAFE_DUTY);
+    __atomic_store_n(&gFanRunning, true, __ATOMIC_RELEASE);
     loop = IOWorkLoop::workLoop();
     timer = loop ? IOTimerEventSource::timerEventSource(this, &SwitchEristaFan::timerFired) : nullptr;
     if (!timer || loop->addEventSource(timer) != kIOReturnSuccess) {
@@ -253,6 +259,22 @@ void SwitchEristaFan::free()
     }
     OSSafeReleaseNULL(loop);
     IOService::free();
+}
+
+static void startCapExpired(thread_call_param_t, thread_call_param_t)
+{
+    if (!__atomic_load_n(&gFanRunning, __ATOMIC_ACQUIRE))
+        panic("SwitchEristaFan: no fan control %u s after root boot began; nothing watched the temperature", SWITCH_ERISTA_FAN_START_CAP_S);
+}
+
+extern "C" void switch_erista_fan_arm_start_cap(void)
+{
+    gStartCap = thread_call_allocate(startCapExpired, nullptr);
+    if (!gStartCap)
+        panic("SwitchEristaFan: no thread call for the start cap");
+    uint64_t deadline = 0;
+    clock_interval_to_deadline(SWITCH_ERISTA_FAN_START_CAP_S, NSEC_PER_SEC, &deadline);
+    thread_call_enter_delayed(gStartCap, deadline);
 }
 
 extern "C" int switch_erista_fan_start(void)

@@ -20,7 +20,8 @@ Not approved: building with the flag on, writing a card, running.
 - Duty: the top step (102) before the first I2C access, then the curve of `SwitchFan.h`. The duty never goes under 51, so a hung kernel leaves a running fan. The rail is never switched off.
 - Sensor: one write, configuration 0x80, only if hekate left it in shutdown. Offsets and rate stay as found.
 - Failure: a failed, busy, open or extended range read keeps the top step. Three bad reads in a row, or a reading at the stop limit, set the top step and panic with the cause.
-- Proposed values, for the owner to confirm: stop limit 70 C, period 2 s, stale after 10 s, glitch drop 15 C, three bad reads. 70 C is T2-L's highest limit; nothing measured an iOS run's temperature.
+- Limits: stop at 50 C and a stale window of 3 s are the owner's (13:29 JST). The 1 s period, the 15 C glitch drop, three bad reads and the 30 s start cap are proposals. The curve's top step starts at 52 C, so under a 50 C stop it only serves failures. Nothing measured an iOS run's temperature; a warm start may reach 50 C during boot, and that ends the run by panic.
+- Start cap: a thread call armed first in `switch_root_boot_prepare` panics 30 s later if the service has not set its first duty. The SD publish that follows counts against it.
 - Unmeasured on the Erista: that the fan turns (T3's and T3-W's results are not reported), that `tegra_i2c_init(1)` takes the bus over from hekate cleanly, the TMP451 offsets hekate left.
 
 ## Storage (B)

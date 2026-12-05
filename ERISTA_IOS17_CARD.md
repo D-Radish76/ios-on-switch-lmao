@@ -25,6 +25,6 @@ Nothing here is approved to run. Each step that writes needs its own written wor
 
 - Attended, one run, no retry. Nyx at 35 C or less. Console off for 5 minutes beforehand.
 - The stage the trace has reached stays on the panel; photograph it. The loader's stop codes come before the kernel (rows 16 and 18 of `ERISTA_NATIVE_PORT_PLAN.md` are unmeasured on the Erista).
-- The fan service logs each duty change with the SoC temperature in the debug kernel, and panics at the top step on a bad sensor or 70 C. It is the only thermal protection: the first run has no CPU throttling.
+- The fan service logs each duty change with the SoC temperature in the debug kernel, and panics at the top step on a bad sensor or at 50 C, and panics if it has not started 30 s after root boot began. It is the only thermal protection: the first run has no CPU throttling.
 - A hang that does not panic: hold POWER about 5 s, then RCM. Do not rely on a watchdog reset returning to hekate.
 - Limit the first run to a time the owner sets. Nothing in the kernel ends it.

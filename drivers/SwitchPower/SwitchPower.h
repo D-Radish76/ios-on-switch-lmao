@@ -22,6 +22,10 @@ int switch_thermal_start(void);
 // idempotent. 0 on success, -1 when it could not run (the fan is then as hekate left it).
 int switch_erista_fan_start(void);
 
+// Arms the start cap: a panic SWITCH_ERISTA_FAN_START_CAP_S seconds on if switch_erista_fan_start has not set the first duty by
+// then. Called once, first in switch_root_boot_prepare, only on a board with the fan feature.
+void switch_erista_fan_arm_start_cap(void);
+
 // With the CPU on the DFLL, moves it back to PLLX so that SwitchPMIC's
 // shut-down/restart I2C5 traffic has the bus to itself; nothing otherwise. Thread context; waits for the thermal work
 // loop.
