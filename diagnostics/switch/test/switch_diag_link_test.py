@@ -1,8 +1,8 @@
 """The selected kind's libSwitchDiag and kernel, as this build's profile links them.
 
 A release archive holds only SwitchDiag's units (the panic record and screens, the early exception screen, the root
-boot): none defines or calls a debug unit's symbol, and the release kernel has none of the HUD's or the root record's
-text. The panic record's text is in every kernel. A debug build checks the same reader finds the debug half, so a
+boot, the board Bluetooth policy): none defines or calls a debug unit's symbol, and the release kernel has none of the
+HUD's, the root record's or the post VM marks' text. The panic record's text is in every kernel. A debug build checks the same reader finds the debug half, so a
 release pass is not a reader that sees nothing.
 
 usage: switch_diag_link_test.py --profile=release|debug --archive=libSwitchDiag.a --kernel=mach.*.unstripped.noctf
@@ -14,7 +14,7 @@ import sys
 import unittest
 from pathlib import Path
 
-EVERY_CONFIG_UNITS = {'SwitchDiag.o', 'SwitchPanicEarly.o', 'SwitchPanicSave.o', 'SwitchRootBoot.o'}
+EVERY_CONFIG_UNITS = {'SwitchDiag.o', 'SwitchBluetoothPolicy.o', 'SwitchPanicEarly.o', 'SwitchPanicSave.o', 'SwitchRootBoot.o'}
 
 KEPT = {
     'switch_diag_panic',
@@ -34,6 +34,10 @@ KEPT = {
 DEBUG_ONLY = {
     'switch_diag_user_syscall',
     'switch_diag_stage',
+    'switch_boot_mark',
+    'switch_boot_fail',
+    'switch_boot_note',
+    'switch_boot_trace_attach',
     'switch_diag_process_event',
     'switch_diag_console_putc',
     'switch_diag_hud_init',
@@ -77,6 +81,12 @@ DEBUG_TEXT = [
     b'bsd_init entered',
     b'launchd exec attempt - EL0 not established',
     b'exec load_machfile enter',
+    b'POST VM MARKS',
+    b'ARM_VM_INIT RETURNED',
+    b'FAN SERVICE START ENTERED',
+    b'COOLING ON: FAN AT THE TOP STEP',
+    b'FIRST TMP451 READ ACCEPTED',
+    b'VFS_MOUNTROOT BEGIN',
 ]
 
 MH_MAGIC_64 = 0xFEEDFACF
@@ -143,6 +153,7 @@ class SwitchDiagLink(unittest.TestCase):
         if self.profile != 'release':
             self.skipTest('a debug build')
         self.assertEqual(set(self.units), EVERY_CONFIG_UNITS)
+        self.assertNotIn('SwitchBootTrace.o', self.units)
         for name, (defined, undefined) in self.units.items():
             self.assertEqual(DEBUG_ONLY & defined, set(), name)
             self.assertEqual(DEBUG_ONLY & undefined, set(), name)
