@@ -30,6 +30,10 @@ void switch_diag_proc_exit(struct proc *p, int rv);
 void switch_diag_user_crash(struct task *task, const char *name, int pid, int signal, int exception, int64_t code,
                             int64_t subcode);
 void switch_diag_cpu_hog(struct task *task, const char *name, int pid);
+/* SwitchStatus (diag/status.c): the first exec allocates its call, the scheduler's tick drives it, a crash is counted. */
+void switch_status_exec(void);
+void switch_status_tick(uint64_t now);
+void switch_status_crash(const char *name);
 /* filt_wltouch, after a successful update: a sync wait that returns at once on another wait's knote (diag/workloop.c). */
 void switch_diag_wl_touched(uint32_t command, uint32_t sfflags, uint64_t workloop, uint64_t ident, const void *waiter);
 #else

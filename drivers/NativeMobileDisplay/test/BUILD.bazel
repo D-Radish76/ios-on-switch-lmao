@@ -25,6 +25,8 @@
 #   display_blend_test                  the blend registers window A and B get while a layer is detached, decoded
 #                                       with the gen2 blender's factor fields: the UI premultiplied over the layer over
 #                                       black, Core Animation's own composite, within half a step at every 8-bit alpha
+#   native_scanout_columns_test         NativeScanout.h's native_legacy_block_copy_columns, the debug status strip: the
+#                                       columns of a full block copy written alone, nothing else touched, the refusals
 #   display_column_scan_test            NativeColumnScan.h: window A's column-scan registers against a fetch model held
 #                                       to the landscape UI's hardware rotation; the 4K test surface and the reference
 #                                       frame showing the same panel; the run's decisions for a pass and each failure
@@ -453,6 +455,31 @@ host_test(
         "//drivers/TegraVIC:SwitchSurfaceColor.h",
     ],
     copts = ["-O1"],
+)
+
+host_library(
+    name = "pexpert_shim",
+    hdrs = ["shim_pexpert/pexpert/pexpert.h"],
+    includes = ["shim_pexpert"],
+)
+
+host_test(
+    name = "native_scanout_columns_test",
+    srcs = [
+        "native_scanout_columns_test.cpp",
+        "//drivers/NativeMobileDisplay:NativeLegacyRequest.h",
+        "//drivers/NativeMobileDisplay:NativeScanout.h",
+        "//drivers/NativeMobileDisplay:SwitchPortrait.h",
+    ],
+    data = [
+        "//drivers/NativeMobileDisplay:NativeLegacyDisplay.cpp",
+        "//drivers/NativeMobileDisplay:NativeScanout.h",
+    ],
+    copts = [
+        "-DDEVELOPMENT=1",
+        "-O1",
+    ],
+    deps = [":pexpert_shim"],
 )
 
 host_test(

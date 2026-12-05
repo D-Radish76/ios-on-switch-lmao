@@ -73,6 +73,7 @@ void switch_diag_user_crash(task_t task, const char *name, int pid, int signal, 
 
     printf("SwitchCrash: %s[%d] signal %d exception %d code 0x%llx subcode 0x%llx\n", name, pid, signal, exception,
            (uint64_t)code, (uint64_t)subcode);
+    switch_status_crash(name);
     const arm_saved_state64_t *regs = current_user_regs(task);
     if (regs == NULL) {
         return;

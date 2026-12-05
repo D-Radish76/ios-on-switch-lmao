@@ -119,6 +119,23 @@ static inline bool native_legacy_block_layout(const volatile void *destination, 
            src <= UINTPTR_MAX - sourceBytes;
 }
 
+// One GOB (64 bytes x 8 lines) from `lines`, the first of its eight source lines at x 0 of the GOB: written front to
+// back in 16-byte pieces, each one 16 source bytes of one line.
+static inline void native_legacy_block_gob(uint64_t *gob, const unsigned char *in, uint64_t sourceStride)
+{
+    for (unsigned at = 0; at < kNativeBlockGob; at += 16) {
+        // Offset bit 8 is x bit 5, bits 7:6 are y bits 2:1, bit 5 is x bit 4, bit 4 is y bit 0.
+        const unsigned x = ((at >> 3) & 32) | ((at >> 1) & 16);
+        const unsigned y = ((at >> 5) & 6) | ((at >> 4) & 1);
+        uint64_t lo = 0;
+        uint64_t hi = 0;
+        __builtin_memcpy(&lo, in + static_cast<uint64_t>(y) * sourceStride + x, 8);
+        __builtin_memcpy(&hi, in + static_cast<uint64_t>(y) * sourceStride + x + 8, 8);
+        gob[at / 8] = lo;
+        gob[at / 8 + 1] = hi;
+    }
+}
+
 // One straight pass, no per-pixel work: every GOB is written front to back in 16-byte pieces (each one
 // 16 source bytes of one line), so the write-combined destination sees 512 contiguous bytes per GOB, and
 // the reads walk eight source lines forward together.
@@ -136,23 +153,37 @@ static inline bool native_legacy_block_copy(void *destination, uint64_t destinat
         uint64_t *gob = reinterpret_cast<uint64_t *>(static_cast<unsigned char *>(destination) +
                                                      (gobLine / kNativeBlockGobs) * kNativeBlockRow +
                                                      (gobLine % kNativeBlockGobs) * kNativeBlockGob);
-        for (uint32_t column = 0; column < width / 16; ++column, gob += kNativeBlockColumn / 8) {
-            const unsigned char *in = lines + static_cast<uint64_t>(column) * 64;
-            for (unsigned at = 0; at < kNativeBlockGob; at += 16) {
-                // Offset bit 8 is x bit 5, bits 7:6 are y bits 2:1, bit 5 is x bit 4, bit 4 is y bit 0.
-                const unsigned x = ((at >> 3) & 32) | ((at >> 1) & 16);
-                const unsigned y = ((at >> 5) & 6) | ((at >> 4) & 1);
-                uint64_t lo = 0;
-                uint64_t hi = 0;
-                __builtin_memcpy(&lo, in + static_cast<uint64_t>(y) * sourceStride + x, 8);
-                __builtin_memcpy(&hi, in + static_cast<uint64_t>(y) * sourceStride + x + 8, 8);
-                gob[at / 8] = lo;
-                gob[at / 8 + 1] = hi;
-            }
-        }
+        for (uint32_t column = 0; column < width / 16; ++column, gob += kNativeBlockColumn / 8)
+            native_legacy_block_gob(gob, lines + static_cast<uint64_t>(column) * 64, sourceStride);
     }
     return true;
 }
+
+#if (defined(DEVELOPMENT) && DEVELOPMENT) || (defined(DEBUG) && DEBUG)
+// The debug status strip: `band` is the surface's pixel columns [firstColumn, firstColumn + columns) for every line,
+// `bandStride` bytes a line, written over the same columns of the block-linear surface that native_legacy_block_copy
+// filled. Whole GOBs only (16 pixels), so the rest of the surface is not touched.
+static inline bool native_legacy_block_copy_columns(void *destination, uint64_t destinationBytes, const void *band,
+                                                    uint64_t bandStride, uint32_t firstColumn, uint32_t columns)
+{
+    const uintptr_t dst = reinterpret_cast<uintptr_t>(destination);
+    if (!dst || (dst & (kNativeBlockGob - 1)) || destinationBytes < kNativeBlockBytes || !band || columns == 0 ||
+        (firstColumn | columns) % 16 || firstColumn > kNativeBlockWidth || columns > kNativeBlockWidth - firstColumn ||
+        bandStride < static_cast<uint64_t>(columns) * 4)
+        return false;
+    for (uint32_t gobLine = 0; gobLine < kNativeBlockHeight / 8; ++gobLine) {
+        const unsigned char *lines =
+            static_cast<const unsigned char *>(band) + static_cast<uint64_t>(gobLine) * 8 * bandStride;
+        uint64_t *gob = reinterpret_cast<uint64_t *>(static_cast<unsigned char *>(destination) +
+                                                     (gobLine / kNativeBlockGobs) * kNativeBlockRow +
+                                                     (gobLine % kNativeBlockGobs) * kNativeBlockGob) +
+                        static_cast<uint64_t>(firstColumn / 16) * (kNativeBlockColumn / 8);
+        for (uint32_t column = 0; column < columns / 16; ++column, gob += kNativeBlockColumn / 8)
+            native_legacy_block_gob(gob, lines + static_cast<uint64_t>(column) * 64, bandStride);
+    }
+    return true;
+}
+#endif
 
 // A solid color is the same in any layout: fill the whole block-linear extent.
 static inline bool native_legacy_block_fill(volatile void *destination, uint64_t destinationBytes, uint32_t value)

@@ -182,11 +182,13 @@ void SwitchEristaFan::tick()
 {
     const uint64_t now = nowMs() - startMs;
     uint8_t status = 0, config = 0, high = 0, low = 0;
+    bool accepted = false;
     if (!sensorRunning)
         sensorRunning = startSensor();
     if (sensorRunning && readByte(0x02, &status) && readByte(0x03, &config) && readByte(0x01, &high) &&
         readByte(0x10, &low)) {
-        if (switch_fan_control_feed(&control, static_cast<uint32_t>(now), high, low, status, config) && !sawReading) {
+        accepted = switch_fan_control_feed(&control, static_cast<uint32_t>(now), high, low, status, config);
+        if (accepted && !sawReading) {
             sawReading = true;
             switch_boot_mark(SWITCH_BOOT_TMP451_OK);
         }
@@ -196,6 +198,7 @@ void SwitchEristaFan::tick()
     const struct switch_fan_decision decision = switch_fan_control_decide(&control, static_cast<uint32_t>(now));
     const uint32_t before = duty;
     setDuty(switch_efan_duty(&decision));
+    switch_boot_fan_report(accepted, control.last_good.millicelsius, duty, nowMs());
 #if DEVELOPMENT || DEBUG
     if (duty != before) {
         IOLog("SwitchEristaFan: duty %u -> %u at %llu s uptime, SoC %d.%03d C (%s)\n", before, duty, nowMs() / 1000,

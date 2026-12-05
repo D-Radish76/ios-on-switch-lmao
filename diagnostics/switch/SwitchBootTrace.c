@@ -1,6 +1,10 @@
 /* Boot progress after arm_vm_init on the real-device framebuffer trace (SwitchBootMark.h). Debug kernels only, and only
  * once switch_diag_vm_done attached the mapped framebuffer in a trace build: until then every call returns at once.
  * Row y 320 holds one 16x16 cell per point at x 16 + 40 * point, under the early stages' row at y 280.
+ *
+ * The status strip (logical y 592 to 703, the panel's columns 592 to 703) is drawn on this framebuffer like the rest. Once
+ * the display driver scans its own surface the framebuffer is no longer on screen, so each strip is also kept in `band`,
+ * which the driver copies over those columns of every frame it shows (NativeLegacyDisplay.cpp swizzle).
  */
 #include <stdint.h>
 #include "SwitchBootMark.h"
@@ -130,5 +134,95 @@ void switch_boot_note(const char *text)
     last_note[n] = 0;
     __atomic_add_fetch(&steps, 1u, __ATOMIC_RELAXED);
     draw(draw_steps);
+}
+
+#define PANEL_Y        600u
+#define PANEL_FIRST    592u
+#define PANEL_COLUMNS  112u
+#define PANEL_ROWS     1280u
+#define PANEL_WIDTH    720u /* the framebuffer's line, in pixels */
+
+static uint32_t band[PANEL_ROWS * PANEL_COLUMNS];
+static uint32_t panel_ready, panel_enabled = 1, display_owned, band_frames, band_painted;
+static struct switch_boot_fan fan;
+
+/* Thread context, interrupts on: only the drawing flag keeps it from the marks, which skip while it is held. */
+void switch_boot_panel_set(const char *const *lines, unsigned count)
+{
+    if (!pixels || switch_diag_record.panicked || __atomic_exchange_n(&drawing, 1u, __ATOMIC_ACQUIRE))
+        return;
+    if (!band_painted) {
+        for (unsigned row = 0; row < PANEL_ROWS; ++row) {
+            for (unsigned column = 0; column < PANEL_COLUMNS; ++column)
+                pixels[row * PANEL_WIDTH + PANEL_FIRST + column] = SWITCH_BACKGROUND;
+        }
+        band_painted = 1;
+    }
+    for (unsigned i = 0; i < count; ++i)
+        draw_line(PANEL_Y + 20 * i, "", lines[i], SWITCH_WHITE);
+    for (unsigned row = 0; row < PANEL_ROWS; ++row) {
+        for (unsigned column = 0; column < PANEL_COLUMNS; ++column)
+            band[row * PANEL_COLUMNS + column] = pixels[row * PANEL_WIDTH + PANEL_FIRST + column];
+    }
+    __atomic_store_n(&panel_ready, 1u, __ATOMIC_RELEASE);
+    __atomic_store_n(&drawing, 0u, __ATOMIC_RELEASE);
+}
+
+void switch_boot_panel_enable(int on)
+{
+    __atomic_store_n(&panel_enabled, on ? 1u : 0u, __ATOMIC_RELEASE);
+}
+
+void switch_boot_panel_owner(int display_driver)
+{
+    __atomic_store_n(&display_owned, display_driver ? 1u : 0u, __ATOMIC_RELAXED);
+}
+
+void switch_boot_panel_state(struct switch_boot_panel_state *out)
+{
+    out->display_owned = __atomic_load_n(&display_owned, __ATOMIC_RELAXED);
+    out->frames = __atomic_load_n(&band_frames, __ATOMIC_RELAXED);
+}
+
+const uint32_t *switch_boot_panel_band(uint32_t *first_column, uint32_t *columns)
+{
+    if (!__atomic_load_n(&panel_enabled, __ATOMIC_ACQUIRE) || !__atomic_load_n(&panel_ready, __ATOMIC_ACQUIRE))
+        return 0;
+    __atomic_add_fetch(&band_frames, 1u, __ATOMIC_RELAXED);
+    *first_column = PANEL_FIRST;
+    *columns = PANEL_COLUMNS;
+    return band;
+}
+
+void switch_boot_fan_report(int accepted, int32_t millicelsius, uint32_t duty, uint64_t uptime_ms)
+{
+    __atomic_store_n(&fan.started, 1u, __ATOMIC_RELAXED);
+    __atomic_store_n(&fan.duty, duty, __ATOMIC_RELAXED);
+    if (!accepted)
+        return;
+    if (millicelsius > __atomic_load_n(&fan.max_mc, __ATOMIC_RELAXED) || fan.reads == 0)
+        __atomic_store_n(&fan.max_mc, millicelsius, __ATOMIC_RELAXED);
+    __atomic_store_n(&fan.soc_mc, millicelsius, __ATOMIC_RELAXED);
+    __atomic_store_n(&fan.read_ms, uptime_ms ? uptime_ms : 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&fan.reads, 1u, __ATOMIC_RELEASE);
+}
+
+void switch_boot_fan_get(struct switch_boot_fan *out)
+{
+    out->reads = __atomic_load_n(&fan.reads, __ATOMIC_ACQUIRE);
+    out->read_ms = __atomic_load_n(&fan.read_ms, __ATOMIC_RELAXED);
+    out->soc_mc = __atomic_load_n(&fan.soc_mc, __ATOMIC_RELAXED);
+    out->max_mc = __atomic_load_n(&fan.max_mc, __ATOMIC_RELAXED);
+    out->duty = __atomic_load_n(&fan.duty, __ATOMIC_RELAXED);
+    out->started = __atomic_load_n(&fan.started, __ATOMIC_RELAXED);
+}
+
+void switch_boot_last_event(char *out, unsigned size)
+{
+    unsigned n = 0;
+    for (; n + 1 < size && last_note[n]; ++n)
+        out[n] = last_note[n];
+    if (size)
+        out[n] = 0;
 }
 #endif

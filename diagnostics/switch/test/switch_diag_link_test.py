@@ -38,6 +38,14 @@ DEBUG_ONLY = {
     'switch_boot_fail',
     'switch_boot_note',
     'switch_boot_trace_attach',
+    'switch_boot_fan_report',
+    'switch_boot_fan_get',
+    'switch_boot_last_event',
+    'switch_boot_panel_set',
+    'switch_boot_panel_enable',
+    'switch_boot_panel_state',
+    'switch_boot_panel_owner',
+    'switch_boot_panel_band',
     'switch_diag_process_event',
     'switch_diag_console_putc',
     'switch_diag_hud_init',
@@ -87,6 +95,8 @@ DEBUG_TEXT = [
     b'COOLING ON: FAN AT THE TOP STEP',
     b'FIRST TMP451 READ ACCEPTED',
     b'VFS_MOUNTROOT BEGIN',
+    b'SwitchStatus: %s',
+    b'switch-no-diag-overlay',
 ]
 
 MH_MAGIC_64 = 0xFEEDFACF

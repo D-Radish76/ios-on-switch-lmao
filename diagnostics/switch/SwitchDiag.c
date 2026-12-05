@@ -134,6 +134,7 @@ int boot_progress_prepare_scanout(void)
 {
     if (switch_diag_record.panicked)
         return 0;
+    switch_boot_panel_owner(1);
     if (native_text_console) {
         if (!graphics_owns_display) {
             PE_initialize_console(NULL, kPEReleaseScreen);
@@ -148,6 +149,7 @@ int boot_progress_prepare_scanout(void)
 /* NOLINTNEXTLINE(misc-use-internal-linkage): kits/qemu's LegacyDisplayProbe calls it (weak import) */
 void boot_progress_cancel_scanout(void)
 {
+    switch_boot_panel_owner(0);
     if (native_text_console) {
         if (graphics_owns_display && !switch_diag_record.panicked) {
             graphics_owns_display = 0;

@@ -25,6 +25,9 @@ STARTUP = read('kernel/xnu-10063.141.1/osfmk/kern/startup.c')
 BSD_INIT_X = read('kernel/xnu-10063.141.1/bsd/kern/bsd_init.c')
 KERN_EXEC = read('kernel/xnu-10063.141.1/bsd/kern/kern_exec.c')
 BOOT = read('kernel/switch/boot/bsd_init.c')
+DIAG = read('diagnostics/switch/SwitchDiag.c')
+DISPLAY = read('drivers/NativeMobileDisplay/NativeLegacyDisplay.cpp')
+STATUS_H = read('kernel/switch/diag/status.h')
 
 POINTS = re.findall(r'X\((\w+), "([^"]*)"\)', MARK_H)
 NAMES = [name for name, _ in POINTS]
@@ -220,6 +223,69 @@ class GateTest(unittest.TestCase):
             self.assertNotIn('switch_boot_fail', text, path)
         self.assertNotIn('switch_diag_vm_done', read('kernel/xnu-12377.121.6/osfmk/arm/arm_init.c'))
 
+
+
+class StatusStripTest(unittest.TestCase):
+    def define(self, name):
+        return int(re.search(r'#define %s\s+(\d+)u' % name, TRACE).group(1))
+
+    def test_the_strip_is_whole_gobs_inside_the_surface_and_holds_every_line(self):
+        first, columns, y = self.define('PANEL_FIRST'), self.define('PANEL_COLUMNS'), self.define('PANEL_Y')
+        lines = int(re.search(r'#define SWITCH_STATUS_LINES\s+(\d+)u', STATUS_H).group(1))
+        self.assertEqual((first % 16, columns % 16), (0, 0), 'a GOB is 16 pixels wide')
+        self.assertLessEqual(first + columns, self.define('PANEL_WIDTH'))
+        self.assertLessEqual(first, y)
+        self.assertLessEqual(y + 20 * lines, first + columns)
+        self.assertLessEqual(y + 20 * (lines - 1) + 14, 704, 'switch_diag_text stops at 704')
+        self.assertGreater(y, 368 + 20, 'under the marks and the step line')
+
+    def test_the_line_width_is_what_the_text_routine_draws(self):
+        columns = int(re.search(r'#define SWITCH_STATUS_COLUMNS\s+(\d+)u', STATUS_H).group(1))
+        self.assertLessEqual(columns, self.define('LINE_CHARACTERS'))
+        self.assertLessEqual(16 + 12 * columns, 1264)
+
+    def test_drawing_the_strip_never_masks_interrupts_and_yields_to_the_marks(self):
+        text = body(TRACE, 'void switch_boot_panel_set(')
+        self.assertNotIn('daif', text)
+        self.assertIn('switch_diag_record.panicked', text)
+        self.assertIn('__atomic_exchange_n(&drawing, 1u', text)
+        self.assertLess(text.index('draw_line('), text.index('band[row'))
+        self.assertLess(text.index('band[row'), text.index('panel_ready'))
+        self.assertLess(text.index('panel_ready'), text.rindex('&drawing, 0u'))
+
+    def test_the_band_is_offered_only_while_enabled_and_ready_and_counts_its_frames(self):
+        text = body(TRACE, 'const uint32_t *switch_boot_panel_band(')
+        self.assertIn('panel_enabled', text)
+        self.assertIn('panel_ready', text)
+        self.assertLess(text.index('return 0;'), text.index('band_frames'))
+
+    def test_the_display_driver_copies_the_band_after_its_frame_in_debug_kernels_only(self):
+        swizzle = body(DISPLAY, 'static Swizzled swizzle(')
+        guard = swizzle.index('#if (defined(DEVELOPMENT) && DEVELOPMENT) || (defined(DEBUG) && DEBUG)')
+        self.assertLess(swizzle.index('native_legacy_block_copy('), guard)
+        self.assertLess(swizzle.index('memcpy(out, source, kNativeBlockBytes);'), guard)
+        self.assertLess(guard, swizzle.index('switch_boot_panel_band('))
+        self.assertLess(swizzle.index('switch_boot_panel_band('), swizzle.index('native_legacy_block_copy_columns('))
+        self.assertLess(swizzle.index('native_legacy_block_copy_columns('), swizzle.index('#endif'))
+        self.assertIn('how != kSwizzleFailed', swizzle[guard:])
+        declaration = DISPLAY.index('extern "C" const uint32_t *switch_boot_panel_band(')
+        self.assertIn('#if (defined(DEVELOPMENT) && DEVELOPMENT)', DISPLAY[declaration - 200 : declaration])
+
+    def test_the_scanout_owner_follows_prepare_and_cancel(self):
+        self.assertIn('switch_boot_panel_owner(1);', body(DIAG, 'int boot_progress_prepare_scanout(void)'))
+        self.assertIn('switch_boot_panel_owner(0);', body(DIAG, 'void boot_progress_cancel_scanout(void)'))
+
+    def test_the_fan_service_reports_after_it_sets_the_duty_and_release_drops_the_call(self):
+        tick = body(FAN, 'void SwitchEristaFan::tick()')
+        self.assertLess(tick.index('setDuty(switch_efan_duty(&decision));'), tick.index('switch_boot_fan_report('))
+        self.assertIn('accepted = switch_fan_control_feed(', tick)
+        release = MARK_H[MARK_H.index('#else\n#define switch_boot_mark'):]
+        self.assertIn('#define switch_boot_fan_report(', release)
+        self.assertIn('#define switch_boot_panel_owner(', release)
+        debug = MARK_H[: MARK_H.index('#else\n#define switch_boot_mark')]
+        for name in ('switch_boot_panel_set', 'switch_boot_panel_band', 'switch_boot_fan_get', 'switch_boot_last_event'):
+            self.assertIn(name, debug)
+            self.assertNotIn(name, release)
 
 if __name__ == '__main__':
     unittest.main()

@@ -19,6 +19,12 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(switch_root_event), void(
 _Static_assert(__builtin_types_compatible_p(__typeof__(switch_boot_mark), void(enum switch_boot_point)),
                "the post VM marks");
 _Static_assert(__builtin_types_compatible_p(__typeof__(switch_boot_note), void(const char *)), "the post VM step line");
+_Static_assert(__builtin_types_compatible_p(__typeof__(switch_boot_fan_report), void(int, int32_t, uint32_t, uint64_t)),
+               "the fan service's report");
+_Static_assert(__builtin_types_compatible_p(__typeof__(switch_boot_panel_owner), void(int)), "who scans the screen");
+_Static_assert(__builtin_types_compatible_p(__typeof__(switch_boot_panel_band),
+                                            const uint32_t *(uint32_t *, uint32_t *)),
+               "the status strip the display driver copies");
 
 int switch_diag_debug_view_hooks(void)
 {

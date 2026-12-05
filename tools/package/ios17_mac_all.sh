@@ -92,7 +92,9 @@ bazel test --keep_going --test_output=errors "${flags[@]}" \
   //tools/package/test:boot_args_test //tools/package/test:boot_args_contract_test //tools/package/test:first_xnu_check_test \
   //tools/package/test:board_header_test //tools/package/test:boot_gate_rule_test //tools/package/test:boot_script_board_test \
   //tools/package/test:card_xnu_test //tools/package/test:erista_package_test //tools/package/test:diag_xnu_port_docs_test \
-  //kits/SwitchFan/test:all //kits/SwitchBoard/test:all //boot/loader/test:carveout_gate_test //diagnostics/switch/test/... 2>&1 | tail -n 20
+  //kits/SwitchFan/test:all //kits/SwitchBoard/test:all //boot/loader/test:carveout_gate_test //diagnostics/switch/test/... \
+  //kernel/tests:xnu_status_test //drivers/NativeMobileDisplay/test:native_scanout_columns_test \
+  //drivers/NativeMobileDisplay/test:native_legacy_display_source_test 2>&1 | tail -n 20
 [ "${PIPESTATUS[0]}" -eq 0 ] || fail "bazel test"
 
 step "done"

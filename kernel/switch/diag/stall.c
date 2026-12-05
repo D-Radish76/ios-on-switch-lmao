@@ -22,6 +22,7 @@
  * every thread's time on a core, the end the gains since (the newest stall's: one snapshot).
  */
 
+#include <switch/diag.h>
 #include <switch/sched.h>
 #include <switch/xnu.h>
 
@@ -93,6 +94,7 @@ void switch_stall_exec(thread_t thread)
 
     switch_sched_busy_exec(thread);
     switch_proc_exec(thread);
+    switch_status_exec();
     switch_task_name(get_threadtask(thread), name, sizeof(name));
     for (unsigned int i = 0; i < sizeof(stall_slots) / sizeof(stall_slots[0]); i++) {
         struct stall_slot *slot = &stall_slots[i];
@@ -154,6 +156,7 @@ void switch_stall_tick(uint64_t now)
     bool due = false, event = false;
 
     switch_sched_busy_tick();
+    switch_status_tick(now);
     if (os_atomic_load(&stall_call, acquire) == NULL || now - stall_last < stall_check) {
         switch_proc_tick(now, false);
         return;

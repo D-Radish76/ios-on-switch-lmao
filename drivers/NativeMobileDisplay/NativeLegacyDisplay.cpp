@@ -150,6 +150,10 @@ extern "C" void native_legacy_swap_validation_observed(bool, unsigned, const voi
 // The surface of a rejected swap, as the validator read it: width, height, format, planes, stride, allocation, descriptor length.
 extern "C" void native_legacy_surface_rejected(uint64_t, uint64_t, uint32_t, uint32_t, uint64_t, uint64_t, uint64_t);
 extern "C" bool native_legacy_prepare_scanout(void);
+#if (defined(DEVELOPMENT) && DEVELOPMENT) || (defined(DEBUG) && DEBUG)
+// SwitchBootTrace.c: the debug status strip, NULL once it retires or when boot-args opt out.
+extern "C" const uint32_t *switch_boot_panel_band(uint32_t *firstColumn, uint32_t *columns);
+#endif
 extern "C" void native_legacy_transfer_observed(IOReturn, const void *, uint64_t);
 extern "C" void native_legacy_copy_timing_observed(uint64_t ticks, uint64_t bytes);
 extern "C" void native_legacy_retirement_observed(IOService *);
@@ -3748,16 +3752,25 @@ public:
                             uint32_t height, bool tiled)
     {
         void *out = reinterpret_cast<void *>(target->getVirtualAddress());
-        if (tiled) {
-            if (width != kNativeBlockWidth || height != kNativeBlockHeight || target->getLength() < kNativeBlockBytes ||
-                bytes < kNativeBlockBytes)
-                return kSwizzleFailed;
+        Swizzled how = kSwizzleFailed;
+        if (!tiled) {
+            how = native_legacy_block_copy(out, target->getLength(), source, bytes, stride, width, height)
+                      ? kSwizzleByte
+                      : kSwizzleFailed;
+        } else if (width == kNativeBlockWidth && height == kNativeBlockHeight &&
+                   target->getLength() >= kNativeBlockBytes && bytes >= kNativeBlockBytes) {
             memcpy(out, source, kNativeBlockBytes);
-            return kSwizzleTiled;
+            how = kSwizzleTiled;
         }
-        return native_legacy_block_copy(out, target->getLength(), source, bytes, stride, width, height)
-                   ? kSwizzleByte
-                   : kSwizzleFailed;
+#if (defined(DEVELOPMENT) && DEVELOPMENT) || (defined(DEBUG) && DEBUG)
+        uint32_t firstColumn = 0, columns = 0;
+        if (how != kSwizzleFailed) {
+            if (const uint32_t *band = switch_boot_panel_band(&firstColumn, &columns))
+                native_legacy_block_copy_columns(out, target->getLength(), band, static_cast<uint64_t>(columns) * 4,
+                                                 firstColumn, columns);
+        }
+#endif
+        return how;
     }
 
     void noteSwizzled(Swizzled how)

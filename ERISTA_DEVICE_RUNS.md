@@ -196,3 +196,19 @@ Owner, 2026-12-05 14:29 JST, `//boot:erista_ios17_boot` at `4f60669a5` (boot=1),
 | Not established | whether the fan service, the SD driver or any later step ran, and what the fan service did |
 
 The next run uses the same package with the post VM marks (`ERISTA_IOS17_DIRECT_BOOT.md`, "Boot progress after VM done"). Nothing is drawn from them yet.
+
+## iOS 17 direct boot, second real run
+
+Owner, 2026-12-05 16:42 JST, `71133a831` (boot=1), the post VM marks. Release and debug `switch_diag_link_test` PASS, boot=1 build OK, only `bl33.bin` updated (differential update), 5 of 5 hashes after the card was put back, FAT32 `fsck` 0.
+
+| | |
+| --- | --- |
+| Observed | stages 1 to 21 green, all 24 post VM marks green |
+| Observed | the text `XNU VM INITIALIZED`, `ARM_VM_INIT RETURNED AFTER STAGE 21`, `REACHED: FIRST TMP451 READ ACCEPTED`, `0000003E: ORIGINAL PID1 EL0 SYSCALL OBSERVED` |
+| Observed | in another run the progress text updated until about 30 to 40 s, then it disappeared and only the Apple logo stayed |
+| Observed | about 3 min after the start hekate showed 35 C; the fan was spinning; waiting longer changed nothing on the screen |
+| Established | the kernel got through `bsd_init` and the root mount, the fan service started and accepted a TMP451 reading, launchd ran in EL0 and made syscalls |
+| Inferred, not measured | the Apple logo is the first client frame, so userspace rendered at least once; the earlier text vanished because the display driver then scans its own surface (from the driver source) |
+| Not established | where userspace stops, which process waits on what, whether backboardd and SpringBoard started, whether System Boot Complete came |
+
+The next run uses the userspace status strip (`ERISTA_IOS17_DIRECT_BOOT.md`, "Userspace status strip").

@@ -37,6 +37,7 @@ enum switch_boot_point {
 };
 
 #if DEVELOPMENT || DEBUG
+#include <stdint.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -45,6 +46,36 @@ void switch_boot_mark(enum switch_boot_point point);
 void switch_boot_fail(enum switch_boot_point point);
 /* The latest finer step, as text: the kernel_bootstrap steps and the board driver being started. */
 void switch_boot_note(const char *text);
+
+/* The status strip (kernel/switch/diag/status.c fills it, the fan service and the display driver feed it). The strip is
+ * 112 pixel columns of the panel's portrait surface (the bottom of the landscape view), drawn on the loader framebuffer
+ * and, once the display driver scans its own surface, copied over the same columns of each frame it shows. */
+struct switch_boot_fan {
+    uint64_t read_ms; /* uptime of the last accepted reading, 0 before the first */
+    uint32_t reads;   /* accepted readings */
+    int32_t soc_mc, max_mc;
+    uint32_t duty;
+    uint32_t started;
+};
+struct switch_boot_panel_state {
+    uint32_t display_owned; /* the display driver scans its own surface */
+    uint32_t frames;        /* frames it copied the strip into */
+};
+/* The fan service, once per tick: `accepted` when the TMP451 reading was taken, its millidegrees, the duty set. */
+void switch_boot_fan_report(int accepted, int32_t millicelsius, uint32_t duty, uint64_t uptime_ms);
+void switch_boot_fan_get(struct switch_boot_fan *out);
+/* The last step switch_boot_note was given, copied into out (NUL ended, cut to size). */
+void switch_boot_last_event(char *out, unsigned size);
+/* Five lines of text for the strip: drawn at once, and kept for the display driver's frames. No-ops until the trace build
+ * attached. */
+void switch_boot_panel_set(const char *const *lines, unsigned count);
+/* 0 takes the strip off the display driver's frames (it stays on the loader framebuffer). */
+void switch_boot_panel_enable(int on);
+void switch_boot_panel_state(struct switch_boot_panel_state *out);
+/* SwitchDiag's boot_progress_prepare_scanout (1) and cancel_scanout (0): who scans what. */
+void switch_boot_panel_owner(int display_driver);
+/* NativeLegacyDisplay, once per frame it copies: the band to lay over the surface, or NULL. */
+const uint32_t *switch_boot_panel_band(uint32_t *first_column, uint32_t *columns);
 #ifdef __cplusplus
 }
 #endif
@@ -52,6 +83,9 @@ void switch_boot_note(const char *text);
 #define switch_boot_mark(point) ((void)sizeof(point))
 #define switch_boot_fail(point) ((void)sizeof(point))
 #define switch_boot_note(text)  ((void)sizeof(text))
+#define switch_boot_fan_report(accepted, millicelsius, duty, uptime_ms) \
+    ((void)sizeof((accepted) + (millicelsius) + (duty) + (uptime_ms)))
+#define switch_boot_panel_owner(display_driver) ((void)sizeof(display_driver))
 #endif
 
 #endif

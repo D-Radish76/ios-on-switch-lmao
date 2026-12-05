@@ -52,6 +52,37 @@ The first real run (`ERISTA_DEVICE_RUNS.md`) ended on the VM-done text with no f
 
 What it cannot show: a hang inside the drawing, a panic before `arm_vm_init` returned (the early screens cover that), and anything the console overpaints after the last mark. A run that has the VM-done stop does not draw the row, so the emulator's VM-done frame is unchanged. The row is drawn only in a debug kernel with the early trace; a release kernel has none of it.
 
+## Userspace status strip
+
+The second real run (`ERISTA_DEVICE_RUNS.md`) got through the kernel and into launchd, so the strip below follows userspace. Debug kernels in a trace build only; a release kernel contains none of it. It is a read-only observer: it takes the locks SwitchProc takes and changes nothing that runs.
+
+Every 2 s of uptime, from launchd's exec, a thread call looks at launchd, backboardd, SpringBoard, datamigrator, migrationpluginwrapper, locationd and lsd and writes five lines:
+
+- `UP` seconds, `TICK` (the scheduler's maintenance ticks, in hex), `SOC` and `MAX` in degrees, `PWM` (the fan duty), `READ n S AGO` (time since the last accepted TMP451 reading, `STALE` after 3 s), `BOOT COMPLETE` or `BOOT NOT COMPLETE`.
+- Three lines of `NAME PID Tn Rn Wn Cn`. `T` is the thread count, `R` the threads running or runnable, `W` the threads blocked in a wait that is not a run loop's idle, `C` the CPU milliseconds since the look before. A process that is not running reads `NONE`. A process with `R0` and a frozen `C` is waiting.
+- `CRASH n LAST name`, then `DISPLAY DRIVER FRAMES n` or `LOADER FB FRAMES 0`, then `EVENT` with the last step the kernel named (`ORIGINAL PID1 EL0 SYSCALL OBSERVED` was the last one of the second run).
+
+If `UP` and `TICK` stop, the scheduler's maintenance thread stopped, which is a kernel hang or a panic path. If they run and the rest does not move, the kernel is alive and the processes are waiting.
+
+Why the earlier text vanished: the first frame the display driver shows switches window A to the driver's own block-linear surface, and the loader framebuffer the marks are drawn on is no longer scanned. This comes from the driver source; no run has measured it. The strip is drawn on the loader framebuffer as before and also kept in a 112 column band (panel columns 592 to 703, the bottom of the landscape view). The driver copies the band over those columns of every frame it builds, in the one place all CPU frames pass through (`swizzle`), so a frame still carries the strip and nothing else of the frame changes. Text reads in the landscape orientation of the loader's text, so the GUI beside it looks sideways.
+
+- The strip leaves the GUI 20 s after System Boot Complete. Boot-arg `switch-no-diag-overlay=1` removes it from the driver's frames from the first exec (it stays on the loader framebuffer).
+- The band is rewritten while the driver may copy it, so a frame can carry half of an update for one refresh.
+- The strip hides 112 pixel columns of the GUI. The GPU copy path, if a build uses it, does not carry the strip.
+- It follows names as the kernel has them: a name cut to 16 characters matches an alias that starts with it. Another binary with the same first 16 characters would be counted as it.
+
+Not changed on purpose: no service is disabled, no wait is skipped, no reply is faked.
+
+## Retrieving what a run logged
+
+Nothing new writes to the SD card or to any block device. The existing channels, in the order to try them:
+
+1. A run that panics, warm resets and returns to hekate leaves `SD:/L4T_panic.txt` and `.bin` (hekate saves the pstore region). The next boot writes `/private/var/Switch/panic-<UTC>.log`. The debug freeze heartbeat turns a hang into this panic once watchdogd has connected.
+2. A debug kernel that keeps running logs the strip's five lines about every 30 s (`SwitchStatus:`) next to `SwitchProc`, `SwitchStall`, `SwitchCrash`, `SwitchCPU` and `SwitchSched`. `idevicesyslog` reads them over USB while the system runs.
+3. The power trail keeps 255 lines of text in the same RAM region across a warm reset, and the durable mark in the MAX77620's RTC survives a held POWER button. Both are logged at the next boot.
+
+A held POWER button loses DRAM, so what only lives in RAM (the trail, the pstore) is lost with it. A WDT reset has landed dark without hekate returning (C2); nothing here assumes it returns.
+
 ## Limits of the fan protection on the first real run
 
 Adopted by the owner (13:33 JST): stop 50 C, period 1 s, stale 3 s, three bad reads, glitch drop 15 C, start cap 30 s (provisional). Recorded as constraints of the run:
