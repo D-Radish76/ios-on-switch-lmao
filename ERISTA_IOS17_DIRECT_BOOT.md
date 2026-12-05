@@ -15,7 +15,7 @@ Not approved: building with the flag on, writing a card, running.
 `drivers/SwitchPower/SwitchEristaFan.cpp` reads the TMP451 SoC diode and sets the fan duty. It takes no part of the OLED's `SwitchThermal`: no CPU rail, DFLL, ALERT or SOC_THERM. Decisions and limits live in `kits/SwitchFan` (`SwitchFan.h`, `SwitchFanControl.h`, the new `SwitchEristaFan.h`) and run on the host.
 
 - Feature: `SWITCH_FEATURE_ERISTA_FAN` (bit 19) is a kernel bit of the Erista row (`SwitchBoardKernel.h`), outside the header mask, so the Erista row stays `0` in `SwitchBoard.h` and the diagnostic images do not change. It takes effect only when the Erista kernel boots, which needs boot 1.
-- Start: the board thread, after IOKit is up. The log line gives the uptime it ran at. Before that, nothing watches the temperature and the fan is as hekate left it. How long that window is on the console is not measured.
+- Start: the board thread, which `switch_root_boot_prepare` starts right after the SD block device is published. On the Erista no other driver of that thread runs, so this is its first entry. It needs IOKit and the interrupt controller for the I2C reads. The log line gives the uptime it ran at. Before that, nothing watches the temperature and the fan is as hekate left it. How long that window is on the console is not measured.
 - Rail: a plan from reads writes only what differs from the T3-R state (PWM block clocked and out of reset, `PWM_CSR_1` 0, `LCD_GPIO2` 0x74, `USB_VBUS_EN0` 0x101). It never touches the PWM clock or reset, because a reset pulse clears `PWM_CSR_0`, which holds the backlight. Every access goes through the list in `SwitchEristaFan.h`; the host test runs the plan against all 4096 start states.
 - Duty: the top step (102) before the first I2C access, then the curve of `SwitchFan.h`. The duty never goes under 51, so a hung kernel leaves a running fan. The rail is never switched off.
 - Sensor: one write, configuration 0x80, only if hekate left it in shutdown. Offsets and rate stay as found.
@@ -43,6 +43,10 @@ Read from `kernel/xnu-10063.141.1`, nothing run:
 - The panic path arms WDT0 with TMR5 only at panic. The debug heartbeat uses WDT4 with TMR6, armed when watchdogd first connects, and refuses to arm unless the block reads idle. The diagnostic images' T3-W timer uses TMR5 and TMR7 and stops itself. No two of them share a register.
 - The Erista `bpmpfw.bin` scan (`ERISTA_BPMPFW.md`) resolves accesses to CAR, I2C5 and PMC only, so the BPMP firmware does not appear to touch WDT4. A static scan, not a proof.
 - A WDT reset lands dark (C2). Nothing here assumes the reset stops the fan or that hekate comes back; that is why the duty floor exists. The heartbeat stays armed.
+
+## Card and build scripts
+
+`ERISTA_IOS17_CARD.md` has the layout and order. `card_ios17.sh` is `card_xnu.sh` with its own approval word (`ios-ios17-boot`), record and stash, so the first XNU approval cannot open it. `ios17_boot_build.sh --approved ios-ios17-build` is the only script that builds with the flag on; it ends by recording the card hashes and writes no card.
 
 ## Mac check (E)
 

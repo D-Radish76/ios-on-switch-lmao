@@ -52,6 +52,11 @@ class DriverAccess(unittest.TestCase):
         self.assertIn('setDuty(switch_efan_duty(&decision))', body('tick'))
         self.assertRegex(body('giveUp'), r'setDuty\(SWITCH_ERISTA_FAN_SAFE_DUTY\);\s+panic\(')
 
+    def test_the_duty_trace_is_a_debug_build_line_only(self) -> None:
+        tick = body('tick')
+        self.assertEqual(1, tick.count('IOLog('))
+        self.assertRegex(tick, r'#if DEVELOPMENT \|\| DEBUG\n\s+if \(duty != before\) \{\n\s+IOLog\(')
+
     def test_the_first_i2c_read_comes_after_the_duty_is_at_the_top_step(self) -> None:
         start = body('start')
         self.assertLess(start.index('bringUpRail()'), start.index('setDuty(SWITCH_ERISTA_FAN_SAFE_DUTY)'))

@@ -184,7 +184,17 @@ void SwitchEristaFan::tick()
         switch_fan_control_fail(&control);
     }
     const struct switch_fan_decision decision = switch_fan_control_decide(&control, static_cast<uint32_t>(now));
+    const uint32_t before = duty;
     setDuty(switch_efan_duty(&decision));
+#if DEVELOPMENT || DEBUG
+    if (duty != before) {
+        IOLog("SwitchEristaFan: duty %u -> %u at %llu s uptime, SoC %d.%03d C (%s)\n", before, duty, nowMs() / 1000,
+              control.last_good.millicelsius / 1000, control.last_good.millicelsius % 1000,
+              control.last_good.valid ? "last good reading" : "no reading yet");
+    }
+#else
+    (void)before;
+#endif
     if (decision.action == SWITCH_FAN_STOP_REQUEST)
         giveUp(control.bad_streak >= control.limits.max_bad_reads ? "the TMP451 cannot be read" : "SoC at the stop limit",
                control.last_good.millicelsius);

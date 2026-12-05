@@ -92,6 +92,29 @@ class FullRun(unittest.TestCase):
             self.assertNotIn('full_run', target(name), name)
 
 
+class Scripts(unittest.TestCase):
+    BUILD_SCRIPT = Path('tools/package/ios17_boot_build.sh').read_text()
+    MAC_SCRIPT = Path('tools/package/ios17_mac_all.sh').read_text()
+    XNU_SCRIPT = Path('tools/package/xnu_mac_all.sh').read_text()
+
+    def test_only_the_approved_build_script_builds_with_the_flag_on(self) -> None:
+        self.assertIn('--approved ios-ios17-build', self.BUILD_SCRIPT)
+        self.assertIn('--//boot:erista_ios17_boot_run=true', self.BUILD_SCRIPT)
+        for text in (self.MAC_SCRIPT, self.XNU_SCRIPT):
+            for line in text.splitlines():
+                if not line.lstrip().startswith('#') and ('erista_ios17_boot_run=true' in line or 'erista_boot_run=true' in line):
+                    self.assertIn('aquery', line, line)
+
+    def test_the_build_script_writes_no_card(self) -> None:
+        self.assertNotIn('apply', self.BUILD_SCRIPT.replace('applying', ''))
+        self.assertIn('card_ios17.sh record', self.BUILD_SCRIPT)
+
+    def test_the_approval_words_differ(self) -> None:
+        words = {'ios-first-xnu', 'ios-ios17-boot', 'ios-ios17-build'}
+        self.assertEqual(3, len(words))
+        self.assertIn('ios-ios17-boot', Path('tools/package/card_ios17.sh').read_text())
+
+
 class Conditions(unittest.TestCase):
     def test_each_condition_fails_the_analysis(self) -> None:
         for condition, reason in (

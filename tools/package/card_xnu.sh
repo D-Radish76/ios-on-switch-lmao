@@ -24,9 +24,11 @@ record="${RECORD:-$HOME/first-xnu-record.txt}"
 if command -v shasum >/dev/null; then SHA="shasum -a 256"; else SHA=sha256sum; fi
 sha() { $SHA "$@"; }
 die() { echo "REFUSED: $*" >&2; exit 1; }
-stash=_first_xnu_stash
+# card_ios17.sh sets these three for the iOS 17 boot, so one run's approval word, record and stash cannot be taken for the other's.
+stash="${STASH_NAME:-_first_xnu_stash}"
+APPROVAL="${APPROVAL:-ios-first-xnu}"
 list() { (cd "$1" && find bootloader switchroot "$stash" -type f 2>/dev/null | LC_ALL=C sort | xargs $SHA); }
-approved() { [ "${1:-}" = "--approved" ] && [ "${2:-}" = "ios-first-xnu" ] || die "$action needs --approved ios-first-xnu, after the owner's written approval"; }
+approved() { [ "${1:-}" = "--approved" ] && [ "${2:-}" = "$APPROVAL" ] || die "$action needs --approved $APPROVAL, after the owner's written approval"; }
 
 package_ok() {
   pkg="${1%/}"; [ -d "$pkg" ] || die "no package directory $pkg"
