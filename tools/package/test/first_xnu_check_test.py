@@ -1,5 +1,6 @@
 """first_xnu_check on synthetic kernels and loader images, and the wiring that makes the package demand both."""
 
+import re
 import struct
 import tempfile
 import unittest
@@ -58,9 +59,11 @@ class FirstXnuCheckTest(unittest.TestCase):
     def test_package_rule_runs_the_check(self):
         self.assertIn('require_early_trace', DEFS)
         self.assertIn('first_xnu_check', DEFS)
-        entry = BUILD[BUILD.index('name = "erista_first_xnu"') :][:400]
-        self.assertIn('require_early_trace = True', entry)
-        self.assertEqual(BUILD.count('require_early_trace = True'), 2)  # the plain and the seeded first-XNU targets
+        for name in ('erista_first_xnu', 'erista_first_xnu_seeded', 'erista_ios17_boot'):
+            block = re.search(rf'^boot_entry\(\n    name = "{name}",.*?^\)', BUILD, re.MULTILINE | re.DOTALL)
+            self.assertIsNotNone(block, name)
+            self.assertIn('require_early_trace = True', block.group(0), name)
+        self.assertEqual(BUILD.count('require_early_trace = True'), 3)
 
 
 class LoaderSlotTest(unittest.TestCase):
