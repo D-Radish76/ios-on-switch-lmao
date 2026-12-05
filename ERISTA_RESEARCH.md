@@ -15,7 +15,7 @@ Confirmed
   hekate's `di.c`/`di.inl`) and `TegraDisplayPower.cpp` (`erista()` from HIDREV, PLLD_MISC1, BTA timing, LCD pinmux,
   `initLcdPanel`). For this panel `initLcdPanel` sends EXIT_SLEEP_MODE, the 0xB9 unlock, the 0xB1 power control payload
   (`kPowerControlInl`), then SET_DISPLAY_ON.
-- Suspend and resume refuse any panel but the OLED's: `NativeLegacyDisplay.cpp:5357` (`sc7Display`) panics otherwise.
+- Suspend and resume refuse any panel but the OLED's: `NativeLegacyDisplay.cpp:5404` (`sc7Display`) panics otherwise.
 
 Gaps found (backlight, confirmed by reading both sides)
 - hekate lights an LCD panel with three steps (`bdk/display/di.c`): `display_backlight_pwm_init` (line 603) enables the

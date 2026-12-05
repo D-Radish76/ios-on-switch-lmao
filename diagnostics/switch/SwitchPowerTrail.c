@@ -254,6 +254,8 @@ static const char *mark_name(unsigned code)
         return "SC7 entry step";
     case SWITCH_MARK_RESUME:
         return "SC7 exit step";
+    case SWITCH_MARK_USER:
+        return "userspace progress";
     case SWITCH_MARK_WAKE:
         return code == 0x5fu ? "wake complete" : "wake step";
     default:
@@ -310,6 +312,16 @@ void switch_power_trail_durable(int code, unsigned count, unsigned flags)
     durable_count = count;
     durable_flags = flags;
     log_durable("");
+}
+
+bool switch_power_trail_previous(int *code, unsigned *count, unsigned *flags)
+{
+    if (durable_code < 0)
+        return false;
+    *code = durable_code;
+    *count = durable_count;
+    *flags = durable_flags;
+    return true;
 }
 
 void switch_power_trail_report(void)

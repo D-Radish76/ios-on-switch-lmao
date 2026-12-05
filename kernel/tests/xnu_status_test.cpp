@@ -1,5 +1,5 @@
 // kernel/switch/diag/status.h, the decisions of SwitchStatus: which processes the strip follows, the CPU between two
-// looks, the five lines of text, when the strip over the GUI retires; and status.c's gating and locking as text.
+// looks, the seven lines of text, when the strip over the GUI retires; and status.c's gating and locking as text.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -35,6 +35,8 @@ xnu_status_view View()
     v.pwm = 255;
     v.read_age_ms = 1400;
     v.crashed = "";
+    v.exited = "";
+    v.others = "";
     v.event = "LAUNCHD EXEC";
     return v;
 }
@@ -233,23 +235,116 @@ TEST_F(Status, NoLineIsLongerThanTheColumnsAndAnExtremeTableIsCutNotOverrun)
     v.read_age_ms = 4000000000000ull;
     v.crashes = 4294967295u;
     v.crashed = "com.apple.longnam";
+    v.exits = 4294967295u;
+    v.exited = "com.apple.longnam";
+    v.exited_pid = 2147483647;
+    v.exited_signal = 2147483647;
+    v.previous = true;
+    v.previous_code = 0xffffffffu;
+    v.previous_count = 4294967295u;
+    v.display_known = true;
+    v.frame_ends = ~0ull;
+    v.swizzled = v.swaps = v.presents = v.direct = v.gpu = v.bytes = v.underflows = v.rejected = v.refused = 4294967295u;
+    v.hw_rotate = v.rotated = v.double_buffered = v.direct_on = true;
     v.event = "A STEP NAME THAT IS FAR TOO LONG TO FIT ON ONE LINE OF THE STATUS STRIP AND KEEPS GOING FOR MANY MORE CHARACTERS THAN A LINE HAS";
     const Lines l = Compose(v);
     for (unsigned i = 0; i < lim.lines; i++)
         EXPECT_LE(l.at(i).size(), lim.columns) << i << ": " << l.at(i);
     EXPECT_NE(l.at(lim.lines - 1).find("CRASH"), std::string::npos);
+    EXPECT_NE(l.at(4).find("DISP"), std::string::npos);
 }
 
-TEST_F(Status, TheLastLineHasTheCrashesTheDisplayAndTheLastStep)
+TEST_F(Status, TheSevenLinesAreTheSummaryThreeOfProcessesTheDisplayTheOthersAndTheEvents)
 {
-    EXPECT_EQ(Compose(View()).at(4), "CRASH 0 LOADER FB FRAMES 0 EVENT LAUNCHD EXEC");
+    EXPECT_EQ(lim.lines, 7u);
+    const Lines l = Compose(View());
+    EXPECT_EQ(l.at(0).rfind("UP 42S", 0), 0u);
+    EXPECT_NE(l.at(1).find("LAUNCHD NONE"), std::string::npos);
+    EXPECT_EQ(l.at(4).rfind("DISP ", 0), 0u);
+    EXPECT_EQ(l.at(5), "");
+    EXPECT_EQ(l.at(6).rfind("CRASH 0 EXIT 0", 0), 0u);
+}
+
+TEST_F(Status, TheEventLineHasCrashesExitsTheLastExitAndTheLastStep)
+{
+    EXPECT_EQ(Compose(View()).at(6), "CRASH 0 EXIT 0 EVENT LAUNCHD EXEC");
     xnu_status_view v = View();
     v.crashes = 2;
     v.crashed = "SpringBoard";
+    v.exits = 3;
+    v.exited = "backboardd";
+    v.exited_pid = 26;
+    v.exited_code = 1;
+    v.event = "ORIGINAL PID1 EL0 SYSCALL OBSERVED";
+    EXPECT_EQ(Compose(v).at(6),
+              "CRASH 2 LAST SpringBoard EXIT 3 LAST backboardd 26 X1 EVENT ORIGINAL PID1 EL0 SYSCALL OBSERVED");
+}
+
+TEST_F(Status, AnExitBySignalShowsTheSignalNotTheCode)
+{
+    xnu_status_view v = View();
+    v.exits = 1;
+    v.exited = "backboardd";
+    v.exited_pid = 26;
+    v.exited_signal = 6;
+    v.exited_code = 0;
+    EXPECT_NE(Compose(v).at(6).find("EXIT 1 LAST backboardd 26 S6 EVENT"), std::string::npos);
+}
+
+TEST_F(Status, TheLastBootsDurableMarkIsOnTheEventLineOnlyWhenOneWasRead)
+{
+    xnu_status_view v = View();
+    EXPECT_EQ(Compose(v).at(6).find("PREV"), std::string::npos);
+    v.previous = true;
+    v.previous_code = 0x73;
+    v.previous_count = 12;
+    EXPECT_EQ(Compose(v).at(6), "CRASH 0 EXIT 0 PREV 00000073 N12 EVENT LAUNCHD EXEC");
+}
+
+TEST_F(Status, TheDisplayLineSaysWhoScansTheScreenAndWhatTheDriverCounted)
+{
+    xnu_status_view v = View();
+    EXPECT_EQ(Compose(v).at(4), "DISP LOADER FB OVL 0 NO DRIVER REPORT");
+    v.display_known = true;
+    v.frame_ends = 5;
+    EXPECT_EQ(Compose(v).at(4), "DISP LOADER FB OVL 0 SWZ 0 SW 0 PR 0 DI 0 GC 0 BY 0 UF 0 RJ 0 RF 0 FE 5");
     v.display_owned = true;
     v.frames = 311;
-    v.event = "ORIGINAL PID1 EL0 SYSCALL OBSERVED";
-    EXPECT_EQ(Compose(v).at(4), "CRASH 2 LAST SpringBoard DISPLAY DRIVER FRAMES 311 EVENT ORIGINAL PID1 EL0 SYSCALL OBSERVED");
+    v.swizzled = 400;
+    v.swaps = 9;
+    v.presents = 8;
+    v.direct = 1;
+    v.gpu = 2;
+    v.bytes = 3;
+    v.underflows = 4;
+    v.rejected = 6;
+    v.refused = 7;
+    v.hw_rotate = v.rotated = v.double_buffered = v.direct_on = true;
+    EXPECT_EQ(Compose(v).at(4),
+              "DISP DRIVER OVL 311 SWZ 400 SW 9 PR 8 DI 1 GC 2 BY 3 UF 4 RJ 6 RF 7 FE 5 HW ROT DBL DIR");
+}
+
+TEST_F(Status, TheOtherLineNamesTheProcessesTheTableDoesNotFollow)
+{
+    xnu_status_other_reset();
+    EXPECT_TRUE(xnu_status_other_add(12, "configd"));
+    EXPECT_TRUE(xnu_status_other_add(30, "com.apple.longnamed.daemon"));
+    EXPECT_STREQ(xnu_status_other_text(), "OTHER 12 configd 30 com.apple.lo");
+    xnu_status_view v = View();
+    v.others = xnu_status_other_text();
+    EXPECT_EQ(Compose(v).at(5), "OTHER 12 configd 30 com.apple.lo");
+}
+
+TEST_F(Status, TheOtherLineDropsWhatDoesNotFitInTheColumns)
+{
+    xnu_status_other_reset();
+    unsigned added = 0;
+    for (int pid = 100; pid < 140; pid++)
+        added += xnu_status_other_add(pid, "notifyd") ? 1 : 0;
+    EXPECT_GT(added, 0u);
+    EXPECT_LT(added, 40u);
+    EXPECT_LE(strlen(xnu_status_other_text()), lim.columns);
+    EXPECT_FALSE(xnu_status_other_add(140, "notifyd"));
 }
 
 TEST_F(Status, EveryCharacterItWritesIsOneTheDiagnosticFontHas)
@@ -295,13 +390,18 @@ TEST(StatusSource, TheCollectorIsDebugOnlyAndFollowsSwitchProcsLockOrder)
     EXPECT_LT(unlock, source.find("task_lock(task)"));
 }
 
-TEST(StatusSource, OnlyTheTickTheExecAndTheCrashLogReachIt)
+TEST(StatusSource, OnlyTheTickTheExecTheCrashLogAndTheExitReachIt)
 {
     const std::string stall = switch_ios::test::SourceText("../switch/diag/stall.c");
     EXPECT_NE(stall.find("switch_status_exec();"), std::string::npos);
     EXPECT_NE(stall.find("switch_status_tick(now);"), std::string::npos);
     const std::string crash = switch_ios::test::SourceText("../switch/diag/crash.c");
     EXPECT_NE(crash.find("switch_status_crash(name);"), std::string::npos);
+    const std::string exit = switch_ios::test::SourceText("../switch/diag/exit.c");
+    EXPECT_NE(exit.find("switch_status_exit(proc_best_name(p), proc_getpid(p), WTERMSIG(rv), WEXITSTATUS(rv));"),
+              std::string::npos);
+    // The exit hook runs before the crash-only filter: every exit is counted, not only the ones SwitchCrash reports.
+    EXPECT_LT(exit.find("switch_status_exit("), exit.find("flags & "));
     const std::string objects = switch_ios::test::SourceText("../switch/objects.bzl");
     EXPECT_NE(objects.find("(\"osfmk/kern/sched_prim.c\", \"diag/status.c\", [])"), std::string::npos);
 }
@@ -317,11 +417,31 @@ TEST(StatusSource, TheOverlayStaysOffTheGuiWhenAskedAndAfterBoot)
 TEST(StatusSource, ThePanelAndTheBandAreDebugOnlyAndTheStripKeepsClearOfTheLines)
 {
     const std::string trace = switch_ios::test::SourceText("../../diagnostics/switch/SwitchBootTrace.c");
+    EXPECT_NE(trace.find("#define PANEL_Y        592u"), std::string::npos);
+    EXPECT_NE(trace.find("#define PANEL_PITCH    16u"), std::string::npos);
     EXPECT_NE(trace.find("#define PANEL_FIRST    592u"), std::string::npos);
     EXPECT_NE(trace.find("#define PANEL_COLUMNS  112u"), std::string::npos);
     EXPECT_EQ(112u % 16u, 0u);
     EXPECT_EQ(592u % 16u, 0u);
     EXPECT_LE(592u + 112u, 720u);
-    // The diagnostic text stops at logical y 704; the strip's five lines end below the last text row.
-    EXPECT_LE(600u + 20u * 4u + 14u, 704u);
+    // The diagnostic text stops at logical y 704; the strip's seven lines end below the last text row.
+    EXPECT_LE(592u + 16u * 6u + 14u, 704u);
+}
+
+TEST(StatusSource, TheDurableStageMarksStayOffUntilTheOwnerApprovesThem)
+{
+    const std::string source = switch_ios::test::SourceText("../switch/diag/status.c");
+    EXPECT_NE(source.find("#define STATUS_MARKS 0"), std::string::npos);
+    EXPECT_NE(source.find("if (STATUS_MARKS && boot_ns == 0)"), std::string::npos);
+    EXPECT_NE(source.find("switch_power_trail_mark(SWITCH_MARK_USER | stage)"), std::string::npos);
+}
+
+TEST(StatusSource, TheDisplayLineReadsTheDriversMembersAndNoRegister)
+{
+    const std::string display = switch_ios::test::SourceText("../../drivers/NativeMobileDisplay/NativeLegacyDisplay.cpp");
+    const std::string snapshot =
+        switch_ios::test::Between(display, "void statusSnapshot(switch_boot_display *out) const", "\n    }\n");
+    for (const char *forbidden : {"readl", "writel", "mmio", "Mmio", "write32", "read32", "reg"})
+        EXPECT_EQ(snapshot.find(forbidden), std::string::npos) << forbidden;
+    EXPECT_NE(display.find("extern \"C\" bool switch_display_status(switch_boot_display *out)"), std::string::npos);
 }

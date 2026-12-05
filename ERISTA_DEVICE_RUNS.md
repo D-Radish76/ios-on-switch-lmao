@@ -212,3 +212,34 @@ Owner, 2026-12-05 16:42 JST, `71133a831` (boot=1), the post VM marks. Release an
 | Not established | where userspace stops, which process waits on what, whether backboardd and SpringBoard started, whether System Boot Complete came |
 
 The next run uses the userspace status strip (`ERISTA_IOS17_DIRECT_BOOT.md`, "Userspace status strip").
+
+## iOS 17 direct boot, third real run
+
+Owner, 2026-12-05 23:35 JST, `bfe47a868` (boot=1), the userspace status strip. Mac checks 30 of 30 PASS, only the changed files updated on the card, 5 of 5 hashes after the card was put back. A video of about 121 s.
+
+| | |
+| --- | --- |
+| Observed | at 28 s the strip read `UP 28S TICK 000000DB SOC 30.2C MAX 30.2C PWM 51 READ 0S AGO BOOT NOT COMPLETE`, launchd `1 T4 R0 W4 C37`, SpringBoard `27 T1 R0 W1 C5`, backboardd, datamigrator, migrationpluginwrapper, locationd and lsd `NONE`, `CRASH 0 LOADER FB FRAMES 0 EVENT ORIGINAL PID1 EL0 SYSCALL OBSERVED` |
+| Observed | the strip was shown and updated until about 40 s, was gone by 60 s, and only the Apple logo stayed until about 120 s |
+| Observed | the Apple logo had a vertical stripe pattern inside it from then on |
+| Established | at 28 s the kernel was alive and the maintenance tick ran; the fan service read 30.2 C with PWM 51; the display driver had not shown a frame (`LOADER FB`, `FRAMES 0`) |
+| Established | at 28 s launchd was up, SpringBoard existed with one thread waiting, and nothing the table follows had crashed |
+| Inferred, from the driver source | the strip left the screen when the display driver began scanning its own surface, at the first client frame; the loader framebuffer is then not scanned |
+| Inferred, not measured | the strip is not on the driver's frames because those frames did not pass through `swizzle` (the GPU copy, VIC copy and direct scan paths do not carry it), or because the overlay was refused, or because the band was off |
+| Not established | whether the kernel or the temperature monitor stopped after 40 s. The strip being gone does not say it |
+| Not established | the cause of the vertical stripes, why backboardd was not seen at 28 s, why SpringBoard had one thread, and whether a frame ever came from `swizzle` |
+
+What the source says about the seven open points. None of it was measured on the device.
+
+| Point | What the source says | Confidence |
+| --- | --- | --- |
+| Scanout switch | the first client frame switches window A from the loader's pitch surface to the driver's block-linear one (`startRotation`, `kBlockScan`) and enables double buffering; `boot_progress_prepare_scanout` then tells the strip the driver owns the screen | source reading |
+| Moving from `LOADER FB` | `prepare_scanout` runs before the first copy in `kickOnce`, so the move happens at the first frame the driver builds, whatever path builds it | source reading |
+| Erista stride, format, tiling, offset, coherency | the swizzle and band copy are panel-agnostic CPU code on a 720x1280 block-linear surface; `SwitchPortrait.h` and the loader both use 720x1280 portrait, so the geometry is the OLED's. The Erista-specific code in the display directory is panel and clock bring-up (`TegraDisplayErista.h`), not the scanout. No Erista branch in the drawing path was found | source reading; no measurement |
+| When the overlay runs | only in `swizzle`, only while the band is enabled and ready, and only if the swizzle itself succeeded | source reading |
+| No frames | the strip is composed on the loader framebuffer without a frame and kept in the band; with no frame there is nothing to carry it over | source reading |
+| Vertical stripes in the logo | not found in the source. Candidates, none ranked: a block height or stride mismatch on the first rotation switch, display underflow on Erista's memory bandwidth, or cache coherency between the CPU swizzle and the display | unknown |
+| SpringBoard one thread, backboardd absent | not found. At 28 s the window is early; the strip did not show whether backboardd had not started, or had started and exited | unknown |
+
+The next run has the new strip lines (`ERISTA_IOS17_DIRECT_BOOT.md`, "Userspace status strip"): the display counters, the other processes, every exit and the last boot's durable mark. No display register is read or written and nothing is disabled.
+

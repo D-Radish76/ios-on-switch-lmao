@@ -17,6 +17,7 @@
 #include <switch/xnu.h>
 
 #include "SwitchBootMark.h"
+#include "SwitchPowerTrail.h"
 #include "proc.h"
 #include "stall.h"
 #include "stall_snapshot.h"
@@ -40,12 +41,24 @@ void switch_status_look(thread_call_param_t p0, thread_call_param_t p1);
 
 #define STATUS_LOG_EVERY 15u /* looks: one set of lines to the unified log about every 30 s */
 
+/*
+ * 1 writes a durable mark (SwitchPowerTrail.h, SWITCH_MARK_USER) when the stage changes and every STATUS_LOG_EVERY looks until
+ * System Boot Complete: the one record a held POWER button does not lose, and the next boot's last strip line shows it. It is
+ * the same RTC write the three boot marks make, repeated about every 30 s, so it stays 0 until the owner approves it.
+ */
+#define STATUS_MARKS 0
+
+extern bool switch_display_status(struct switch_boot_display *out) __attribute__((weak));
+
 static SIMPLE_LOCK_DECLARE(status_lock, 0);
 static thread_call_t status_call;
 static uint64_t status_last_ns;        /* status_lock */
 static uint32_t status_ticks;          /* maintenance ticks seen */
 static uint32_t status_crashes;
 static char status_crashed[SWITCH_STATUS_COMM + 1];
+static uint32_t status_exits;
+static char status_exited[SWITCH_STATUS_COMM + 1];
+static int status_exit_pid, status_exit_signal, status_exit_code;
 static bool status_overlay_off;
 
 static uint64_t status_ns(uint64_t abs)
@@ -105,7 +118,16 @@ void switch_status_crash(const char *name)
     strlcpy(status_crashed, name, sizeof(status_crashed));
 }
 
-static void status_find(task_t out[SWITCH_STATUS_PROCS])
+void switch_status_exit(const char *name, int pid, int signal, int code)
+{
+    os_atomic_inc(&status_exits, relaxed);
+    strlcpy(status_exited, name, sizeof(status_exited));
+    status_exit_pid = pid;
+    status_exit_signal = signal;
+    status_exit_code = code;
+}
+
+static void status_find(task_t out[SWITCH_STATUS_PROCS], struct switch_status_text *others)
 {
     task_t task;
     char name[2 * SWITCH_STATUS_COMM + 1];
@@ -123,7 +145,9 @@ static void status_find(task_t out[SWITCH_STATUS_PROCS])
         }
         switch_task_name(task, name, sizeof(name));
         slot = switch_status_slot(name);
-        if (slot < SWITCH_STATUS_PROCS && out[slot] == TASK_NULL) {
+        if (slot == SWITCH_STATUS_PROCS) {
+            (void)switch_status_other_add(others, task_pid(task), name);
+        } else if (out[slot] == TASK_NULL) {
             task_reference(task);
             out[slot] = task;
         }
@@ -182,11 +206,46 @@ static void status_threads(task_t task, uint64_t now, uint32_t *total, uint32_t 
     }
 }
 
+static void status_display(struct switch_status_display *out)
+{
+    struct switch_boot_display d = {0};
+
+    if (switch_display_status == NULL || !switch_display_status(&d)) {
+        return;
+    }
+    out->known = true;
+    out->frame_ends = d.frame_ends;
+    out->swizzled = d.swizzled;
+    out->swaps = d.swaps;
+    out->presents = d.presents;
+    out->direct = d.direct;
+    out->gpu = d.gpu;
+    out->bytes = d.bytes;
+    out->underflows = d.underflows;
+    out->rejected = d.rejected;
+    out->hw_rotate = d.hw_rotate != 0;
+    out->rotated = d.rotated != 0;
+    out->double_buffered = d.double_buffered != 0;
+    out->direct_on = d.direct_on != 0;
+}
+
+/* SWITCH_MARK_USER's bits: SpringBoard, backboardd, the display driver owns the scanout, it showed a frame. */
+static unsigned int status_stage(const struct switch_status_proc procs[SWITCH_STATUS_PROCS],
+                                 const struct switch_status_view *view)
+{
+    return (procs[SWITCH_STATUS_SPRINGBOARD].pid != 0 ? 1u : 0u) | (procs[SWITCH_STATUS_BACKBOARDD].pid != 0 ? 2u : 0u) |
+           (view->display_owned ? 4u : 0u) | (view->display.swizzled + view->display.presents != 0 ? 8u : 0u);
+}
+
 void switch_status_look(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 {
     static struct switch_status_proc procs[SWITCH_STATUS_PROCS];
     static struct switch_status_text lines[SWITCH_STATUS_LINES];
-    static unsigned int looks;
+    static struct switch_status_text others;
+    static unsigned int looks, stage_seen;
+    static bool previous_known;
+    static int previous_code;
+    static unsigned int previous_count, previous_flags;
     task_t targets[SWITCH_STATUS_PROCS];
     const char *text[SWITCH_STATUS_LINES];
     struct switch_boot_fan fan;
@@ -197,7 +256,9 @@ void switch_status_look(__unused thread_call_param_t p0, __unused thread_call_pa
     const uint64_t now_ns = status_ns(now);
     const uint64_t boot_ns = switch_sched_boot_complete_ns();
 
-    status_find(targets);
+    others.at = 0;
+    others.text[0] = 0;
+    status_find(targets, &others);
     for (unsigned int slot = 0; slot < SWITCH_STATUS_PROCS; slot++) {
         uint32_t total, running, blocked;
 
@@ -215,6 +276,12 @@ void switch_status_look(__unused thread_call_param_t p0, __unused thread_call_pa
     switch_boot_fan_get(&fan);
     switch_boot_panel_state(&panel);
     switch_boot_last_event(event, sizeof(event));
+    if (!previous_known) {
+        previous_known = switch_power_trail_previous(&previous_code, &previous_count, &previous_flags);
+    }
+    view.previous = previous_known;
+    view.previous_code = (uint32_t)previous_code;
+    view.previous_count = previous_count;
     view.uptime_ns = now_ns;
     view.ticks = os_atomic_load(&status_ticks, relaxed);
     view.fan = fan.started != 0;
@@ -226,9 +293,17 @@ void switch_status_look(__unused thread_call_param_t p0, __unused thread_call_pa
     view.boot_complete = boot_ns != 0;
     view.crashes = os_atomic_load(&status_crashes, relaxed);
     view.crashed = status_crashed;
+    view.exits = os_atomic_load(&status_exits, relaxed);
+    view.exited = status_exited;
+    view.exited_pid = status_exit_pid;
+    view.exited_signal = status_exit_signal;
+    view.exited_code = status_exit_code;
     view.display_owned = panel.display_owned != 0;
     view.frames = panel.frames;
+    view.others = others.text;
     view.event = event;
+    status_display(&view.display);
+    view.display.refused = panel.refused;
     switch_status_lines(lines, &view, procs);
     for (unsigned int i = 0; i < SWITCH_STATUS_LINES; i++) {
         text[i] = lines[i].text;
@@ -237,6 +312,14 @@ void switch_status_look(__unused thread_call_param_t p0, __unused thread_call_pa
         switch_boot_panel_enable(switch_status_strip_on(now_ns, boot_ns));
     }
     switch_boot_panel_set(text, SWITCH_STATUS_LINES);
+    if (STATUS_MARKS && boot_ns == 0) {
+        const unsigned int stage = status_stage(procs, &view);
+
+        if (stage != stage_seen || looks % STATUS_LOG_EVERY == 0) {
+            stage_seen = stage;
+            switch_power_trail_mark(SWITCH_MARK_USER | stage);
+        }
+    }
     if (looks++ % STATUS_LOG_EVERY == 0) {
         for (unsigned int i = 0; i < SWITCH_STATUS_LINES; i++) {
             os_log(OS_LOG_DEFAULT, "SwitchStatus: %s", text[i]);

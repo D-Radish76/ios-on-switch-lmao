@@ -69,7 +69,7 @@ Classes: **common** (the same code and the same hardware, usable), **needs a cha
 | Hardware | Class | Basis |
 | --- | --- | --- |
 | Framebuffer adoption (`0xF5A00000`, 720x1280, `a8b8g8r8`) | common, with the assumption unprinted | the loader's check passed on the Erista by control flow (`ERISTA_NATIVE_PORT_PLAN.md` row 4); stage 3 maps it |
-| LCD panel initialisation (InnoLux P062CCA-AZ1) | needs a change | `TegraDisplayErista.h` and `TegraDisplayPower.cpp` carry hekate's T210 tables, never run on this panel; `sc7Display` panics for any panel but the OLED's (`NativeLegacyDisplay.cpp:5357`); the first boot can adopt what hekate lit, so this may not be needed first (`ERISTA_RESEARCH.md` sections 1 and 10) |
+| LCD panel initialisation (InnoLux P062CCA-AZ1) | needs a change | `TegraDisplayErista.h` and `TegraDisplayPower.cpp` carry hekate's T210 tables, never run on this panel; `sc7Display` panics for any panel but the OLED's (`NativeLegacyDisplay.cpp:5404`); the first boot can adopt what hekate lit, so this may not be needed first (`ERISTA_RESEARCH.md` sections 1 and 10) |
 | Backlight | not implemented | no PWM0 back end (clock, duty, pin function), and `TegraPanel.cpp` is DCS only; with an adopted display the backlight stays as hekate left it (**inferred**; not run) |
 | Touch panel | needs a change | `SwitchTouch` is an FTM4/fts driver (names in the source); the Erista's controller is **unknown** here; the ADT's OLED touch description must not be used (`ERISTA_NATIVE_PORT_PLAN.md`) |
 | SD card (SDMMC1) | common controller, needs a change for tuning, unverified | above; the first boot can use `switch-no-sd-uhs` |

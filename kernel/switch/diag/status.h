@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * SwitchStatus's decisions (status.c), as pure functions the host tests run: which processes the panel follows, how a
- * process's threads add up, and the five lines of text the panel holds. The panel is what a real device shows when
+ * process's threads add up, and the seven lines of text the panel holds. The panel is what a real device shows when
  * nothing can read the unified log (diagnostics/switch/SwitchBootTrace.c draws it).
  *
  * The characters are the ones the diagnostic font has (SwitchDiagDisplay.h): no plus, comma or percent sign.
@@ -15,13 +15,20 @@
 #include <string.h>
 
 #define SWITCH_STATUS_PROCS          7u
-#define SWITCH_STATUS_LINES          5u
+#define SWITCH_STATUS_LINES          7u
+#define SWITCH_STATUS_PROC_LINES     3u /* lines 1 to 3 */
+#define SWITCH_STATUS_LINE_DISPLAY   4u
+#define SWITCH_STATUS_LINE_OTHER     5u
+#define SWITCH_STATUS_LINE_EVENT     6u
 #define SWITCH_STATUS_COLUMNS        100u /* the font's 104 columns, less a margin */
 #define SWITCH_STATUS_PERIOD_NS      2000000000ull
 #define SWITCH_STATUS_THREADS        96u
 #define SWITCH_STATUS_STALE_MS       3000u /* the fan service's own stale window */
 #define SWITCH_STATUS_AFTER_BOOT_NS  20000000000ull /* the strip over the GUI goes this long after System Boot Complete */
 #define SWITCH_STATUS_COMM           16u            /* MAXCOMLEN: the name a process that set none has */
+
+#define SWITCH_STATUS_BACKBOARDD  1u
+#define SWITCH_STATUS_SPRINGBOARD 2u
 
 struct switch_status_name {
     const char *alias;
@@ -144,7 +151,15 @@ static inline void switch_status_temp(struct switch_status_text *t, int32_t mill
     switch_status_dec(t, m / 100u % 10u);
 }
 
-/* What line 0 and the last line say. `fan` is false before the fan service has a reading to show. */
+/* What the display driver counted since boot (SwitchBootMark.h's switch_boot_display, as the driver reports it). */
+struct switch_status_display {
+    bool known;
+    uint64_t frame_ends;
+    uint32_t swizzled, swaps, presents, direct, gpu, bytes, underflows, rejected, refused;
+    bool hw_rotate, rotated, double_buffered, direct_on;
+};
+
+/* What line 0 and lines 4 to 6 say. `fan` is false before the fan service has a reading to show. */
 struct switch_status_view {
     uint64_t uptime_ns;
     uint32_t ticks;       /* scheduler maintenance ticks seen: the kernel is alive while it grows */
@@ -156,8 +171,16 @@ struct switch_status_view {
     bool boot_complete;
     uint32_t crashes;
     const char *crashed;  /* the last process that crashed, or "" */
+    uint32_t exits;       /* processes that exited, of any kind */
+    const char *exited;   /* the last one, or "" */
+    int exited_pid;
+    int exited_signal, exited_code;
     bool display_owned;   /* the display driver scans its own buffer: the loader's framebuffer is not on screen */
-    uint32_t frames;      /* frames the display driver asked to show */
+    uint32_t frames;      /* frames the display driver laid the strip over */
+    struct switch_status_display display;
+    const char *others;   /* the line of processes the table does not follow, already composed */
+    bool previous;        /* the last boot left a durable mark */
+    uint32_t previous_code, previous_count;
     const char *event;    /* the last boot event the kernel named, or "" */
 };
 
@@ -206,6 +229,66 @@ static inline void switch_status_cell(struct switch_status_text *t, unsigned int
     switch_status_dec(t, p->delta_ns / 1000000ull);
 }
 
+#define SWITCH_STATUS_OTHER_NAME 12u
+
+/* "OTHER" then pid and name of each process the table does not follow; false for one that does not fit the columns. */
+static inline bool switch_status_other_add(struct switch_status_text *t, int pid, const char *name)
+{
+    struct switch_status_text item = {.at = 0};
+
+    switch_status_dec(&item, (uint64_t)pid);
+    switch_status_str(&item, " ");
+    for (unsigned int i = 0; name[i] != 0 && i < SWITCH_STATUS_OTHER_NAME; i++) {
+        item.text[item.at++] = name[i];
+    }
+    item.text[item.at] = 0;
+    if (t->at == 0) {
+        switch_status_str(t, "OTHER");
+    }
+    if (t->at + 1 + item.at > SWITCH_STATUS_COLUMNS) {
+        return false;
+    }
+    switch_status_str(t, " ");
+    switch_status_str(t, item.text);
+    return true;
+}
+
+static inline void switch_status_display_line(struct switch_status_text *t, const struct switch_status_view *v)
+{
+    const struct switch_status_display *d = &v->display;
+
+    switch_status_str(t, v->display_owned ? "DISP DRIVER OVL " : "DISP LOADER FB OVL ");
+    switch_status_dec(t, v->frames);
+    if (!d->known) {
+        switch_status_str(t, " NO DRIVER REPORT");
+        return;
+    }
+    switch_status_str(t, " SWZ ");
+    switch_status_dec(t, d->swizzled);
+    switch_status_str(t, " SW ");
+    switch_status_dec(t, d->swaps);
+    switch_status_str(t, " PR ");
+    switch_status_dec(t, d->presents);
+    switch_status_str(t, " DI ");
+    switch_status_dec(t, d->direct);
+    switch_status_str(t, " GC ");
+    switch_status_dec(t, d->gpu);
+    switch_status_str(t, " BY ");
+    switch_status_dec(t, d->bytes);
+    switch_status_str(t, " UF ");
+    switch_status_dec(t, d->underflows);
+    switch_status_str(t, " RJ ");
+    switch_status_dec(t, d->rejected);
+    switch_status_str(t, " RF ");
+    switch_status_dec(t, d->refused);
+    switch_status_str(t, " FE ");
+    switch_status_dec(t, d->frame_ends);
+    switch_status_str(t, d->hw_rotate ? " HW" : "");
+    switch_status_str(t, d->rotated ? " ROT" : "");
+    switch_status_str(t, d->double_buffered ? " DBL" : "");
+    switch_status_str(t, d->direct_on ? " DIR" : "");
+}
+
 static inline void switch_status_event(struct switch_status_text *t, const struct switch_status_view *v)
 {
     switch_status_str(t, "CRASH ");
@@ -214,16 +297,35 @@ static inline void switch_status_event(struct switch_status_text *t, const struc
         switch_status_str(t, " LAST ");
         switch_status_str(t, v->crashed);
     }
-    switch_status_str(t, v->display_owned ? " DISPLAY DRIVER FRAMES " : " LOADER FB FRAMES ");
-    switch_status_dec(t, v->frames);
+    switch_status_str(t, " EXIT ");
+    switch_status_dec(t, v->exits);
+    if (v->exits != 0 && v->exited[0] != 0) {
+        switch_status_str(t, " LAST ");
+        switch_status_str(t, v->exited);
+        switch_status_str(t, " ");
+        switch_status_dec(t, (uint64_t)v->exited_pid);
+        if (v->exited_signal != 0) {
+            switch_status_str(t, " S");
+            switch_status_dec(t, (uint64_t)v->exited_signal);
+        } else {
+            switch_status_str(t, " X");
+            switch_status_dec(t, (uint64_t)v->exited_code);
+        }
+    }
+    if (v->previous) {
+        switch_status_str(t, " PREV ");
+        switch_status_hex(t, v->previous_code);
+        switch_status_str(t, " N");
+        switch_status_dec(t, v->previous_count);
+    }
     switch_status_str(t, " EVENT ");
     switch_status_str(t, v->event);
 }
 
 /*
- * The five lines: the summary, the processes in table order packed two spaces apart on lines 1 to 3 (a cell that does not
- * fit goes to the next line, and what does not fit line 3 is dropped), and the crash count, the display and the last event
- * on line 4.
+ * The seven lines: the summary, the processes in table order packed two spaces apart on lines 1 to 3 (a cell that does
+ * not fit goes to the next line, and what does not fit line 3 is dropped), the display, the processes the table does not
+ * follow, and the crashes, exits, last boot's mark and last event.
  */
 static inline void switch_status_lines(struct switch_status_text lines[SWITCH_STATUS_LINES],
                                        const struct switch_status_view *v,
@@ -240,7 +342,7 @@ static inline void switch_status_lines(struct switch_status_text lines[SWITCH_ST
 
         switch_status_cell(&cell, slot, &procs[slot]);
         if (lines[line].at != 0 && lines[line].at + 2 + cell.at > SWITCH_STATUS_COLUMNS) {
-            if (line == SWITCH_STATUS_LINES - 2) {
+            if (line == SWITCH_STATUS_PROC_LINES) {
                 break;
             }
             line++;
@@ -252,7 +354,9 @@ static inline void switch_status_lines(struct switch_status_text lines[SWITCH_ST
             switch_status_str(&lines[line], cell.text);
         }
     }
-    switch_status_event(&lines[SWITCH_STATUS_LINES - 1], v);
+    switch_status_display_line(&lines[SWITCH_STATUS_LINE_DISPLAY], v);
+    switch_status_str(&lines[SWITCH_STATUS_LINE_OTHER], v->others);
+    switch_status_event(&lines[SWITCH_STATUS_LINE_EVENT], v);
 }
 
 #endif /* SWITCH_DIAG_STATUS_H */

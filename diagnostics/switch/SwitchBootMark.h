@@ -60,13 +60,24 @@ struct switch_boot_fan {
 struct switch_boot_panel_state {
     uint32_t display_owned; /* the display driver scans its own surface */
     uint32_t frames;        /* frames it copied the strip into */
+    uint32_t refused;       /* frames where the copy was refused */
 };
+/* What the display driver counted since boot, from NativeLegacyDisplay.cpp (switch_display_status, weak here: a kernel
+ * without the driver has none). Read only: the driver's own members, no register. */
+struct switch_boot_display {
+    uint64_t frame_ends;
+    uint32_t swizzled;  /* CPU frames through swizzle(), where the strip is laid over */
+    uint32_t swaps, presents, direct, gpu, bytes, underflows, rejected;
+    uint32_t hw_rotate, rotated, double_buffered, direct_on;
+};
+/* NativeLegacyDisplay, when the strip's copy over a frame was refused. */
+void switch_boot_panel_refused(void);
 /* The fan service, once per tick: `accepted` when the TMP451 reading was taken, its millidegrees, the duty set. */
 void switch_boot_fan_report(int accepted, int32_t millicelsius, uint32_t duty, uint64_t uptime_ms);
 void switch_boot_fan_get(struct switch_boot_fan *out);
 /* The last step switch_boot_note was given, copied into out (NUL ended, cut to size). */
 void switch_boot_last_event(char *out, unsigned size);
-/* Five lines of text for the strip: drawn at once, and kept for the display driver's frames. No-ops until the trace build
+/* Seven lines of text for the strip: drawn at once, and kept for the display driver's frames. No-ops until the trace build
  * attached. */
 void switch_boot_panel_set(const char *const *lines, unsigned count);
 /* 0 takes the strip off the display driver's frames (it stays on the loader framebuffer). */

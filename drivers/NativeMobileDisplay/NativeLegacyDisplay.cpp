@@ -151,8 +151,9 @@ extern "C" void native_legacy_swap_validation_observed(bool, unsigned, const voi
 extern "C" void native_legacy_surface_rejected(uint64_t, uint64_t, uint32_t, uint32_t, uint64_t, uint64_t, uint64_t);
 extern "C" bool native_legacy_prepare_scanout(void);
 #if (defined(DEVELOPMENT) && DEVELOPMENT) || (defined(DEBUG) && DEBUG)
-// SwitchBootTrace.c: the debug status strip, NULL once it retires or when boot-args opt out.
-extern "C" const uint32_t *switch_boot_panel_band(uint32_t *firstColumn, uint32_t *columns);
+// SwitchBootTrace.c: the debug status strip (switch_boot_panel_band is NULL once it retires or when boot-args opt out).
+#include "../../diagnostics/switch/SwitchBootMark.h"
+static uint32_t gSwizzled;  // CPU frames through swizzle(), for the status strip
 #endif
 extern "C" void native_legacy_transfer_observed(IOReturn, const void *, uint64_t);
 extern "C" void native_legacy_copy_timing_observed(uint64_t ticks, uint64_t bytes);
@@ -1169,6 +1170,9 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
     // verdicts.
     // A frozen screen with CA still rendering shows here as ~300 a window and 0 swaps.
     uint32_t stRejected = 0, stRejectReason = 0;
+    // Since boot, for the status strip (switch_display_status): the windows' counters added up when each window closes.
+    uint32_t totSwaps = 0, totPresents = 0, totDirect = 0, totGpuCopies = 0, totByte = 0, totUnderflows = 0,
+             totRejected = 0;
 
     // r14-pacing: the second stats line, "SwitchDisplay pacing". Each frame's own times travel with the surface it is drawn into
     // (several frames can be in flight: one asked for, one being copied), mach time: its swap's submission (validateSwap), its kick,
@@ -1649,6 +1653,26 @@ private:
         }
     }
 
+#if (defined(DEVELOPMENT) && DEVELOPMENT) || (defined(DEBUG) && DEBUG)
+    // Read only, from any thread, no lock: the open window's counts on top of the closed windows'. A window closing under it can
+    // make one count off by that window; it is a diagnostic, not a measurement.
+    void statusSnapshot(switch_boot_display *out) const
+    {
+        out->frame_ends = frameEnds;
+        out->swaps = totSwaps + stSwaps;
+        out->presents = totPresents + stPresents;
+        out->direct = totDirect + stDirect;
+        out->gpu = totGpuCopies + stGpuCopies;
+        out->bytes = totByte + stByte;
+        out->underflows = totUnderflows + stUnderflows;
+        out->rejected = totRejected + stRejected;
+        out->hw_rotate = hwRotate;
+        out->rotated = rotated;
+        out->double_buffered = doubleBuffer;
+        out->direct_on = directOn;
+    }
+#endif
+
     // At a frame end, under the gate: after 5 s, the one stats line for the window, then a new window. The line is formatted here and
     // logged as one string: the kernel's os_log encodes scalar arguments into a 256-byte buffer (libkern/os/log.h
     // OS_LOG_BUFFER_MAX_SIZE) and drops a message whose arguments do not fit (log_encode.c, ENOMEM), which is what became of this
@@ -1666,6 +1690,13 @@ private:
         const uint64_t us = Span::ticksToUs(now - statsStart);
         const uint32_t vblanks = stVblanks;
         stVblanks = 0;
+        totSwaps += stSwaps;
+        totPresents += stPresents;
+        totDirect += stDirect;
+        totGpuCopies += stGpuCopies;
+        totByte += stByte;
+        totUnderflows += stUnderflows;
+        totRejected += stRejected;
         const uint32_t irqs = switch_interrupt_count(kDisplayAInterrupt) - stIrqBase;
         stIrqBase += irqs;
         // r16-idle: a window in which nothing reached the screen and nothing went wrong is logged once, marked quiet; the
@@ -3765,9 +3796,12 @@ public:
 #if (defined(DEVELOPMENT) && DEVELOPMENT) || (defined(DEBUG) && DEBUG)
         uint32_t firstColumn = 0, columns = 0;
         if (how != kSwizzleFailed) {
-            if (const uint32_t *band = switch_boot_panel_band(&firstColumn, &columns))
-                native_legacy_block_copy_columns(out, target->getLength(), band, static_cast<uint64_t>(columns) * 4,
-                                                 firstColumn, columns);
+            __atomic_add_fetch(&gSwizzled, 1u, __ATOMIC_RELAXED);
+            if (const uint32_t *band = switch_boot_panel_band(&firstColumn, &columns)) {
+                if (!native_legacy_block_copy_columns(out, target->getLength(), band,
+                                                      static_cast<uint64_t>(columns) * 4, firstColumn, columns))
+                    switch_boot_panel_refused();
+            }
         }
 #endif
         return how;
@@ -5353,6 +5387,19 @@ template <typename Body> static bool onDisplayLoop(NativeLegacyDisplay *display,
         display, &call);
     return result;
 }
+
+#if (defined(DEVELOPMENT) && DEVELOPMENT) || (defined(DEBUG) && DEBUG)
+// kernel/switch/diag/status.c: the status strip's display line. False before the primary display started.
+extern "C" bool switch_display_status(switch_boot_display *out)
+{
+    NativeLegacyDisplay *display = __atomic_load_n(&NativeLegacyDisplay::primaryDisplay, __ATOMIC_ACQUIRE);
+    if (!display)
+        return false;
+    display->statusSnapshot(out);
+    out->swizzled = __atomic_load_n(&gSwizzled, __ATOMIC_RELAXED);
+    return true;
+}
+#endif
 
 static NativeLegacyDisplay *sc7Display(const char *step)
 {

@@ -11,6 +11,7 @@ extern "C" {
 #endif
 
 #define XNU_STATUS_TEXT 101u
+#define XNU_STATUS_MAX_LINES 8u
 
 struct xnu_status_limits {
     unsigned procs, lines, columns, comm;
@@ -40,10 +41,25 @@ struct xnu_status_view {
     bool boot_complete;
     uint32_t crashes;
     const char *crashed;
+    uint32_t exits;
+    const char *exited;
+    int exited_pid, exited_signal, exited_code;
     bool display_owned;
     uint32_t frames;
+    bool display_known;
+    uint64_t frame_ends;
+    uint32_t swizzled, swaps, presents, direct, gpu, bytes, underflows, rejected, refused;
+    bool hw_rotate, rotated, double_buffered, direct_on;
+    const char *others;
+    bool previous;
+    uint32_t previous_code, previous_count;
     const char *event;
 };
+
+// "OTHER" line items: pid and name, false for one that does not fit the columns.
+void xnu_status_other_reset(void);
+bool xnu_status_other_add(int pid, const char *name);
+const char *xnu_status_other_text(void);
 
 // The lines of the table and `view`, each NUL ended.
 void xnu_status_lines(const struct xnu_status_view *view, char out[][XNU_STATUS_TEXT]);

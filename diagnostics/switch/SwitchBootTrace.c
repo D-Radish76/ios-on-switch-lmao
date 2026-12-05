@@ -43,7 +43,7 @@ static void draw_cell(unsigned point)
     }
 }
 
-static void draw_line(unsigned y, const char *prefix, const char *body, uint32_t colour)
+static void draw_line(unsigned y, unsigned rows, const char *prefix, const char *body, uint32_t colour)
 {
     char text[LINE_CHARACTERS + 1];
     unsigned n = 0;
@@ -52,7 +52,7 @@ static void draw_line(unsigned y, const char *prefix, const char *body, uint32_t
     for (unsigned i = 0; body[i] && n < LINE_CHARACTERS; ++i)
         text[n++] = body[i];
     text[n] = 0;
-    for (unsigned row = y; row < y + 20; ++row) {
+    for (unsigned row = y; row < y + rows; ++row) {
         for (unsigned x = 16; x < 1264; ++x)
             switch_diag_pixel(pixels, x, row, SWITCH_BACKGROUND);
     }
@@ -64,7 +64,7 @@ static void draw_steps(void)
     char counter[11] = "00000000: ";
     for (unsigned i = 0; i < 8; ++i)
         counter[i] = "0123456789ABCDEF"[(steps >> (28 - 4 * i)) & 15];
-    draw_line(STEP_Y, counter, last_note, SWITCH_WHITE);
+    draw_line(STEP_Y, 20, counter, last_note, SWITCH_WHITE);
 }
 
 static void redraw_all(void)
@@ -72,7 +72,7 @@ static void redraw_all(void)
     for (unsigned point = 0; point < SWITCH_BOOT_POINT_COUNT; ++point)
         draw_cell(point);
     const int bad = (failed >> last_point) & 1;
-    draw_line(MARK_Y, bad ? "FAILED: " : "REACHED: ", point_text[last_point], bad ? SWITCH_RED : SWITCH_GREEN);
+    draw_line(MARK_Y, 20, bad ? "FAILED: " : "REACHED: ", point_text[last_point], bad ? SWITCH_RED : SWITCH_GREEN);
     draw_steps();
 }
 
@@ -95,7 +95,7 @@ static void draw(void (*body)(void))
 
 static void draw_label(void)
 {
-    draw_line(LABEL_Y, "POST VM MARKS: GREEN REACHED / RED FAILED / OUTLINE NOT YET", "", SWITCH_WHITE);
+    draw_line(LABEL_Y, 20, "POST VM MARKS: GREEN REACHED / RED FAILED / OUTLINE NOT YET", "", SWITCH_WHITE);
 }
 
 static void mark(enum switch_boot_point point, int bad)
@@ -136,14 +136,15 @@ void switch_boot_note(const char *text)
     draw(draw_steps);
 }
 
-#define PANEL_Y        600u
+#define PANEL_Y        592u
+#define PANEL_PITCH    16u
 #define PANEL_FIRST    592u
 #define PANEL_COLUMNS  112u
 #define PANEL_ROWS     1280u
 #define PANEL_WIDTH    720u /* the framebuffer's line, in pixels */
 
 static uint32_t band[PANEL_ROWS * PANEL_COLUMNS];
-static uint32_t panel_ready, panel_enabled = 1, display_owned, band_frames, band_painted;
+static uint32_t panel_ready, panel_enabled = 1, display_owned, band_frames, band_refused, band_painted;
 static struct switch_boot_fan fan;
 
 /* Thread context, interrupts on: only the drawing flag keeps it from the marks, which skip while it is held. */
@@ -159,7 +160,7 @@ void switch_boot_panel_set(const char *const *lines, unsigned count)
         band_painted = 1;
     }
     for (unsigned i = 0; i < count; ++i)
-        draw_line(PANEL_Y + 20 * i, "", lines[i], SWITCH_WHITE);
+        draw_line(PANEL_Y + PANEL_PITCH * i, PANEL_PITCH, "", lines[i], SWITCH_WHITE);
     for (unsigned row = 0; row < PANEL_ROWS; ++row) {
         for (unsigned column = 0; column < PANEL_COLUMNS; ++column)
             band[row * PANEL_COLUMNS + column] = pixels[row * PANEL_WIDTH + PANEL_FIRST + column];
@@ -182,6 +183,7 @@ void switch_boot_panel_state(struct switch_boot_panel_state *out)
 {
     out->display_owned = __atomic_load_n(&display_owned, __ATOMIC_RELAXED);
     out->frames = __atomic_load_n(&band_frames, __ATOMIC_RELAXED);
+    out->refused = __atomic_load_n(&band_refused, __ATOMIC_RELAXED);
 }
 
 const uint32_t *switch_boot_panel_band(uint32_t *first_column, uint32_t *columns)
@@ -192,6 +194,11 @@ const uint32_t *switch_boot_panel_band(uint32_t *first_column, uint32_t *columns
     *first_column = PANEL_FIRST;
     *columns = PANEL_COLUMNS;
     return band;
+}
+
+void switch_boot_panel_refused(void)
+{
+    __atomic_add_fetch(&band_refused, 1u, __ATOMIC_RELAXED);
 }
 
 void switch_boot_fan_report(int accepted, int32_t millicelsius, uint32_t duty, uint64_t uptime_ms)

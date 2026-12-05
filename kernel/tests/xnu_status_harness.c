@@ -64,8 +64,32 @@ void xnu_status_lines(const struct xnu_status_view *v, char out[][XNU_STATUS_TEX
         .boot_complete = v->boot_complete,
         .crashes = v->crashes,
         .crashed = v->crashed,
+        .exits = v->exits,
+        .exited = v->exited,
+        .exited_pid = v->exited_pid,
+        .exited_signal = v->exited_signal,
+        .exited_code = v->exited_code,
         .display_owned = v->display_owned,
         .frames = v->frames,
+        .display = {.known = v->display_known,
+                    .frame_ends = v->frame_ends,
+                    .swizzled = v->swizzled,
+                    .swaps = v->swaps,
+                    .presents = v->presents,
+                    .direct = v->direct,
+                    .gpu = v->gpu,
+                    .bytes = v->bytes,
+                    .underflows = v->underflows,
+                    .rejected = v->rejected,
+                    .refused = v->refused,
+                    .hw_rotate = v->hw_rotate,
+                    .rotated = v->rotated,
+                    .double_buffered = v->double_buffered,
+                    .direct_on = v->direct_on},
+        .others = v->others,
+        .previous = v->previous,
+        .previous_code = v->previous_code,
+        .previous_count = v->previous_count,
         .event = v->event,
     };
 
@@ -75,4 +99,21 @@ void xnu_status_lines(const struct xnu_status_view *v, char out[][XNU_STATUS_TEX
             out[i][c] = lines[i].text[c];
         }
     }
+}
+
+static struct switch_status_text other;
+
+void xnu_status_other_reset(void)
+{
+    other = (struct switch_status_text){.at = 0};
+}
+
+bool xnu_status_other_add(int pid, const char *name)
+{
+    return switch_status_other_add(&other, pid, name);
+}
+
+const char *xnu_status_other_text(void)
+{
+    return other.text;
 }

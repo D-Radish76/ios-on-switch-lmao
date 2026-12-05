@@ -235,9 +235,12 @@ class StatusStripTest(unittest.TestCase):
         self.assertEqual((first % 16, columns % 16), (0, 0), 'a GOB is 16 pixels wide')
         self.assertLessEqual(first + columns, self.define('PANEL_WIDTH'))
         self.assertLessEqual(first, y)
-        self.assertLessEqual(y + 20 * lines, first + columns)
-        self.assertLessEqual(y + 20 * (lines - 1) + 14, 704, 'switch_diag_text stops at 704')
+        pitch = self.define('PANEL_PITCH')
+        self.assertGreaterEqual(pitch, 15, 'a glyph is 14 rows tall')
+        self.assertLessEqual(y + pitch * lines, first + columns)
+        self.assertLessEqual(y + pitch * (lines - 1) + 14, 704, 'switch_diag_text stops at 704')
         self.assertGreater(y, 368 + 20, 'under the marks and the step line')
+        self.assertEqual(lines, 7)
 
     def test_the_line_width_is_what_the_text_routine_draws(self):
         columns = int(re.search(r'#define SWITCH_STATUS_COLUMNS\s+(\d+)u', STATUS_H).group(1))
@@ -268,8 +271,20 @@ class StatusStripTest(unittest.TestCase):
         self.assertLess(swizzle.index('switch_boot_panel_band('), swizzle.index('native_legacy_block_copy_columns('))
         self.assertLess(swizzle.index('native_legacy_block_copy_columns('), swizzle.index('#endif'))
         self.assertIn('how != kSwizzleFailed', swizzle[guard:])
-        declaration = DISPLAY.index('extern "C" const uint32_t *switch_boot_panel_band(')
-        self.assertIn('#if (defined(DEVELOPMENT) && DEVELOPMENT)', DISPLAY[declaration - 200 : declaration])
+        include = DISPLAY.index('#include "../../diagnostics/switch/SwitchBootMark.h"')
+        self.assertIn('#if (defined(DEVELOPMENT) && DEVELOPMENT)', DISPLAY[include - 250 : include])
+        self.assertIn('switch_boot_panel_refused();', swizzle)
+        self.assertLess(swizzle.index('gSwizzled'), swizzle.index('switch_boot_panel_band('))
+
+    def test_the_display_status_is_debug_only_and_the_snapshot_takes_no_register(self):
+        guard = '#if (defined(DEVELOPMENT) && DEVELOPMENT) || (defined(DEBUG) && DEBUG)'
+        at = DISPLAY.index('void statusSnapshot(switch_boot_display *out) const')
+        self.assertIn(guard, DISPLAY[at - 400 : at])
+        snapshot = DISPLAY[at : DISPLAY.index('\n    }\n', at)]
+        for forbidden in ('readl', 'writel', 'mmio', 'write32', 'read32'):
+            self.assertNotIn(forbidden, snapshot)
+        export = DISPLAY.index('extern "C" bool switch_display_status(')
+        self.assertIn(guard, DISPLAY[export - 250 : export])
 
     def test_the_scanout_owner_follows_prepare_and_cancel(self):
         self.assertIn('switch_boot_panel_owner(1);', body(DIAG, 'int boot_progress_prepare_scanout(void)'))
@@ -283,7 +298,8 @@ class StatusStripTest(unittest.TestCase):
         self.assertIn('#define switch_boot_fan_report(', release)
         self.assertIn('#define switch_boot_panel_owner(', release)
         debug = MARK_H[: MARK_H.index('#else\n#define switch_boot_mark')]
-        for name in ('switch_boot_panel_set', 'switch_boot_panel_band', 'switch_boot_fan_get', 'switch_boot_last_event'):
+        for name in ('switch_boot_panel_set', 'switch_boot_panel_band', 'switch_boot_panel_refused', 'switch_boot_display',
+                     'switch_boot_fan_get', 'switch_boot_last_event'):
             self.assertIn(name, debug)
             self.assertNotIn(name, release)
 

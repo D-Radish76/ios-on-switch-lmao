@@ -15,6 +15,7 @@
 // `idevicesyslog archive` gets them over USB. Each line also goes to os_log as it is written, when interrupts are on.
 #ifndef SWITCH_POWER_TRAIL_H
 #define SWITCH_POWER_TRAIL_H
+#include <stdbool.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -49,6 +50,7 @@ enum {
     SWITCH_MARK_HALT_CPU = 0x6d,            // the CPU off the DFLL
     SWITCH_MARK_HALT_PMIC = 0x6e,     // the panel dark, the MAX77620 soft reset next: what a power-off that took leaves
     SWITCH_MARK_HALT_NOT_OFF = 0x6f,  // the soft reset written, the console still running 2 s later
+    SWITCH_MARK_USER = 0x70,  // userspace progress, 0x70 plus bits: 1 SpringBoard, 2 backboardd, 4 display scans its own surface, 8 it showed a frame
 };
 
 // Flags on the mark in the RTC, set with interrupts off, keeping the code of the step that was running.
@@ -92,6 +94,8 @@ void switch_power_trail_flag_now(unsigned flag);
 void switch_power_trail_init(volatile uint8_t *slice, uint32_t bytes);
 void switch_power_trail_report(void);
 void switch_power_trail_durable(int code, unsigned count, unsigned flags);
+// The mark the last boot left, as switch_power_trail_durable was given it: false while none was read.
+bool switch_power_trail_previous(int *code, unsigned *count, unsigned *flags);
 // The RTC's writer behind the marks (SwitchPowerMark.cpp), as the calls above describe.
 void switch_pmic_mark(uint8_t code);
 void switch_pmic_mark_flush(void);

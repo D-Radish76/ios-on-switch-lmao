@@ -56,20 +56,31 @@ What it cannot show: a hang inside the drawing, a panic before `arm_vm_init` ret
 
 The second real run (`ERISTA_DEVICE_RUNS.md`) got through the kernel and into launchd, so the strip below follows userspace. Debug kernels in a trace build only; a release kernel contains none of it. It is a read-only observer: it takes the locks SwitchProc takes and changes nothing that runs.
 
-Every 2 s of uptime, from launchd's exec, a thread call looks at launchd, backboardd, SpringBoard, datamigrator, migrationpluginwrapper, locationd and lsd and writes five lines:
+Every 2 s of uptime, from launchd's exec, a thread call looks at launchd, backboardd, SpringBoard, datamigrator, migrationpluginwrapper, locationd and lsd and writes seven lines of 16 rows each:
 
-- `UP` seconds, `TICK` (the scheduler's maintenance ticks, in hex), `SOC` and `MAX` in degrees, `PWM` (the fan duty), `READ n S AGO` (time since the last accepted TMP451 reading, `STALE` after 3 s), `BOOT COMPLETE` or `BOOT NOT COMPLETE`.
-- Three lines of `NAME PID Tn Rn Wn Cn`. `T` is the thread count, `R` the threads running or runnable, `W` the threads blocked in a wait that is not a run loop's idle, `C` the CPU milliseconds since the look before. A process that is not running reads `NONE`. A process with `R0` and a frozen `C` is waiting.
-- `CRASH n LAST name`, then `DISPLAY DRIVER FRAMES n` or `LOADER FB FRAMES 0`, then `EVENT` with the last step the kernel named (`ORIGINAL PID1 EL0 SYSCALL OBSERVED` was the last one of the second run).
+1. `UP` seconds, `TICK` (the scheduler's maintenance ticks, in hex), `SOC` and `MAX` in degrees, `PWM` (the fan duty), `READ n S AGO` (time since the last accepted TMP451 reading, `STALE` after 3 s), `BOOT COMPLETE` or `BOOT NOT COMPLETE`.
+2. Lines 2 to 4: `NAME PID Tn Rn Wn Cn`. `T` is the thread count, `R` the threads running or runnable, `W` the threads blocked in a wait that is not a run loop's idle, `C` the CPU milliseconds since the look before. A process that is not running reads `NONE`. A process with `R0` and a frozen `C` is waiting.
+3. Line 5, the display: `DISP DRIVER` or `DISP LOADER FB` (who scans the screen), `OVL n` (frames the strip was laid over), then what the driver counted since boot, read from its own members and no register: `SWZ` CPU frames through `swizzle`, `SW` swaps, `PR` presents, `DI` direct scans, `GC` GPU copies, `BY` byte copies, `UF` underflows, `RJ` rejected swaps, `RF` strip copies the driver refused, `FE` frame ends, then `HW`, `ROT`, `DBL`, `DIR` for the paths the driver has armed. Counts are cumulative, so a count that grows after the strip left the screen shows the driver still presenting.
+4. Line 6: `OTHER pid name` for every process the table does not follow, so a backboardd that ran under another name, or something new, shows up.
+5. Line 7: `CRASH n LAST name`, `EXIT n LAST name pid Xcode` or `Ssignal` (every process exit, not only crashes), `PREV` and `N` (the durable mark the last boot left and its count, when one was read), then `EVENT` with the last step the kernel named (`ORIGINAL PID1 EL0 SYSCALL OBSERVED` was the last one of the second and third runs).
 
-If `UP` and `TICK` stop, the scheduler's maintenance thread stopped, which is a kernel hang or a panic path. If they run and the rest does not move, the kernel is alive and the processes are waiting.
+Reading it when the screen changes:
 
-Why the earlier text vanished: the first frame the display driver shows switches window A to the driver's own block-linear surface, and the loader framebuffer the marks are drawn on is no longer scanned. This comes from the driver source; no run has measured it. The strip is drawn on the loader framebuffer as before and also kept in a 112 column band (panel columns 592 to 703, the bottom of the landscape view). The driver copies the band over those columns of every frame it builds, in the one place all CPU frames pass through (`swizzle`), so a frame still carries the strip and nothing else of the frame changes. Text reads in the landscape orientation of the loader's text, so the GUI beside it looks sideways.
+- The strip is gone from the screen: that shows the display path changed, not that the kernel stopped. A stop is shown by the traces below, or by `UP` and `TICK` standing still on a strip that is still on screen.
+- The strip is gone but `DISP DRIVER` was shown with `SWZ` and `OVL` both growing: the overlay ran. The loss is in the driver's path after that.
+- `DISP DRIVER` with `SWZ` flat while `PR`, `DI` or `GC` grow: frames reach the screen by a path that does not carry the strip. Only `swizzle` does.
+- `RF` grows: the strip copy was refused (the surface was not the 720x1280 block-linear layout it expects).
+- `DISP LOADER FB` at the last readable frame: the driver had not shown a frame yet.
+
+A kernel stop leaves three traces that do not need the display: no `SwitchStatus:` lines in the log after the last look (every 30 s while the system runs), the power trail and pstore if the panic path or a warm reset ran, and the durable mark, which survives a held POWER button. The durable mark of this strip is built but off (`STATUS_MARKS` in `kernel/switch/diag/status.c`), because it adds RTC writes on the I2C bus the power marks use. It needs the owner's written approval. With it on, the stage written is `0x70` plus 1 for SpringBoard, 2 for backboardd, 4 for the display driver owning the scanout and 8 for it having shown a frame, rewritten when the stage changes and about every 30 s until System Boot Complete; the next boot's last line shows it as `PREV`.
+
+Why the earlier text vanished: the first frame the display driver shows switches window A to the driver's own block-linear surface, and the loader framebuffer the marks are drawn on is no longer scanned. This comes from the driver source; no run has measured it. The third run showed the strip leaving between 40 and 60 s, which fits, and left the cause open: the strip is carried only by CPU frames through `swizzle`, and the driver has other ways to build a frame. The strip is drawn on the loader framebuffer as before and also kept in a 112 column band (panel columns 592 to 703, the bottom of the landscape view). The driver copies the band over those columns of every frame it builds in `swizzle`, so a frame still carries the strip and nothing else of the frame changes. Text reads in the landscape orientation of the loader's text, so the GUI beside it looks sideways.
 
 - The strip leaves the GUI 20 s after System Boot Complete. Boot-arg `switch-no-diag-overlay=1` removes it from the driver's frames from the first exec (it stays on the loader framebuffer).
 - The band is rewritten while the driver may copy it, so a frame can carry half of an update for one refresh.
-- The strip hides 112 pixel columns of the GUI. The GPU copy path, if a build uses it, does not carry the strip.
+- The strip hides 112 pixel columns of the GUI. The GPU copy and direct scan paths do not carry it.
 - It follows names as the kernel has them: a name cut to 16 characters matches an alias that starts with it. Another binary with the same first 16 characters would be counted as it.
+- The display counts are read without a lock, so a window closing under the read can make one count off by that window.
 
 Not changed on purpose: no service is disabled, no wait is skipped, no reply is faked.
 
@@ -78,7 +89,7 @@ Not changed on purpose: no service is disabled, no wait is skipped, no reply is 
 Nothing new writes to the SD card or to any block device. The existing channels, in the order to try them:
 
 1. A run that panics, warm resets and returns to hekate leaves `SD:/L4T_panic.txt` and `.bin` (hekate saves the pstore region). The next boot writes `/private/var/Switch/panic-<UTC>.log`. The debug freeze heartbeat turns a hang into this panic once watchdogd has connected.
-2. A debug kernel that keeps running logs the strip's five lines about every 30 s (`SwitchStatus:`) next to `SwitchProc`, `SwitchStall`, `SwitchCrash`, `SwitchCPU` and `SwitchSched`. `idevicesyslog` reads them over USB while the system runs.
+2. A debug kernel that keeps running logs the strip's seven lines about every 30 s (`SwitchStatus:`) next to `SwitchProc`, `SwitchStall`, `SwitchCrash`, `SwitchCPU` and `SwitchSched`. `idevicesyslog` reads them over USB while the system runs.
 3. The power trail keeps 255 lines of text in the same RAM region across a warm reset, and the durable mark in the MAX77620's RTC survives a held POWER button. Both are logged at the next boot.
 
 A held POWER button loses DRAM, so what only lives in RAM (the trail, the pstore) is lost with it. A WDT reset has landed dark without hekate returning (C2); nothing here assumes it returns.

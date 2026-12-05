@@ -22,6 +22,7 @@ void switch_diag_proc_exit(proc_t p, int rv)
     const os_reason_t reason = p->p_exit_reason;
     const uint64_t flags = reason != OS_REASON_NULL ? reason->osr_flags : 0;
 
+    switch_status_exit(proc_best_name(p), proc_getpid(p), WTERMSIG(rv), WEXITSTATUS(rv));
     if ((flags & OS_REASON_FLAG_NO_CRASH_REPORT) ||
         !(hassigprop(WTERMSIG(rv), SA_CORE) || (proc_getcsflags(p) & CS_KILLED) ||
           (flags & OS_REASON_FLAG_GENERATE_CRASH_REPORT))) {

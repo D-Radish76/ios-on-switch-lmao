@@ -18,7 +18,7 @@
 #                            processes and threads a round looks at (none left out for good), when a thread prints
 #                            again, CPU between rounds; that proc.c drops every reference it takes and is debug only
 #   xnu_status_test          kernel/switch/diag/status.h: which processes the status strip follows, the CPU between
-#                            looks, the five lines of text (fan, processes, crashes, display, last step), when the
+#                            looks, the seven lines of text (fan, processes, display, others, crashes, exits, last step), when the
 #                            strip over the GUI retires; that status.c is debug only and takes the locks SwitchProc takes
 #   xnu_render_senders_test  osfmk/ipc/switch_render_senders.h's table and line: the render server's senders by
 #                            process, largest first, with their rates and top ids, the rest as others
@@ -320,9 +320,11 @@ host_test(
     srcs = ["xnu_status_test.cpp"],
     data = [
         "//diagnostics/switch:SwitchBootTrace.c",
+        "//drivers/NativeMobileDisplay:NativeLegacyDisplay.cpp",
         "//kernel/switch:diag/status.c",
         "//kernel/switch:diag/stall.c",
         "//kernel/switch:diag/crash.c",
+        "//kernel/switch:diag/exit.c",
         "//kernel/switch:objects.bzl",
     ],
     deps = [":status"],

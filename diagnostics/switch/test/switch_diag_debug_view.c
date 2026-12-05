@@ -25,6 +25,10 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(switch_boot_panel_owner),
 _Static_assert(__builtin_types_compatible_p(__typeof__(switch_boot_panel_band),
                                             const uint32_t *(uint32_t *, uint32_t *)),
                "the status strip the display driver copies");
+_Static_assert(__builtin_types_compatible_p(__typeof__(switch_boot_panel_refused), void(void)),
+               "the display driver's refused copy");
+_Static_assert(sizeof(struct switch_boot_display) >= sizeof(uint64_t) + 12 * sizeof(uint32_t),
+               "what the display driver counted");
 
 int switch_diag_debug_view_hooks(void)
 {
