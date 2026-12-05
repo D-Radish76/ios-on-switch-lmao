@@ -69,6 +69,19 @@ kernel_driver(
     ],
 )
 
+# The Erista's fan and SoC temperature watch; no CPU rail, DFLL or ALERT (SwitchEristaFan.cpp).
+kernel_driver(
+    name = "SwitchEristaFan",
+    srcs = ["SwitchEristaFan.cpp"],
+    hdr_deps = [
+        "drivers/TegraI2C",
+        "kits/SwitchBoard",
+        "kits/SwitchCAR",
+        "kits/SwitchFan",
+        "kits/SwitchMMIO",
+    ],
+)
+
 # Boot clock line, MAX77620 RTC (IORTC) and power-off/restart; called from IOKitInitializeTime() (xnu patch).
 kernel_driver(
     name = "SwitchPMIC",

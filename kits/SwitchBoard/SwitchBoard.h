@@ -38,6 +38,7 @@ enum switch_feature {
     // Not in a row's mask: SwitchBoardKernel.h gives them by row (the loader and the diagnostic images embed this table)
     SWITCH_FEATURE_PMIC = 1u << 17,       // SwitchPMIC: I2C5 setup, MAX77812 read, MAX77620 RTC, the halt and restart hook
     SWITCH_FEATURE_MC_ERRORS = 1u << 18,  // TegraMCErrors: MC_INTMASK and the memory controller's error interrupt
+    SWITCH_FEATURE_ERISTA_FAN = 1u << 19, // SwitchEristaFan: the fan and the SoC diode, with no CPU rail or DFLL
 };
 
 // The bits a row's mask may hold.

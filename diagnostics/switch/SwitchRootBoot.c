@@ -13,6 +13,7 @@ extern void thread_deallocate(thread_t thread);
 extern void thread_terminate_self(void);
 extern int tegra_gpio_start(void);
 extern int switch_thermal_start(void);
+extern int switch_erista_fan_start(void);
 extern int switch_battery_start(void);
 extern int switch_touch_start(void);
 extern int switch_buttons_start(void);
@@ -67,6 +68,7 @@ static void switch_board_thread(void *parameter __unused, wait_result_t result _
         {SWITCH_FEATURE_USB, switch_usb_start, "SwitchUSB"},
         {SWITCH_FEATURE_BUTTONS, tegra_gpio_start, "TegraGPIO"},
         {SWITCH_FEATURE_THERMAL, switch_thermal_start, "SwitchThermal"},
+        {SWITCH_FEATURE_ERISTA_FAN, switch_erista_fan_start, "SwitchEristaFan"},
         {SWITCH_FEATURE_CHARGER, switch_battery_start, "SwitchBattery"},
         {SWITCH_FEATURE_SENSORS, switch_sensors_start, "SwitchSensors"},
         {SWITCH_FEATURE_TOUCH, switch_touch_start, "SwitchTouch"},

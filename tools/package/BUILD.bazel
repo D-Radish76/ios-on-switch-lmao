@@ -65,6 +65,12 @@ py_library(
     ],
 )
 
+py_library(
+    name = "boot_args_lib",
+    srcs = ["boot_args.py"],
+    imports = ["."],
+)
+
 py_binary(
     name = "boot_args",
     srcs = ["boot_args.py"],

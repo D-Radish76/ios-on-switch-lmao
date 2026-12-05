@@ -1073,6 +1073,13 @@ py_test(
 )
 
 
+# boot_args.py: the words baked into the kernel's boot-args line.
+py_test(
+    name = "boot_args_test",
+    srcs = ["boot_args_test.py"],
+    deps = ["//tools/package:boot_args_lib"],
+)
+
 # The boot args the packager builds against start.s's early-rendering gate, the measured DRAM banks and the mark range.
 py_test(
     name = "boot_args_contract_test",

@@ -405,6 +405,7 @@ kernel_archive(
         "//drivers/TegraAPBDMA:TegraAPBDMA",
         "//drivers/TegraSE:TegraSE",
         "//drivers/SwitchPower:SwitchThermal",
+        "//drivers/SwitchPower:SwitchEristaFan",
         "//drivers/SwitchBattery:SwitchBattery",
         "//drivers/SwitchBluetooth:SwitchBluetooth",
         "//drivers/SwitchPower:SwitchPMIC",

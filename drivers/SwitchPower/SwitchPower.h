@@ -17,6 +17,11 @@ extern "C" {
 // the MMIO part succeeded).
 int switch_thermal_start(void);
 
+// The Erista's fan and SoC temperature watch (SwitchEristaFan.cpp, SWITCH_FEATURE_ERISTA_FAN): the fan rail by MMIO, the top
+// step at once, then the TMP451's SoC diode every two seconds; never the CPU rail or the DFLL. Thread context after IOKit is up;
+// idempotent. 0 on success, -1 when it could not run (the fan is then as hekate left it).
+int switch_erista_fan_start(void);
+
 // With the CPU on the DFLL, moves it back to PLLX so that SwitchPMIC's
 // shut-down/restart I2C5 traffic has the bus to itself; nothing otherwise. Thread context; waits for the thermal work
 // loop.

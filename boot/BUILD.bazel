@@ -254,6 +254,7 @@ boot_entry(
         "//conditions:default": [],
     }),
     full_run = True,
+    no_sd_uhs = True,
     require_early_trace = True,
     smp = ":single_core",
     tags = ["manual"],

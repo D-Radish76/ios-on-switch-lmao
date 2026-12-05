@@ -286,7 +286,7 @@ TEST(SwitchBoard, AKernelFeatureNeedsARowOfTheTable)
 {
     const switch_board stray = switch_boards[0];
     EXPECT_EQ(switch_board_kernel_features(&switch_boards[0]), SWITCH_FEATURE_PMIC | SWITCH_FEATURE_MC_ERRORS);
-    EXPECT_EQ(switch_board_kernel_features(switch_board_by_name("erista")), 0u);
+    EXPECT_EQ(switch_board_kernel_features(switch_board_by_name("erista")), SWITCH_FEATURE_ERISTA_FAN);
     EXPECT_EQ(switch_board_kernel_features(&switch_board_unknown), 0u);
     EXPECT_EQ(switch_board_kernel_features(&stray), 0u);
     EXPECT_EQ(switch_board_kernel_features(nullptr), 0u);

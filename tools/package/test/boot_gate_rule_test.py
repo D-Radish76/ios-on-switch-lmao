@@ -82,6 +82,11 @@ class FullRun(unittest.TestCase):
         self.assertIn('ctx.attr.full_run == (ctx.label.name in _FULL_RUN_TARGETS)', DERIVE)
         self.assertIn('"--full-run" if ctx.attr.full_run else "--stop-after-vm"', DERIVE)
 
+    def test_only_the_ios17_boot_bakes_the_no_sd_uhs_word(self) -> None:
+        self.assertIn('no_sd_uhs = True', target('erista_ios17_boot'))
+        self.assertEqual(1, BUILD.count('no_sd_uhs = True'))
+        self.assertIn('"--no-sd-uhs"', IMPL)
+
     def test_the_other_packages_do_not_name_full_run(self) -> None:
         for name in ('package', 'erista_package', 'erista_rows_work'):
             self.assertNotIn('full_run', target(name), name)

@@ -84,7 +84,7 @@ static inline const struct switch_board *switch_board_current(void)
 // pinned, so a bit added to SWITCH_FEATURES_ALL would change them. Every row names its own here, 0 for none: a row
 // without a SWITCH_KERNEL_FEATURES_<id> does not compile.
 #define SWITCH_KERNEL_FEATURES_OLED (SWITCH_FEATURE_PMIC | SWITCH_FEATURE_MC_ERRORS)
-#define SWITCH_KERNEL_FEATURES_ERISTA 0u
+#define SWITCH_KERNEL_FEATURES_ERISTA SWITCH_FEATURE_ERISTA_FAN
 #define SWITCH_KERNEL_ROW(id, name, t210b01, sku, boot, features, model, compatible) SWITCH_KERNEL_FEATURES_##id,
 
 // Integer arithmetic: the board is a pointer into a table of this unit or the unknown board, and ordering or subtracting
