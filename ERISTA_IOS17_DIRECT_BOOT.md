@@ -1,22 +1,49 @@
 # Erista: iOS 17 direct boot
 
-Goal: SpringBoard on the Erista with no VM-done stop. Nothing here has run on a device.
+Goal: the lock screen on the Erista. Nothing here has run on a device, and no kernel was built where this was written.
 
-## Target
+## Target and gate
 
-`//boot:erista_ios17_boot` boots the Erista row with the first XNU package's conditions except the stop: trace kernel, one core, features 0, debug profile. It has its own flag, `--//boot:erista_ios17_boot_run` (default off), so the first XNU flag cannot build it. Without the flag the board table keeps the Erista at boot 0.
+`//boot:erista_ios17_boot` boots the Erista row under the first XNU package's conditions except the stop: trace kernel, one core, features 0 in the header, debug profile. It has its own flag, `--//boot:erista_ios17_boot_run` (default off), so the first XNU flag cannot build it. Without the flag the board table keeps the Erista at boot 0.
 
-`board_header.py derive` takes `--full-run` or `--stop-after-vm`, never both and never neither. Only targets in `_FULL_RUN_TARGETS` may be full runs.
+`board_header.py derive` takes `--full-run` or `--stop-after-vm`, never both, never neither. Only targets in `_FULL_RUN_TARGETS` may be full runs. The target bakes `switch-no-sd-uhs=1` into the boot-args and no stop word.
 
 Not approved: building with the flag on, writing a card, running.
 
-## Card
+## Cooling (A)
 
-`card_xnu.sh` takes `EXTRA_FILES="path ..."` for files that must be new on the card, such as `bootloader/payloads/install-ios.bin`. They are never stashed or overwritten and restore removes them only while they still match the record.
+`drivers/SwitchPower/SwitchEristaFan.cpp` reads the TMP451 SoC diode and sets the fan duty. It takes no part of the OLED's `SwitchThermal`: no CPU rail, DFLL, ALERT or SOC_THERM. Decisions and limits live in `kits/SwitchFan` (`SwitchFan.h`, `SwitchFanControl.h`, the new `SwitchEristaFan.h`) and run on the host.
 
-## Findings that need an owner decision
+- Feature: `SWITCH_FEATURE_ERISTA_FAN` (bit 19) is a kernel bit of the Erista row (`SwitchBoardKernel.h`), outside the header mask, so the Erista row stays `0` in `SwitchBoard.h` and the diagnostic images do not change. It takes effect only when the Erista kernel boots, which needs boot 1.
+- Start: the board thread, after IOKit is up. The log line gives the uptime it ran at. Before that, nothing watches the temperature and the fan is as hekate left it. How long that window is on the console is not measured.
+- Rail: a plan from reads writes only what differs from the T3-R state (PWM block clocked and out of reset, `PWM_CSR_1` 0, `LCD_GPIO2` 0x74, `USB_VBUS_EN0` 0x101). It never touches the PWM clock or reset, because a reset pulse clears `PWM_CSR_0`, which holds the backlight. Every access goes through the list in `SwitchEristaFan.h`; the host test runs the plan against all 4096 start states.
+- Duty: the top step (102) before the first I2C access, then the curve of `SwitchFan.h`. The duty never goes under 51, so a hung kernel leaves a running fan. The rail is never switched off.
+- Sensor: one write, configuration 0x80, only if hekate left it in shutdown. Offsets and rate stay as found.
+- Failure: a failed, busy, open or extended range read keeps the top step. Three bad reads in a row, or a reading at the stop limit, set the top step and panic with the cause.
+- Proposed values, for the owner to confirm: stop limit 70 C, period 2 s, stale after 10 s, glitch drop 15 C, three bad reads. 70 C is T2-L's highest limit; nothing measured an iOS run's temperature.
+- Unmeasured on the Erista: that the fan turns (T3's and T3-W's results are not reported), that `tegra_i2c_init(1)` takes the bus over from hekate cleanly, the TMP451 offsets hekate left.
 
-- `SwitchThermal.cpp` is OLED only (TMP451 offset, DFLL, CPU rail). With features 0 nothing manages the fan or temperature on an Erista boot. An Erista fan and temperature service would be new kernel code with hardware writes.
-- A hang lands dark and needs POWER for about 5 s, then RCM. The kernel's own heartbeat uses WDT4 and is debug only; whether to arm a watchdog in a long boot is open.
-- The SD driver writes MAX77620 LDO2 for SDR104 and panics if that fails. `switch-no-sd-uhs` in `switchroot/ios/bootargs.txt` skips it.
-- After VM done, unread: macro-generated STARTUP entries and `ml_init_timebase` without `pe_arm_init_timer` (see `ERISTA_XNU_EARLY_INIT.md`).
+## Storage (B)
+
+- The SD driver skips the UHS step on the Erista by HIDREV already; `switch-no-sd-uhs=1` is a second guard, so no MAX77620 LDO2 write can happen.
+- Loader rows 16 and 18 of `ERISTA_NATIVE_PORT_PLAN.md` (SD reference, SD engine idle) are not measured on the Erista. A refusal there is a loader stop code before the kernel starts.
+- The container (root, Data with the overlay and bootstrap) is the install image's: `bazel run //:image_to_card -- diskN --direct --yes` from the Mac writes it to the iOS partition and, as a side effect, the OLED boot files to `switchroot/ios/`. Order on the card: the container first, then `card_xnu.sh` with this package, which stashes the OLED files it replaces and can restore them. The container write is destructive to that partition; which partition is the owner's decision.
+- `card_xnu.sh` takes `EXTRA_FILES` for files that must be new on the card, for the installer route (`bootloader/payloads/install-ios.bin`). They are never overwritten.
+
+## XNU after VM done (C)
+
+Read from `kernel/xnu-10063.141.1`, nothing run:
+
+- Platform STARTUP entries outside `osfmk/kern` and `bsd` are six: `lck_init_pv`, `io_map_init`, `cpu_data_startup_init`, `ml_init_lock_timeout`, `PE_init_kprintf_config`, `PE_init_kprintf`. None reads a device register. The macro-generated entries come from headers for locks, zones, sysctls, counters and kalloc heaps, all software state.
+- `ml_init_timebase` is never reached (no interrupt controller or timer node in the Erista ADT). Its handlers are read only behind null checks (`machine_routines.c:2174`, `:2302`), and `cpu_get_fiq_handler` has no other reader, so a null set is the same as registering empty ones. The emulator reaches SpringBoard with the same ADT.
+- The GPU is off by feature, but `SwitchAccelStub` published only on the boot-arg `switch-no-gpu`. Without it QuartzCore polls `IOAcceleratorES` for 30 s. The stub now publishes when the board lacks `SWITCH_FEATURE_GPU` too, so the Erista needs no word (the log line keeps its format).
+
+## Recovery (D)
+
+- The panic path arms WDT0 with TMR5 only at panic. The debug heartbeat uses WDT4 with TMR6, armed when watchdogd first connects, and refuses to arm unless the block reads idle. The diagnostic images' T3-W timer uses TMR5 and TMR7 and stops itself. No two of them share a register.
+- The Erista `bpmpfw.bin` scan (`ERISTA_BPMPFW.md`) resolves accesses to CAR, I2C5 and PMC only, so the BPMP firmware does not appear to touch WDT4. A static scan, not a proof.
+- A WDT reset lands dark (C2). Nothing here assumes the reset stops the fan or that hekate comes back; that is why the duty floor exists. The heartbeat stays armed.
+
+## Mac check (E)
+
+`tools/package/ios17_mac_all.sh`: the kernel and both new drivers, the package with the flag off (loader margin, slot, boot-args words), the two builds that must fail, aquery-only gate checks (flag on shows `--full-run`, the first XNU flag does not open it), and the tests.

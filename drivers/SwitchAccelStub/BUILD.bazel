@@ -36,7 +36,11 @@ kernel_driver(
         "SwitchAccelStub.cpp",
         "original-bindings.S",
     ],
-    hdr_deps = [],
+    hdr_deps = [
+        "kits/SwitchBoard",
+        "kits/SwitchCAR",
+        "kits/SwitchMMIO",
+    ],
     late = ["SwitchAccelStub.cpp"],
     prelink = ["com.apple.iokit.IOGPUFamily"],
 )

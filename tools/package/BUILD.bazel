@@ -653,6 +653,7 @@ py_test(
 exports_files([
     "card_run.sh",
     "card_xnu.sh",
+    "ios17_mac_all.sh",
     "xnu_mac_all.sh",
     "adt_edit.py",
     "erista_adt_seeded.py",

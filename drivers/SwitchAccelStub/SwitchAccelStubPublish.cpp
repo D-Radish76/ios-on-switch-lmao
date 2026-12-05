@@ -9,6 +9,7 @@
 #include <libkern/OSKextLib.h>
 #include <pexpert/pexpert.h>
 #include <libkern/c++/OSMetaClass.h>
+#include "../../kits/SwitchBoard/SwitchBoardKernel.h"
 #if (defined(DEVELOPMENT) && DEVELOPMENT) || (defined(DEBUG) && DEBUG)
 #include <IOKit/IOLib.h>
 #include <kern/clock.h>
@@ -110,16 +111,18 @@ static void start_probes(void)
 
 void switch_accel_stub_publish(void)
 {
-    // Unless switch-no-gpu, drivers/TegraGM20B publishes the real AGXAccelerator. The stub would end QuartzCore's poll
-    // before that exists and Metal would cache an empty device list for backboardd's lifetime, so it stays out of the
-    // way then.
+    // When the board has the GPU feature and switch-no-gpu is absent, drivers/TegraGM20B publishes the real AGXAccelerator.
+    // The stub would end QuartzCore's poll before that exists and Metal would cache an empty device list for backboardd's
+    // lifetime, so it stays out of the way then. A board without the feature never starts that driver, so it needs the stub
+    // whatever the boot-args say.
     unsigned noGpu = 0;
     const bool parsed = PE_parse_boot_argn("switch-no-gpu", &noGpu, sizeof(noGpu));
+    const bool stubWanted = (parsed && noGpu) || !switch_board_has(SWITCH_FEATURE_GPU);
 #ifdef SWITCH_ACCEL_STUB_DIAG
     IOLog("SwitchAccelStub: switch-no-gpu %s value %u, %s\n", parsed ? "found" : "absent", noGpu,
-          parsed && noGpu ? "publishing the stub" : "not publishing the stub");
+          stubWanted ? "publishing the stub" : "not publishing the stub");
 #endif
-    if (!(parsed && noGpu))
+    if (!stubWanted)
         return;
     const kern_return_t loaded = OSKextLoadKextWithIdentifier("com.apple.iokit.IOGPUFamily");
     if (loaded)

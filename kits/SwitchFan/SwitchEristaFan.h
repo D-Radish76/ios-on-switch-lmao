@@ -151,7 +151,13 @@ static inline int switch_efan_plan(const struct switch_efan_state *s, struct swi
     if (!(s->clk_enb_l & SWITCH_EFAN_PWM_CLOCK_BIT) || (s->rst_l & SWITCH_EFAN_PWM_CLOCK_BIT))
         return -1;
     unsigned n = 0;
-#define STEP(k, a, v) (out[n++] = (struct switch_efan_step){(k), (a), (v)})
+#define STEP(k, a, v)         \
+    do {                      \
+        out[n].kind = (k);    \
+        out[n].address = (a); \
+        out[n].value = (v);   \
+        ++n;                  \
+    } while (0)
     if (s->pwm_csr != switch_fan_pwm_word(0))
         STEP(SWITCH_EFAN_WRITE, SWITCH_EFAN_PWM_CSR_1, switch_fan_pwm_word(0));
     if (s->sata_led != 1u)

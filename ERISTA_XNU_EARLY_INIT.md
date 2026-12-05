@@ -65,7 +65,7 @@ Effect, **inferred**: on arm64 `pe_arm_init_timer` only registers empty callback
 
 ## Still unknown after this reading
 
-- Apple instructions in `osfmk/arm64` beyond `start.s`, and every macro-generated STARTUP entry.
+- Apple instructions in `osfmk/arm64` beyond `start.s`. The STARTUP entries and `ml_init_timebase` are read in `ERISTA_IOS17_DIRECT_BOOT.md`.
 - What user space does with `hw.cpufamily` 0.
 - The coherency of the Tegra DMA paths.
 - `MPIDR_EL1`, `ID_AA64MMFR0_EL1.PARange` and the A57's `CPUECTLR` value on the Erista itself as XNU will see them.
