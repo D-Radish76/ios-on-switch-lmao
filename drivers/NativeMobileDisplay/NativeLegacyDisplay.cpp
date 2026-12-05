@@ -1653,26 +1653,6 @@ private:
         }
     }
 
-#if (defined(DEVELOPMENT) && DEVELOPMENT) || (defined(DEBUG) && DEBUG)
-    // Read only, from any thread, no lock: the open window's counts on top of the closed windows'. A window closing under it can
-    // make one count off by that window; it is a diagnostic, not a measurement.
-    void statusSnapshot(switch_boot_display *out) const
-    {
-        out->frame_ends = frameEnds;
-        out->swaps = totSwaps + stSwaps;
-        out->presents = totPresents + stPresents;
-        out->direct = totDirect + stDirect;
-        out->gpu = totGpuCopies + stGpuCopies;
-        out->bytes = totByte + stByte;
-        out->underflows = totUnderflows + stUnderflows;
-        out->rejected = totRejected + stRejected;
-        out->hw_rotate = hwRotate;
-        out->rotated = rotated;
-        out->double_buffered = doubleBuffer;
-        out->direct_on = directOn;
-    }
-#endif
-
     // At a frame end, under the gate: after 5 s, the one stats line for the window, then a new window. The line is formatted here and
     // logged as one string: the kernel's os_log encodes scalar arguments into a 256-byte buffer (libkern/os/log.h
     // OS_LOG_BUFFER_MAX_SIZE) and drops a message whose arguments do not fit (log_encode.c, ENOMEM), which is what became of this
@@ -3237,6 +3217,26 @@ public:
         }
         return true;
     }
+
+#if (defined(DEVELOPMENT) && DEVELOPMENT) || (defined(DEBUG) && DEBUG)
+    // Read only, from any thread, no lock: the open window's counts on top of the closed windows'. A window closing under it can
+    // make one count off by that window; it is a diagnostic, not a measurement.
+    void statusSnapshot(switch_boot_display *out) const
+    {
+        out->frame_ends = frameEnds;
+        out->swaps = totSwaps + stSwaps;
+        out->presents = totPresents + stPresents;
+        out->direct = totDirect + stDirect;
+        out->gpu = totGpuCopies + stGpuCopies;
+        out->bytes = totByte + stByte;
+        out->underflows = totUnderflows + stUnderflows;
+        out->rejected = totRejected + stRejected;
+        out->hw_rotate = hwRotate;
+        out->rotated = rotated;
+        out->double_buffered = doubleBuffer;
+        out->direct_on = directOn;
+    }
+#endif
 
     static NativeLegacyDisplay *primaryDisplay;
 

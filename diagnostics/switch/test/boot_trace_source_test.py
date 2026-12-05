@@ -276,6 +276,20 @@ class StatusStripTest(unittest.TestCase):
         self.assertIn('switch_boot_panel_refused();', swizzle)
         self.assertLess(swizzle.index('gSwizzled'), swizzle.index('switch_boot_panel_band('))
 
+    def test_the_snapshot_is_the_only_public_addition_the_free_function_needs(self):
+        # switch_display_status is a free function: the snapshot it calls must be public, and the members it reads stay as they were.
+        at = DISPLAY.index('void statusSnapshot(switch_boot_display *out) const')
+        start = DISPLAY.index('class NativeLegacyDisplay : public IOMobileFramebufferLegacy {')
+        access = re.findall(r'^(public|private|protected):', DISPLAY[start:at], re.M)
+        self.assertEqual(access[-1], 'public')
+        export = body(DISPLAY, 'extern "C" bool switch_display_status(')
+        self.assertIn('display->statusSnapshot(out);', export)
+        self.assertIn('NativeLegacyDisplay::primaryDisplay', export)
+        for member in ('totSwaps', 'stSwaps', 'frameEnds', 'hwRotate', 'directOn'):
+            self.assertNotIn(member, export, 'the free function reads no private member itself')
+        declaration = DISPLAY.index('static NativeLegacyDisplay *primaryDisplay;')
+        self.assertEqual(re.findall(r'^(public|private|protected):', DISPLAY[at:declaration], re.M), [])
+
     def test_the_display_status_is_debug_only_and_the_snapshot_takes_no_register(self):
         guard = '#if (defined(DEVELOPMENT) && DEVELOPMENT) || (defined(DEBUG) && DEBUG)'
         at = DISPLAY.index('void statusSnapshot(switch_boot_display *out) const')
