@@ -32,10 +32,14 @@ class VmDoneTest(unittest.TestCase):
             boot_args.command_line(False, True, True)
 
     def test_the_command_line_flag_parser_is_strict(self):
-        self.assertEqual(boot_args.parse_flags(['--stop-after-vm']), (False, False, True))
-        self.assertEqual(boot_args.parse_flags(['--smp', '--stop-after-vm=7']), (True, False, 7))
+        self.assertEqual(boot_args.parse_flags(['--stop-after-vm']), (False, False, True, False))
+        self.assertEqual(boot_args.parse_flags(['--smp', '--stop-after-vm=7']), (True, False, 7, False))
+        self.assertEqual(boot_args.parse_flags(['--no-sd-uhs']), (False, False, False, True))
+        self.assertEqual(boot_args.parse_flags(['--smp', '--no-sd-uhs']), (True, False, False, True))
+        self.assertEqual(boot_args.parse_flags(['--no-sd-uhs', '--stop-after-vm=9']), (False, False, 9, True))
+        self.assertEqual(boot_args.parse_flags(['--release', '--no-sd-uhs', '--smp']), (True, True, False, True))
         for bad in (['--stop-after-vm=', '--x'], ['--stop-after-vm=abc'], ['--stop-after-vm=123'], ['--stop-after-vm', '--stop-after-vm=5'],
-                    ['--stop-after-vm=-1'], ['--stop-after-vm=٣']):
+                    ['--stop-after-vm=-1'], ['--stop-after-vm=٣'], ['--no-sd-uhs=0'], ['--no-sd-uhs', '--no-sd-uhs']):
             with self.assertRaises(SystemExit):
                 boot_args.parse_flags(bad)
 
