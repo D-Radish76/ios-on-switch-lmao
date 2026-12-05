@@ -17,10 +17,22 @@ bazel build "${flags[@]}" --//kernel:early_trace=true //kernel:prelinked 2>&1 | 
 python3 tools/package/first_xnu_check.py kernel bazel-bin/kernel/kernel.macho || fail "first_xnu_check kernel"
 
 step "first XNU package (boot stays 0 in the board table)"
-bazel build "${flags[@]}" --//kernel:early_trace=true //boot:erista_first_xnu 2>&1 | tail -n 3
+trace=(--//kernel:early_trace=true)
+bazel build "${flags[@]}" "${trace[@]}" --output_groups=+loader //boot:erista_first_xnu 2>&1 | tail -n 3
 [ "${PIPESTATUS[0]}" -eq 0 ] || fail "erista_first_xnu build"
-python3 tools/package/first_xnu_check.py margin bazel-bin/boot/erista_first_xnu_work/loader.uboot.bin || fail "loader margin"
-shasum -a 256 bazel-bin/boot/erista-first-xnu/switchroot/*/* 2>/dev/null
+# bazel-bin is not used: the output directory depends on the flags (a non-default flag can name it differently), so the paths come from
+# cquery under the same flags, the loader from its own output group, the package from the default outputs.
+resolve() { local p="$1"; [ -e "$p" ] || p="$(bazel info "${flags[@]}" execution_root 2>/dev/null)/$1"; printf '%s' "$p"; }
+loader_rel=$(bazel cquery "${flags[@]}" "${trace[@]}" --output=files --output_groups=loader //boot:erista_first_xnu 2>/dev/null | grep 'loader.uboot.bin$' | tail -n 1)
+package_rel=$(bazel cquery "${flags[@]}" "${trace[@]}" --output=files //boot:erista_first_xnu 2>/dev/null | tail -n 1)
+loader=$(resolve "$loader_rel"); package=$(resolve "$package_rel")
+echo "loader:  $loader"; echo "package: $package"
+if [ -z "$loader_rel" ] || [ ! -f "$loader" ]; then fail "the first XNU loader was not found (cquery output group loader: '${loader_rel}')"
+else
+  python3 tools/package/first_xnu_check.py margin "$loader" || fail "loader margin"
+  python3 tools/package/first_xnu_check.py slot "$package/switchroot/ios/bl33.bin" --loader "$loader" || fail "the package's loader slot"
+  shasum -a 256 "$loader" "$package"/switchroot/*/* 2>/dev/null
+fi
 
 step "builds that must fail (no trace kernel, release)"
 if bazel build "${flags[@]}" //boot:erista_first_xnu >/dev/null 2>&1; then fail "built without early_trace"; else echo "refused, as required"; fi

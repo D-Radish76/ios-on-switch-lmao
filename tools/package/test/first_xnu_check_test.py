@@ -63,5 +63,44 @@ class FirstXnuCheckTest(unittest.TestCase):
         self.assertEqual(BUILD.count('require_early_trace = True'), 2)  # the plain and the seeded first-XNU targets
 
 
+class LoaderSlotTest(unittest.TestCase):
+    def package(self, loader, at=None):
+        at = check.LOADER_SLOT[0] - check.BL33_BASE if at is None else at
+        bl33 = bytearray(b'\xaa' * (at + check.LOADER_SLOT[1] + 16))
+        bl33[at : at + len(loader)] = loader
+        return bytes(bl33)
+
+    def test_the_slot_holding_the_loader_passes(self):
+        loader = uimage(4096)
+        self.assertIsNone(check.loader_slot(self.package(loader), loader))
+
+    def test_another_loader_or_a_shifted_one_is_named(self):
+        loader = uimage(4096)
+        self.assertIn('does not hold', check.loader_slot(self.package(uimage(4097)), loader))
+        self.assertIn('does not hold', check.loader_slot(self.package(loader, at=0x80004), loader))
+
+    def test_a_loader_larger_than_the_slot_is_refused(self):
+        self.assertIn('the slot', check.loader_slot(b'', b'\0' * (check.LOADER_SLOT[1] + 1)))
+
+    def test_the_mode_exits_nonzero_on_a_mismatch(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            loader, bl33 = Path(scratch) / 'loader', Path(scratch) / 'bl33'
+            loader.write_bytes(uimage(4096))
+            bl33.write_bytes(self.package(uimage(4096)))
+            self.assertEqual(check.main(['slot', str(bl33), '--loader', str(loader)]), 0)
+            bl33.write_bytes(self.package(uimage(8192)))
+            self.assertEqual(check.main(['slot', str(bl33), '--loader', str(loader)]), 1)
+
+
+class MacScriptTest(unittest.TestCase):
+    def test_the_script_finds_the_loader_by_its_output_group_not_by_bazel_bin(self):
+        text = (ROOT / 'tools/package/xnu_mac_all.sh').read_text()
+        self.assertNotIn('bazel-bin/boot/erista_first_xnu_work', text)
+        self.assertIn('--output_groups=+loader', text)
+        self.assertIn('--output_groups=loader', text)
+        self.assertIn('first_xnu_check.py slot', text)
+        self.assertIn('first_xnu_check.py margin "$loader"', text)
+
+
 if __name__ == '__main__':
     unittest.main()

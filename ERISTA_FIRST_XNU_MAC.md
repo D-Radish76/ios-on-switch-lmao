@@ -45,9 +45,18 @@ The Erista ADT has one CPU and no PSCI node, and the package passes `smp = :sing
 
 ## 5. Loader size and memory regions
 
+`xnu_mac_all.sh` finds the loader itself. By hand, from the repository root, with the same flags as the build (`bazel-bin` is not used: with a non-default flag the output directory can have another name):
+
 ```
-python3 tools/package/first_xnu_check.py margin bazel-bin/boot/erista_first_xnu_work/loader.uboot.bin
+flags="--config=ios17 --//install:prebuilt=local --//kernel:early_trace=true"
+bazel build $flags --output_groups=+loader //boot:erista_first_xnu
+loader=$(bazel cquery $flags --output=files --output_groups=loader //boot:erista_first_xnu 2>/dev/null | grep 'loader.uboot.bin$' | tail -n 1)
+package=$(bazel cquery $flags --output=files //boot:erista_first_xnu 2>/dev/null | tail -n 1)
+python3 tools/package/first_xnu_check.py margin "$loader"
+python3 tools/package/first_xnu_check.py slot "$package/switchroot/ios/bl33.bin" --loader "$loader"
 ```
+
+If a path does not exist, prefix it with `$(bazel info $flags execution_root)/`. The second command is the match of the package's loader with the one that was measured.
 
 Last measured (2026-11-26): `flat_bytes` 122880, `image_end` `0xa001e000`, `to_stamps_slot` `0xf00` (3840 bytes), `to_sd_reference` `0x1000`.
 The loader must end below `0xA001EF00` (U-Boot's stamps slot) and `0xA001F000` (the SD reference page, `0xA001F000` to `0xA0020000`); `link.ld` asserts

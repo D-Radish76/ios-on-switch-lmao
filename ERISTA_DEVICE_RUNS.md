@@ -179,4 +179,4 @@ Decision on `reset_seen` (2026-12-05, from C2's one run): it stays **0**. What C
 | Recovery | when the screen says HOLD POWER NOW, hold POWER about 5 s at once, then RCM and hekate; otherwise hekate returns by itself |
 | Pass | T3's verdict PASS, STOP `0000`, the timer line `STOPPED AFTER THE RAIL READ OFF`, hekate back by itself with no dark gap |
 | Window | arming to rail off is under 30 s (rail limit 15 s twice); the period is 40 |
-| Mac | `mac_all.sh` now builds it and checks the audit (`--t3 --t3w`) and package; the Mac's bl33 and loader hashes go into `boot/diag/erista-t3w-package-hashes.txt` before `card_run.sh ios-diag-t3w check` will pass |
+| Mac | owner, 2026-12-05 12:23 JST (Mac HEAD `e645db95a` on `4856c0dd6`): `mac_all.sh` ALL PASSED (Bazel 120 of 120, four packages, `derived_check` five images, T3-W MMIO audit PASSED with 20 + 6 addresses, package check IDENTICAL). bl33 `e134c963...a505`, loader `ecf5c333...8c40`; all five hashes are in `boot/diag/erista-t3w-package-hashes.txt`, so `card_run.sh ios-diag-t3w check` can run. SD card write and the device run are not approved |

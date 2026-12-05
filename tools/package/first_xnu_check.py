@@ -2,6 +2,7 @@
 
 kernel KERNEL    exits 0 only if the kernel's start.s was built with SWITCH_EARLY_TRACE (the early marks draw).
 margin LOADER    prints the loader image's room below U-Boot's stamps slot and the SD reference page.
+slot BL33        with --loader FILE: exits 0 only if bl33.bin holds that loader image in its loader slot.
 macho KERNEL     checks segments, protections and entry (macho_check.py); --compare OTHER lists differences.
 """
 
@@ -11,6 +12,7 @@ import sys
 from pathlib import Path
 
 import macho_check as macho
+from loader_abi import BL33_BASE, LOADER_SLOT
 
 LOAD = 0xA0000000
 STAMPS_SLOT = 0xA001EF00
@@ -45,6 +47,15 @@ def loader_margin(image: bytes) -> dict:
     }
 
 
+def loader_slot(bl33: bytes, loader: bytes) -> str | None:
+    at = LOADER_SLOT[0] - BL33_BASE
+    if len(loader) > LOADER_SLOT[1]:
+        return f'the loader is {len(loader)} bytes, the slot {LOADER_SLOT[1]}'
+    if bl33[at : at + len(loader)] != loader:
+        return f'bl33.bin at offset {at:#x} does not hold the loader image ({len(loader)} bytes)'
+    return None
+
+
 def run_macho(args) -> int:
     status = 0
     images = []
@@ -70,8 +81,9 @@ def run_macho(args) -> int:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('mode', choices=('kernel', 'margin', 'macho'))
+    parser.add_argument('mode', choices=('kernel', 'margin', 'slot', 'macho'))
     parser.add_argument('path', type=Path)
+    parser.add_argument('--loader', type=Path, help='slot: the loader.uboot.bin the package was built from')
     parser.add_argument('--stamp', type=Path, help='kernel mode: write this file when the check passes')
     parser.add_argument('--base', type=lambda v: int(v, 0), help='macho: the lowest segment must be at this address')
     parser.add_argument('--phys-base', type=lambda v: int(v, 0), default=0xB207C000, help='macho: where that segment goes')
@@ -93,6 +105,12 @@ def main(argv=None) -> int:
         if args.stamp:
             args.stamp.write_text('early_trace\n')
         return 0
+    if args.mode == 'slot':
+        if not args.loader:
+            parser.error('slot needs --loader')
+        problem = loader_slot(data, args.loader.read_bytes())
+        print(problem or f'{args.path}: the loader slot holds {args.loader} ({args.loader.stat().st_size} bytes)')
+        return 1 if problem else 0
     result = loader_margin(data)
     for key, value in result.items():
         print(f'{key}: {value:#x} ({value})' if key != 'flat_bytes' else f'{key}: {value}')
