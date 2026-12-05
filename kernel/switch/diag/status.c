@@ -2,8 +2,8 @@
 /*
  * SwitchStatus (debug kernels): what a real device can show of the userspace boot when nothing reads the unified log.
  * Every SWITCH_STATUS_PERIOD_NS of uptime, from launchd's exec on, one thread call looks at launchd, backboardd,
- * SpringBoard, datamigrator, migrationpluginwrapper, locationd and lsd (status.h's table) and composes five lines:
- * uptime, the scheduler's tick counter, the SoC temperature and its maximum, the fan duty and the age of the last
+ * SpringBoard, datamigrator, migrationpluginwrapper, locationd and lsd (status.h's table) and composes seven lines. They
+ * are page 1 of three (tally.h makes the other two, and the strip shows each for a few looks): uptime, the scheduler's tick counter, the SoC temperature and its maximum, the fan duty and the age of the last
  * TMP451 reading; each process's pid, threads, running, blocked and the CPU it used since the look before; the crash
  * count, who owns the scanout and the last step the kernel named. SwitchBootTrace.c draws them (diagnostics/switch).
  *
@@ -18,6 +18,7 @@
 
 #include "SwitchBootMark.h"
 #include "SwitchPowerTrail.h"
+#include "tally.h"
 #include "proc.h"
 #include "stall.h"
 #include "stall_snapshot.h"
@@ -121,6 +122,7 @@ void switch_status_crash(const char *name)
 void switch_status_exit(const char *name, int pid, int signal, int code)
 {
     os_atomic_inc(&status_exits, relaxed);
+    switch_tally_note_exit(name, pid, signal, code);
     strlcpy(status_exited, name, sizeof(status_exited));
     status_exit_pid = pid;
     status_exit_signal = signal;
@@ -240,14 +242,16 @@ static unsigned int status_stage(const struct switch_status_proc procs[SWITCH_ST
 void switch_status_look(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 {
     static struct switch_status_proc procs[SWITCH_STATUS_PROCS];
-    static struct switch_status_text lines[SWITCH_STATUS_LINES];
     static struct switch_status_text others;
+    static struct switch_tally tally_view;
+    static struct switch_status_text pages[SWITCH_STATUS_PAGES][SWITCH_STATUS_LINES];
     static unsigned int looks, stage_seen;
     static bool previous_known;
     static int previous_code;
     static unsigned int previous_count, previous_flags;
     task_t targets[SWITCH_STATUS_PROCS];
     const char *text[SWITCH_STATUS_LINES];
+    int32_t watched_pid[SWITCH_TALLY_WATCHED];
     struct switch_boot_fan fan;
     struct switch_boot_panel_state panel;
     struct switch_status_view view = {0};
@@ -304,9 +308,15 @@ void switch_status_look(__unused thread_call_param_t p0, __unused thread_call_pa
     view.event = event;
     status_display(&view.display);
     view.display.refused = panel.refused;
-    switch_status_lines(lines, &view, procs);
+    switch_status_lines(pages[0], &view, procs);
+    switch_tally_snapshot(&tally_view);
+    watched_pid[0] = procs[SWITCH_STATUS_BACKBOARDD].pid;
+    watched_pid[1] = procs[SWITCH_STATUS_SPRINGBOARD].pid;
+    for (unsigned int page = 1; page < SWITCH_STATUS_PAGES; page++) {
+        switch_tally_page(pages[page], page, &tally_view, watched_pid);
+    }
     for (unsigned int i = 0; i < SWITCH_STATUS_LINES; i++) {
-        text[i] = lines[i].text;
+        text[i] = pages[(looks / SWITCH_STATUS_PAGE_LOOKS) % SWITCH_STATUS_PAGES][i].text;
     }
     if (!status_overlay_off) {
         switch_boot_panel_enable(switch_status_strip_on(now_ns, boot_ns));
@@ -321,8 +331,10 @@ void switch_status_look(__unused thread_call_param_t p0, __unused thread_call_pa
         }
     }
     if (looks++ % STATUS_LOG_EVERY == 0) {
-        for (unsigned int i = 0; i < SWITCH_STATUS_LINES; i++) {
-            os_log(OS_LOG_DEFAULT, "SwitchStatus: %s", text[i]);
+        for (unsigned int page = 0; page < SWITCH_STATUS_PAGES; page++) {
+            for (unsigned int i = 0; i < SWITCH_STATUS_LINES; i++) {
+                os_log(OS_LOG_DEFAULT, "SwitchStatus: %s", pages[page][i].text);
+            }
         }
     }
 }

@@ -11,6 +11,7 @@
 
 #include <switch/diag.h>
 
+#include "tally.h"
 #include "stall_snapshot.h"
 
 #include <arm/thread.h>
@@ -75,6 +76,10 @@ void switch_diag_user_crash(task_t task, const char *name, int pid, int signal, 
            (uint64_t)code, (uint64_t)subcode);
     switch_status_crash(name);
     const arm_saved_state64_t *regs = current_user_regs(task);
+    const uint64_t fault[5] = {regs ? regs->pc : 0, regs ? regs->lr : 0, regs ? regs->far : 0,
+                               regs ? (uint64_t)regs->esr : 0,
+                               regs && task->shared_region ? (uint64_t)task->shared_region->sr_slide : 0};
+    switch_tally_note_crash(name, pid, signal, exception, code, regs ? fault : NULL);
     if (regs == NULL) {
         return;
     }

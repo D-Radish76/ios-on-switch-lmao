@@ -143,7 +143,7 @@ TEST_F(Status, TheStripOverTheGuiRetiresTwentySecondsAfterBootComplete)
 TEST_F(Status, TheSummaryHasUptimeTickTemperaturesPwmAndTheAgeOfTheReading)
 {
     const Lines l = Compose(View());
-    EXPECT_EQ(l.at(0), "UP 42S TICK 000002A0 SOC 41.2C MAX 43.9C PWM 255 READ 1S AGO BOOT NOT COMPLETE");
+    EXPECT_EQ(l.at(0), "UP 42S TICK 000002A0 SOC 41.2C MAX 43.9C PWM 255 READ 1S AGO BOOT NOT COMPLETE P1/3");
 }
 
 TEST_F(Status, AReadingOlderThanTheFanServicesWindowIsStale)

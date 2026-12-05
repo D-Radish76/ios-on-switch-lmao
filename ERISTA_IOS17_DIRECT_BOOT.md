@@ -64,6 +64,13 @@ Every 2 s of uptime, from launchd's exec, a thread call looks at launchd, backbo
 4. Line 6: `OTHER pid name` for every process the table does not follow, so a backboardd that ran under another name, or something new, shows up.
 5. Line 7: `CRASH n LAST name`, `EXIT n LAST name pid Xcode` or `Ssignal` (every process exit, not only crashes), `PREV` and `N` (the durable mark the last boot left and its count, when one was read), then `EVENT` with the last step the kernel named (`ORIGINAL PID1 EL0 SYSCALL OBSERVED` was the last one of the second and third runs).
 
+The strip has three pages of seven lines, each shown for three looks (6 s) in turn; the first line ends in `P1/3`, `P2/3` or `P3/3`.
+
+- Page 2, the crash ledger. Line 1: `CRASH`, `EXIT`, `NAMES` (distinct process names seen exiting, of 16 the table keeps; `UNLISTED E n C n` for what did not fit) and `SLIDE` (the shared cache slide of the last crash with registers: a `PC` or `LR` inside the cache minus `SLIDE` is the address `ipsw dyld a2s` takes). Lines 2 to 4: each name as `NAME En Cn Sx` or `Xn`: exits, crashes, and how its last exit ended (signal or exit code), the most crashes first. `FIRST`: the first crash with the time, name, pid, signal `S`, exception `E`, code `C`, then `PC`, `LR`, `ESR` and `FAR` of the faulting thread (pointer authentication bits are cleared from `PC` and `LR`; `NO REGISTERS` when the exit was not on the faulting thread). `TOP xN NAMES k`: the fault most crashes share (same signal, exception and `PC`), how many times and how many different names crashed that way, with the first name that did. `LAST`: the last crash.
+- Page 3: backboardd and SpringBoard, each with `PID n` or `NOT RUNNING`, its exits and crashes, and its last two ends. A crash shows the same fault fields, a plain exit `Xcode` or `Ssignal`.
+
+Counts and faults come from the exit hook and the crash hook that already existed. The ledger is debug only, one spin lock held to copy a few hundred bytes, no change to what exits or how.
+
 Reading it when the screen changes:
 
 - The strip is gone from the screen: that shows the display path changed, not that the kernel stopped. A stop is shown by the traces below, or by `UP` and `TICK` standing still on a strip that is still on screen.
@@ -89,8 +96,9 @@ Not changed on purpose: no service is disabled, no wait is skipped, no reply is 
 Nothing new writes to the SD card or to any block device. The existing channels, in the order to try them:
 
 1. A run that panics, warm resets and returns to hekate leaves `SD:/L4T_panic.txt` and `.bin` (hekate saves the pstore region). The next boot writes `/private/var/Switch/panic-<UTC>.log`. The debug freeze heartbeat turns a hang into this panic once watchdogd has connected.
-2. A debug kernel that keeps running logs the strip's seven lines about every 30 s (`SwitchStatus:`) next to `SwitchProc`, `SwitchStall`, `SwitchCrash`, `SwitchCPU` and `SwitchSched`. `idevicesyslog` reads them over USB while the system runs.
+2. A debug kernel that keeps running logs the strip's three pages about every 30 s (`SwitchStatus:`) next to `SwitchProc`, `SwitchStall`, `SwitchCrash`, `SwitchCPU` and `SwitchSched`. `idevicesyslog` reads them over USB while the system runs.
 3. The power trail keeps 255 lines of text in the same RAM region across a warm reset, and the durable mark in the MAX77620's RTC survives a held POWER button. Both are logged at the next boot.
+4. With the card in the Mac, `tools/package/read_run_logs.sh list` shows the external disks and `read diskNsM OUT_DIR` mounts the card's Data volume read only and copies `Switch/`, `log/`, `Logs/`, the crash reports (`*.ips`), `db/diagnostics` (the unified log) and `db/uuidtext` to a folder on the Mac, then unmounts. It refuses a disk that is not external removable APFS and an `OUT_DIR` inside the volume, and the host test checks that the volume is not written. The macOS read, the volume's role and whether Data Protection leaves the files readable are not tried yet.
 
 A held POWER button loses DRAM, so what only lives in RAM (the trail, the pstore) is lost with it. A WDT reset has landed dark without hekate returning (C2); nothing here assumes it returns.
 

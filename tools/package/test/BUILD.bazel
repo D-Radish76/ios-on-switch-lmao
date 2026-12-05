@@ -1135,6 +1135,13 @@ py_test(
     ],
 )
 
+# The card's logs, read from the Mac with the Data volume mounted read only: what is copied, that nothing is written to it.
+py_test(
+    name = "read_run_logs_test",
+    srcs = ["read_run_logs_test.py"],
+    data = ["//tools/package:read_run_logs.sh"],
+)
+
 # The VM done stop sits before serial, the platform expert, the timebase and the STARTUP chain (iOS 17's arm_init.c; iOS 27's has none).
 py_test(
     name = "vm_done_order_test",

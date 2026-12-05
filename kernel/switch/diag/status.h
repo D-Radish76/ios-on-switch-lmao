@@ -16,6 +16,8 @@
 
 #define SWITCH_STATUS_PROCS          7u
 #define SWITCH_STATUS_LINES          7u
+#define SWITCH_STATUS_PAGES          3u /* the strip shows one page for SWITCH_STATUS_PAGE_LOOKS looks, then the next */
+#define SWITCH_STATUS_PAGE_LOOKS     3u
 #define SWITCH_STATUS_PROC_LINES     3u /* lines 1 to 3 */
 #define SWITCH_STATUS_LINE_DISPLAY   4u
 #define SWITCH_STATUS_LINE_OTHER     5u
@@ -141,6 +143,20 @@ static inline void switch_status_hex(struct switch_status_text *t, uint32_t v)
     t->text[t->at] = 0;
 }
 
+/* Hexadecimal without leading zeros: 0 is "0". */
+static inline void switch_status_hexc(struct switch_status_text *t, uint64_t v)
+{
+    unsigned int digits = 1;
+
+    while (digits < 16 && (v >> (4 * digits)) != 0) {
+        digits++;
+    }
+    for (unsigned int i = digits; i != 0 && t->at < SWITCH_STATUS_COLUMNS; i--) {
+        t->text[t->at++] = "0123456789ABCDEF"[(v >> (4 * (i - 1))) & 15u];
+    }
+    t->text[t->at] = 0;
+}
+
 /* Millidegrees as 41.2 (a tenth, rounded down); a reading under zero is shown as 0.0. */
 static inline void switch_status_temp(struct switch_status_text *t, int32_t millicelsius)
 {
@@ -207,6 +223,7 @@ static inline void switch_status_summary(struct switch_status_text *t, const str
         switch_status_str(t, v->read_age_ms > SWITCH_STATUS_STALE_MS ? "S AGO STALE" : "S AGO");
     }
     switch_status_str(t, v->boot_complete ? " BOOT COMPLETE" : " BOOT NOT COMPLETE");
+    switch_status_str(t, " P1/3");
 }
 
 /* NAME PID Tn Rn Wn Cn: threads, running or runnable, blocked, and CPU milliseconds since the look before. */

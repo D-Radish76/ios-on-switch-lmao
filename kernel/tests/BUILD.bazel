@@ -20,6 +20,9 @@
 #   xnu_status_test          kernel/switch/diag/status.h: which processes the status strip follows, the CPU between
 #                            looks, the seven lines of text (fan, processes, display, others, crashes, exits, last step), when the
 #                            strip over the GUI retires; that status.c is debug only and takes the locks SwitchProc takes
+#   xnu_tally_test           kernel/switch/diag/tally.h: the run's exits and crashes by name and by fault, the first and last
+#                            crash, the fault most crashes share, the exits of backboardd and SpringBoard, and the two strip
+#                            pages that show them; that the hooks pass the registers and tally.c is debug only
 #   xnu_render_senders_test  osfmk/ipc/switch_render_senders.h's table and line: the render server's senders by
 #                            process, largest first, with their rates and top ids, the rest as others
 #   xnu_render_senders_source_test  ipc_kmsg_send counts a message under its destination port's lock, only for the
@@ -328,6 +331,48 @@ host_test(
         "//kernel/switch:objects.bzl",
     ],
     deps = [":status"],
+)
+
+# --- kernel/switch/diag/tally.h -------------------------------------------------------------------------------------------
+copy_file(
+    name = "switch_tally",
+    src = "//kernel/switch:diag/tally.h",
+    out = "tally.h",
+)
+
+copy_file(
+    name = "switch_tally_status",
+    src = "//kernel/switch:diag/status.h",
+    out = "status.h",
+)
+
+host_library(
+    name = "tally",
+    srcs = [
+        "status.h",
+        "tally.h",
+        "xnu_tally_harness.c",
+    ],
+    hdrs = ["xnu_tally_harness.h"],
+    copts = [
+        "-std=c11",
+        "-Wconversion",
+        "-Wsign-conversion",
+    ],
+    includes = ["."],
+)
+
+host_test(
+    name = "xnu_tally_test",
+    srcs = ["xnu_tally_test.cpp"],
+    data = [
+        "//kernel/switch:diag/crash.c",
+        "//kernel/switch:diag/exit.c",
+        "//kernel/switch:diag/status.c",
+        "//kernel/switch:diag/tally.c",
+        "//kernel/switch:objects.bzl",
+    ],
+    deps = [":tally"],
 )
 
 # --- kernel/switch/sched/stats.h ------------------------------------------------------------------------------------------

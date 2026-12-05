@@ -243,3 +243,34 @@ What the source says about the seven open points. None of it was measured on the
 
 The next run has the new strip lines (`ERISTA_IOS17_DIRECT_BOOT.md`, "Userspace status strip"): the display counters, the other processes, every exit and the last boot's durable mark. No display register is read or written and nothing is disabled.
 
+## iOS 17 direct boot, fourth real run
+
+Owner, 2026-12-06 04:44 JST, `fb77557df` (boot=1, record-4). Mac checks 30 of 30 PASS, card hashes 5 of 5, FAT32 fsck exit 0. Two readings, 196 s and 5226 s (87 min 6 s).
+
+| | 196 s | 5226 s |
+| --- | --- | --- |
+| SOC, MAX, PWM, READ | 35.0 C, 35.0 C, 51, 1 s ago | 36.2 C, 36.2 C, 51, 0 s ago |
+| CRASH, EXIT | 250, 706 | 577, 3537 |
+| launchd | PID 1 | PID 1 |
+| datamigrator | PID 318 | none |
+| SpringBoard, backboardd | none | none (locationd and lsd also none) |
+| display | `LOADER FB`, `SWZ 0` | `LOADER FB`, `SWZ 0`, boot not complete |
+
+Reported by the owner: CRASH stayed at 577 (when it reached 577 is not in the report), the GUI never came, the strip and the temperature reading went on.
+
+| | |
+| --- | --- |
+| Established | the kernel, the maintenance tick and the fan service ran for 87 minutes; the display driver never showed a frame, so the strip stayed on the loader framebuffer the whole time; SpringBoard and backboardd were not running at either reading |
+| Established, from the source | `CRASH` has no cap and no rate limit: a 32-bit counter, one increment per crash-class exit (`status.c`, `crash.c`). A flat `CRASH` means no further crash-class exit, not a full counter |
+| Established, from the source | a crash-class exit is a signal that dumps core, a code-signing kill, or an exit reason that asks for a report. `exit(n)`, SIGKILL and SIGTERM are in `EXIT` and not in `CRASH` |
+| Arithmetic on the two readings | 327 crashes and 2831 exits between the readings, 0.065 and 0.56 a second on average, against 1.3 and 3.6 a second before 196 s. The averages hide when each count moved |
+| Inferred, not measured | something is still started and exits about every 2 s without crashing, and crashes are rarer than before. launchd's documented default is no more than one start of a job every 10 s (`ThrottleInterval` in launchd.plist(5)); that is not read from the binary and not seen on the device |
+| Not established | which processes crash, with what fault, whether one fault explains most of the 577, whether ReportCrash or another helper accounts for the clean exits, whether launchd stopped restarting a job, and why datamigrator was gone at 5226 s |
+| Not established | that the crash and exit churn is the reason the GUI does not start, and that SpringBoard and backboardd were ever started |
+
+What the open points need, in the order they can be had:
+
+1. The card's own logs, no new build: `tools/package/read_run_logs.sh` (see `ERISTA_IOS17_DIRECT_BOOT.md`). Crash reports (`.ips`) would give the fault and the frames of crashes ReportCrash saw; `db/diagnostics` would give the kernel's and launchd's log lines if logd ran. Whether either exists is not known.
+2. The new strip pages (this commit): names, first crash, shared fault, last crash, backboardd and SpringBoard exits. The line 5 and line 6 of page 1 of the 196 s and 5226 s readings (`OTHER`, `EXIT ... LAST`) were not in the report and would already name the last exit.
+3. Nothing is disabled and no exception is handled differently in either.
+
