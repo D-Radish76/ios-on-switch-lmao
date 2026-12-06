@@ -274,3 +274,25 @@ What the open points need, in the order they can be had:
 2. The new strip pages (this commit): names, first crash, shared fault, last crash, backboardd and SpringBoard exits. The line 5 and line 6 of page 1 of the 196 s and 5226 s readings (`OTHER`, `EXIT ... LAST`) were not in the report and would already name the last exit.
 3. Nothing is disabled and no exception is handled differently in either.
 
+
+## The card's unified log
+
+Owner, 2026-12-07 03:02 JST. `read_run_logs.sh` at `e30c102f7` ran on the Mac: 5574 files, 0 crash reports, 5 `tracev3` files (4 empty, `0000000000000004.tracev3` 477128 bytes), 21 empty files. macOS `log show` refused the hand built archive; Mandiant's macos-UnifiedLogs decoded it to 12158 records, one boot UUID `5B5F2A87-EE05-491E-BB8E-2C9841254747`, kernel UUID `D6F7251D-BC46-3207-AFC4-AC4330BCF701`. The timestamps are in 1970 and do not match uptime, so they are not boot times.
+
+| | |
+| --- | --- |
+| Observed | the strip text in the log: at 32 s `SPRINGBOARD PID27 BACKBOARDD PID58 LOCATIOND PID63 CRASH 0 EXIT 99`, at 63 s `DATAMIGRATOR PID137 LSD PID100 CRASH 0 EXIT 149 DISP LOADER FB` |
+| Observed | `SwitchDisplay: first frame accepted`, `first frame on screen (3686400 bytes)`, `first direct frame flipped with no present job`, 3 presents, all direct, window A latched at `0x10000000` |
+| Observed | `SwitchStall`: SpringBoard[27] main thread `0x114` blocked 2.1 s since 67.0 s, in a ulock, owned by thread `0x38c` (mach_msg receive), which waits on lsd[100] thread `0x42e` in a ulock with no owner |
+| Observed | backboardd: `Software renderer! Simulating crash!`, `Display 1 current mode (16383 x 16383)`, `error 0xFFFFFFFFE00002C7 fetching current digital mode`, then `FB Count = 1`, `LCD 720x1280`, `display MiG server ready`, `automatic bootstrapping is complete`; SpringBoard: `Bootstrap success!`, `576x1024@1.25x 60Hz` |
+| Observed | `SwitchBootstrap: activation failed: 89`; `SwitchDisplay: memory plan for window A alone refused (-19)`; logd asserts repeatedly at `logd + 105948` (`0x19DDC`) with `0x2`, four different kernel UUIDs harvested |
+| Established, from the source | 89 is `ECANCELED`. `switch_migration_boot` returns it only when no migration is scheduled (`kern.switch_migration_home_ready` is 1) and the receipt is missing, or when an earlier receipt is failed or working and cannot resume. A direct boot has no payload, so this is the designed refusal, not a fault in the display or in the crashes |
+| Established, from the source | `-19` is `-ENODEV` from `switch_emc_display_memory_reserve`: no `SwitchEMC` instance existed at window A's first latch. The line itself says the boot chain's latency allowance and PTSA then stay as left |
+| Established, from the source | `0xE00002C7` is `kIOReturnUnsupported` |
+| Established | the Data volume is readable from the Mac, so Data Protection does not hide these files; no `.ips` is in the folders the script reads |
+| Inferred, not measured | the log is of one boot with CRASH 0 at 63 s, which fits the third run (`bfe47a868`, strip gone by 60 s, CRASH 0 at 28 s) and not the fourth (CRASH 250 at 196 s). PIDs 27 and 58 also appear in the emulator runs, so they do not tell the runs apart |
+| Inferred, not measured | the strip left the screen when the first client frame went direct, as `ERISTA_DEVICE_RUNS.md` had read from the driver source |
+| Inferred, not measured | SpringBoard's 2.1 s wait ends in lsd's ulock with no owner, the same fingerprint as the emulator's wait for the Launch Services database to finish seeding (`NOTES.md`, M6 `0x338`) |
+| Not established | which run the log belongs to, whether `Display 1` is the panel or a second display, what logd's `0x2` is, whether the wait ended by itself, and anything about the 577 crashes (no crash report, no tally pages in this boot) |
+
+The Launch Services wait cannot be read as a hang from 2.1 s. The emulator's seeding took more than 60 s of CPU in lsd, so a short wait at 67 s is what seeding in progress looks like and says nothing about the end.
