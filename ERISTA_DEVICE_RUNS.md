@@ -298,3 +298,32 @@ Owner, 2026-12-07 03:02 JST. `read_run_logs.sh` at `e30c102f7` ran on the Mac: 5
 | Not established | whether `Display 1` is the panel or a second display, what logd's `0x2` is, whether the wait ended by itself, and anything about the 577 crashes (no crash report, no tally pages in this boot) |
 
 The Launch Services wait cannot be read as a hang from 2.1 s. The emulator's seeding took more than 60 s of CPU in lsd, so a short wait at 67 s is what seeding in progress looks like and says nothing about the end.
+
+## iOS 17 direct boot, fifth real run
+
+Owner, 2026-12-07 10:02 JST. The kernel and driver sources are those of `09f7bce25` (nothing under `kernel`, `drivers`, `kits` or `boot` changed since; the commit was not reported). Mac: `ios17_mac_all.sh` ALL PASSED, 32 of 32 tests (7 run, 25 cached), boot=1 build, `record-5`, `update-check` replaced only `bl33.bin`, 5 of 5 hashes, FAT32 fsck exit 0. `bl33.bin` SHA-256 `168c97a494e3f8de066bc74e54e3fd7ab35ee1d8959e249822f69677da7e80af`.
+
+| | |
+| --- | --- |
+| Observed, page 1, `UP 57S` | `SOC 31.2C MAX 31.3C PWM 51 BOOT NOT COMPLETE CRASH 0 EXIT 131`; launchd PID 1, backboardd PID 58, SpringBoard PID 26, datamigrator PID 108, locationd PID 63, lsd PID 100; `DISP LOADER FB SWZ 0` |
+| Observed, pages 2 and 3 | `CRASH 0 EXIT 116 FIRST NONE TOP NONE LAST NONE`; backboardd and SpringBoard each `EXITS 0 CRASHES 0`, `NEWEST NONE`, `BEFORE NONE` |
+| Observed | the three pages rotated every 18 s as designed; then the strip left the screen and a normal Apple logo stayed; nothing changed, and the owner powered off by hand at a time that was not recorded |
+| Established | at 57 s the ledger held no crash and no backboardd or SpringBoard exit, and all five followed processes were running. Page 2's `EXIT 116` against page 1's `EXIT 131` means the two pages were read at different looks (the counter only rises), page 2 earlier |
+| Not established | the crash count, the processes, the temperature and Boot Complete after the strip left; the page 2 name lines were not reported |
+| Observed, card | 5577 files, 0 crash reports, 6 `tracev3` (`0004` 477128 bytes and the other five 0 bytes), 22 empty files, a fifth kernel UUID `9F5599F1-A5DE-3EC6-89C2-BC6D3DE1D4F0`, the `logd + 0x19DDC` assertion with `0x2` twice, MobileContainerManager `first boot cleanup complete` |
+| Not established | whether `0004` changed (only its size was compared) and whether `9F5599F1` is this kernel's LC_UUID |
+
+The `tracev3` files. Both counts rose by one with this run (5 to 6 files, 4 to 5 kernel UUIDs), which fits one new Persist file per boot, created empty. Nothing was added to `0004`. What empties the others is not known: logd may not have flushed its buffer before the power went (the one flush that exists came from a boot that ran far longer than this one's minute or two, if `0004` is run 4's), or the file size never reached a committed APFS transaction, or logd's own write failed. The card's block driver is write through (`NativeSwitchBlock.cpp`: no write cache, every completed write is on flash), so the card's cache is not the cause. The `logd + 0x19DDC` assertion has the form of an `os_assumes` soft assertion, which logs a failed call's return value and goes on; that is from memory, not read here. If so `0x2` is a return code, probably `ENOENT`, and logd carried on. Reading the code at that offset in the IPSW's `/usr/libexec/logd` would name the call.
+
+## Seeing the strip after direct scan: options
+
+Source reading, nothing run. The strip is written by `swizzle()` into the driver's own scanout surface, so it exists only while frames take the CPU copy path. In direct scan (`directOn`, set when the SMMU probe passed and `gpuCopy` and its completion source exist) window A scans the client's surface in place through a slot in the display's SMMU domain, and the GPU copy path writes a surface the GPU fills; neither carries the band.
+
+| Option | Source says | Risk |
+| --- | --- | --- |
+| Band in the client's surface | the surface belongs to the client and is scanned in place | refused: writes into a client buffer |
+| A kernel-owned window (B or C) over window A | an overlay needs `memoryAdmissionReady()`, which needs `SwitchEMC`; this boot has none (`-19`: `gEMC` null, `switch_emc_display_memory_ready` 0), so overlays are not admitted, and window A's latency allowance and PTSA stay as the boot chain left them. No recorded Erista run used windows B or C | first MMIO on those windows and a first memory plan on silicon, behind an owner approval; underflow and SMMU faults are the failure modes |
+| CPU copy path only for diagnosis (no direct scan, no GPU copy) | `startDirect()` is the one place direct is switched on; `swizzle()` carries the band. 3686400 bytes a frame is about 221 MB/s of CPU copy at 60 frames a second on one core | `SWZ` has never counted a frame on the Erista, and the run-3 logo had vertical stripes of unknown cause; the path under test changes, so the crashes may too |
+| A panic that shows the ledger | the display's panic hook (`restorePitchOnPanic`) gives window A back to the loader framebuffer, `SwitchPanicSave.c` draws the panic text there (no allocation, no lock), keeps the stackshot of every task with user frames and wait info in pstore, and with `reboot_s` 0 leaves the screen up for a photo | ends the run; the panic screen and the hekate return are not recorded as exercised on the Erista (no run in this file reports a panic; a WDT reset once landed dark in C2) |
+| A file written by the kernel on Data | `SwitchNVRAM` writes `nvram.bin` from a thread call and fsyncs; `kern_exec.c` writes `panic-<UTC>.log`; `kernel/switch/vfs` opens files by `vnode_open` | a first kernel write of a debug file on the live Data volume, an owner decision; survives a hand power off only after an fsync that the APFS commits |
+| UART | the project works without one (`NOTES.md`, "Debugging without UART"; `ERISTA_FIRST_XNU_BOOT.md`) | needs an adapter the owner has not reported |
