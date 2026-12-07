@@ -10050,6 +10050,10 @@ load_init_program(proc_t p)
 	int nvram_error = native_switch_mkdir(p, (user_addr_t)scratch_addr, "/private/var/Switch", 0, 0755);
 	if (nvram_error) printf("SwitchRawBoot: /private/var/Switch not made: %d (NVRAM not saved)\n", nvram_error);
 	(void)switch_nvram_data_mounted();
+#if DEVELOPMENT || DEBUG
+	extern void switch_save_data_mounted(void);
+	switch_save_data_mounted();
+#endif
 	/* Owner overlay unions over sealed directories (SwitchRawMount.h), now that Data is mounted. */
 	native_switch_raw_overlay(p, (user_addr_t)scratch_addr);
 	switch_bootstrap_capture();

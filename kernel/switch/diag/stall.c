@@ -241,6 +241,7 @@ static void stall_report_one(const char *name, struct stall_snapshot *ss, struct
     const int pid = task_pid(ss->task);
     switch_stall_release(ss);
     os_log(OS_LOG_DEFAULT, "SwitchStall: %s", l.text);
+    switch_save_stall_note(l.text);
     if (more) {
         os_log(OS_LOG_DEFAULT, "SwitchStall: %s[%d] thread 0x%llx more user frames:%s", name, pid, ss->tid, rest.text);
     }
@@ -359,6 +360,7 @@ void switch_stall_report(__unused thread_call_param_t p0, __unused thread_call_p
                 stall_used_slot = -1;
             }
             os_log(OS_LOG_DEFAULT, "SwitchStall: %s", l.text);
+            switch_save_stall_note(l.text);
         }
         thread_deallocate(t);
     }

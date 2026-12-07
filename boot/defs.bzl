@@ -263,7 +263,9 @@ def _boot_package_impl(ctx):
         fail("%s: stop_after_vm needs require_early_trace (the stop is the trace build's)" % ctx.label)
     if ctx.attr.stop_after_vm and (ctx.attr.vm_reset_seconds < 1 or ctx.attr.vm_reset_seconds > 60):
         fail("%s: vm_reset_seconds is 1 to 60" % ctx.label)
-    flags = (["--smp"] if smp else []) + (["--release"] if release else []) + (["--stop-after-vm=%d" % ctx.attr.vm_reset_seconds] if ctx.attr.stop_after_vm else []) + (["--no-sd-uhs"] if ctx.attr.no_sd_uhs else [])
+    if ctx.attr.status_file and not ctx.attr.full_run:
+        fail("%s: status_file is for the iOS 17 boot (full_run) only" % ctx.label)
+    flags = (["--smp"] if smp else []) + (["--release"] if release else []) + (["--stop-after-vm=%d" % ctx.attr.vm_reset_seconds] if ctx.attr.stop_after_vm else []) + (["--no-sd-uhs"] if ctx.attr.no_sd_uhs else []) + (["--status-file"] if ctx.attr.status_file else [])
     _run(ctx, ctx.executable._boot_args, [boot_args.path] + flags, [], [boot_args], "BootArgs", "Writing the boot-args")
 
     # Manifest source -> file: the Mach-Os the trust module may name, then every other overlay file.
@@ -651,6 +653,7 @@ boot_package = rule(
         ),
         "private_seed": attr.bool(doc = "the ADT carries a per-install seed: no action of this target may be cached, locally or remotely"),
         "full_run": attr.bool(doc = "enable_boot_rows without the stop after VM done: the iOS 17 boot, for the one target in _FULL_RUN_TARGETS"),
+        "status_file": attr.bool(doc = "bake switch-status-file=1 into the boot-args: the debug kernel keeps the status strip's pages in /private/var/Switch/status-*.bin (Erista only; a run that writes to Data, so only with the owner's approval)"),
         "no_sd_uhs": attr.bool(doc = "bake switch-no-sd-uhs=1 into the boot-args: the SD driver takes no UHS step, so no MAX77620 LDO2 write"),
         "stop_after_vm": attr.bool(doc = "bake switch_stop_after_vm=<vm_reset_seconds> into the boot-args: the trace kernel resets the console that long after arm_vm_init returned"),
         "vm_reset_seconds": attr.int(default = 15, doc = "the wait of stop_after_vm, 1 to 60 seconds; a setting, not a safe duration"),

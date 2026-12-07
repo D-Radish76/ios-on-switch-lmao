@@ -39,6 +39,7 @@ if [ -z "$args" ]; then fail "no boot-args.txt beside the loader"; else
   cat "$args"
   grep -q 'switch-no-sd-uhs=1' "$args" || fail "boot-args lack switch-no-sd-uhs=1"
   grep -q 'switch_stop_after_vm' "$args" && fail "boot-args carry the VM-done stop"
+  grep -q 'switch-status-file' "$args" && fail "boot-args carry the status file word without its flag"
 fi
 shasum -a 256 "$loader" "$package"/switchroot/*/* "$package"/bootloader/*/*
 tools/package/card_ios17.sh record "$package" || fail "card record (an earlier record is kept: remove ~/ios17-record.txt only after looking at it)"

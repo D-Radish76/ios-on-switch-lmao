@@ -18,6 +18,7 @@
 
 #include "SwitchBootMark.h"
 #include "SwitchPowerTrail.h"
+#include "save.h"
 #include "tally.h"
 #include "proc.h"
 #include "stall.h"
@@ -84,6 +85,7 @@ void switch_status_exec(void)
     if (call != NULL && !os_atomic_cmpxchg(&status_call, NULL, call, release)) {
         thread_call_free(call);
     }
+    switch_save_exec();
     if (PE_parse_boot_argn("switch-no-diag-overlay", &off, sizeof(off)) && off != 0) {
         status_overlay_off = true;
         switch_boot_panel_enable(0);
@@ -117,12 +119,14 @@ void switch_status_crash(const char *name)
 {
     os_atomic_inc(&status_crashes, relaxed);
     strlcpy(status_crashed, name, sizeof(status_crashed));
+    switch_save_note_crash();
 }
 
 void switch_status_exit(const char *name, int pid, int signal, int code)
 {
     os_atomic_inc(&status_exits, relaxed);
     switch_tally_note_exit(name, pid, signal, code);
+    switch_save_note_exit(name);
     strlcpy(status_exited, name, sizeof(status_exited));
     status_exit_pid = pid;
     status_exit_signal = signal;
@@ -330,6 +334,8 @@ void switch_status_look(__unused thread_call_param_t p0, __unused thread_call_pa
             switch_power_trail_mark(SWITCH_MARK_USER | stage);
         }
     }
+    switch_save_look(pages, &tally_view, now_ns / 1000000ull, boot_ns / 1000000ull, looks,
+                     looks % SWITCH_SAVE_LOOKS == 0);
     if (looks++ % STATUS_LOG_EVERY == 0) {
         for (unsigned int page = 0; page < SWITCH_STATUS_PAGES; page++) {
             for (unsigned int i = 0; i < SWITCH_STATUS_LINES; i++) {

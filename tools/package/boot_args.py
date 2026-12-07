@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The kernel's built-in boot-args, baked into the kernel window's boot_args (//boot:package).
 
-    boot_args.py OUT [--smp] [--release] [--stop-after-vm[=SECONDS]] [--no-sd-uhs]
+    boot_args.py OUT [--smp] [--release] [--stop-after-vm[=SECONDS]] [--no-sd-uhs] [--status-file]
 
 Every feature is on in code, and what XNU used to be told on the command line comes from its own defaults and the
 ADT (adt_edit.py). The loader appends switchroot/ios/bootargs.txt at boot, whose words can only turn something off.
@@ -22,18 +22,27 @@ STOP_AFTER_VM = 'switch_stop_after_vm'
 # NativeSwitchBlock's raiseBusSpeed returns before CMD0, PLLC4 or any MAX77620 access when this is nonzero. The Erista already skips
 # that path on its HIDREV; the word is a second guard for the first direct boot, so no LDO2 write can happen whatever the ID says.
 NO_SD_UHS = 'switch-no-sd-uhs=1'
+# SwitchSave (kernel/switch/diag/save.c) keeps the strip's pages in /private/var/Switch/status-*.bin. It runs only when this word is
+# 1, in a debug kernel, on an Erista; no profile has it unless the owner builds with --//boot:erista_ios17_status_file=true.
+STATUS_FILE = 'switch-status-file=1'
 DEFAULT_RESET_SECONDS = 15
 MAX_RESET_SECONDS = 60
 
 
-def command_line(smp: bool, release: bool = False, stop_after_vm: bool | int = False, no_sd_uhs: bool = False) -> str:
+def command_line(
+    smp: bool, release: bool = False, stop_after_vm: bool | int = False, no_sd_uhs: bool = False, status_file: bool = False
+) -> str:
     """Return the built-in line for this profile; four cores or one is the ADT's (adt_edit.py --smp), not the line's."""
     del smp
     if stop_after_vm and release:
         raise ValueError('the stop after VM initialisation exists only in debug kernels')
+    if status_file and release:
+        raise ValueError('the status file exists only in debug kernels')
     line = RELEASE_LINE if release else DEBUG_LINE
     if no_sd_uhs:
         line = f'{line} {NO_SD_UHS}'
+    if status_file:
+        line = f'{line} {STATUS_FILE}'
     if stop_after_vm is False:
         return line
     seconds = DEFAULT_RESET_SECONDS if stop_after_vm is True else stop_after_vm
@@ -42,9 +51,9 @@ def command_line(smp: bool, release: bool = False, stop_after_vm: bool | int = F
     return f'{line} {STOP_AFTER_VM}={seconds}'
 
 
-def parse_flags(flags: list[str]) -> tuple[bool, bool, bool | int, bool]:
+def parse_flags(flags: list[str]) -> tuple[bool, bool, bool | int, bool, bool]:
     names = [f.split('=')[0] for f in flags]
-    if not set(names) <= {'--smp', '--release', '--stop-after-vm', '--no-sd-uhs'} or len(set(names)) != len(names):
+    if not set(names) <= {'--smp', '--release', '--stop-after-vm', '--no-sd-uhs', '--status-file'} or len(set(names)) != len(names):
         raise SystemExit(__doc__)
     if any('=' in f for f in flags if not f.startswith('--stop-after-vm')):
         raise SystemExit(__doc__)
@@ -55,7 +64,7 @@ def parse_flags(flags: list[str]) -> tuple[bool, bool, bool | int, bool]:
             if '=' in flag and not (value.isascii() and value.isdigit() and len(value) <= 2):
                 raise SystemExit(__doc__)
             stop = int(value) if value else True
-    return '--smp' in flags, '--release' in flags, stop, '--no-sd-uhs' in flags
+    return '--smp' in flags, '--release' in flags, stop, '--no-sd-uhs' in flags, '--status-file' in flags
 
 
 if __name__ == '__main__':

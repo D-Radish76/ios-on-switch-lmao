@@ -91,6 +91,8 @@ Why the earlier text vanished: the first frame the display driver shows switches
 
 Not changed on purpose: no service is disabled, no wait is skipped, no reply is faked.
 
+After direct scan the strip is no longer on screen. `ERISTA_STATUS_FILE.md` describes the file a debug kernel can keep the same pages in instead (off unless built with its own flag).
+
 ## Retrieving what a run logged
 
 Nothing new writes to the SD card or to any block device. The existing channels, in the order to try them:

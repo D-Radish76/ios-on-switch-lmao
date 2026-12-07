@@ -244,6 +244,18 @@ config_setting(
     flag_values = {":erista_ios17_boot_run": "True"},
 )
 
+# The iOS 17 boot's status file (ERISTA_STATUS_FILE.md): off unless this flag is on, so a build without it carries no word
+# and the kernel writes nothing to Data. Needs the boot flag above too.
+bool_flag(
+    name = "erista_ios17_status_file",
+    build_setting_default = False,
+)
+
+config_setting(
+    name = "erista_ios17_status_file_on",
+    flag_values = {":erista_ios17_status_file": "True"},
+)
+
 boot_entry(
     name = "erista_ios17_boot",
     adt = ":erista_adt",
@@ -257,6 +269,10 @@ boot_entry(
     no_sd_uhs = True,
     require_early_trace = True,
     smp = ":single_core",
+    status_file = select({
+        ":erista_ios17_status_file_on": True,
+        "//conditions:default": False,
+    }),
     tags = ["manual"],
 )
 

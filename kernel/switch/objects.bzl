@@ -39,6 +39,7 @@ SWITCH_OBJECTS = {
         ("bsd/kern/kern_exec.c", "security/entitlements_factory.c", []),
         ("bsd/kern/kern_exec.c", "boot/icon_cache.c", []),
         ("bsd/kern/kern_exit.c", "diag/exit.c", []),
+        ("bsd/kern/kern_exit.c", "diag/save.c", []),
         ("bsd/kern/kern_event.c", "diag/workloop.c", []),
         ("bsd/net/necp.c", "diag/necp.c", [], ["12377.121.6"]),
         ("bsd/net/necp.c", "diag/necp_table.c", [], ["12377.121.6"]),

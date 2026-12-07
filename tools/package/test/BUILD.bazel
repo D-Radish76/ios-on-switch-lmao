@@ -1142,6 +1142,13 @@ py_test(
     data = ["//tools/package:read_run_logs.sh"],
 )
 
+# The status files a debug kernel keeps on Data: the records, the slots that do not check out, the boots apart.
+py_test(
+    name = "read_status_file_test",
+    srcs = ["read_status_file_test.py"],
+    data = ["//tools/package:read_status_file.py"],
+)
+
 # The VM done stop sits before serial, the platform expert, the timebase and the STARTUP chain (iOS 17's arm_init.c; iOS 27's has none).
 py_test(
     name = "vm_done_order_test",

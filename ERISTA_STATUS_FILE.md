@@ -1,59 +1,63 @@
 # The status file
 
-Design only (2026-12-07 11:13 JST request, owner). Nothing here is built, and no write to a Data volume has been approved. The strip's ledger (`ERISTA_IOS17_DIRECT_BOOT.md`, "Userspace status strip") leaves the screen when direct scan starts, and logd's Persist files stay empty after a hand power off (`ERISTA_DEVICE_RUNS.md`, fifth run). This keeps the same text in a file on the Data volume, where `tools/package/read_run_logs.sh` already collects `Switch/`.
+Why: after direct scan starts, the strip is no longer on screen (`ERISTA_IOS17_DIRECT_BOOT.md`, "Userspace status strip"), and the card's unified log stays almost empty. The debug kernel can keep the strip's pages on the Data volume instead, for a Mac to read after a hand power off.
 
-## What it is
+Host tests only. No kernel build, no Bazel, no emulator run, and no boot has written one of these files yet. A boot that writes to the real Data volume needs the owner's separate approval.
 
-A debug kernel (`DEVELOPMENT || DEBUG`, compiled out of release) with the boot-arg `switch-status-file=1`. Without the word it does nothing, and the word is baked only into `//boot:erista_ios17_boot` (the way `no_sd_uhs` is, `boot/defs.bzl`, `tools/package/boot_args.py`), so no other package carries it. It writes `/private/var/Switch/status-0.txt` and `status-1.txt`, a few KiB each, about every 30 s and after the events below. It reads nothing but what the strip already holds.
+## When it runs
 
-## Pieces
+All three must hold, or `SwitchSave` does nothing and opens no file:
 
-| New | Where | What |
-| --- | --- | --- |
-| `save.h` | `kernel/switch/diag` | pure functions the host tests run: the record text, the slot header and CRC, which file a boot takes, the write budget and the failure backoff |
-| `save.c` | `kernel/switch/diag`, built into `bsd/kern/kern_exit.c` in `objects.bzl` like `exit.c` | the publish buffer, the writer, `switch_save_data_mounted()` |
-| one line | `kern_exec.c` of both XNU trees, after `switch_nvram_data_mounted()` | `switch_save_data_mounted()`, which sets one flag |
-| a few lines | `status.c`, `stall.c` | the look publishes its pages; `stall.c` copies the text it already logs |
+1. A debug kernel. `save.c` is inside `#if DEVELOPMENT || DEBUG`, so a release kernel does not contain it.
+2. The boot-arg `switch-status-file=1`. Only `//boot:erista_ios17_boot` can carry it, and only when built with `--//boot:erista_ios17_status_file=true`. Without that flag the word is not in the line, and `ios17_boot_build.sh` and `ios17_mac_all.sh` fail if it is.
+3. The device tree's board row is `erista` (`switch_board_by_compatible`, the check `switch_idle_board()` uses). An OLED or an unknown board logs one line and stays off.
 
-The display driver, direct scan, EMC, PTSA, the GPU settings, `STATUS_MARKS` and the RTC are not touched.
+The hooks are in `status.c` and `stall.c`, which exist only in debug kernels. Nothing in display, EMC, PTSA, the GPU or the RTC changes, and `STATUS_MARKS` stays 0.
 
-## Flow
+## Panics
 
-1. The hooks (`switch_status_exit`, `switch_status_crash`) only set a bit in an atomic word: the first crash, an exit of backboardd or SpringBoard. They take no lock and do no I/O. The existing tally lock they already take is unchanged.
-2. The look (every 2 s, already a thread call) composes the strip pages as now. When it has finished and holds no other lock, it takes the publish lock, copies the pages, the process lines, the full name list, the fault table and the last stall lines (at most 8 KiB), and drops the lock. Every 15th look, a bit in the atomic word, or the first System Boot Complete asks for a write.
-3. A write is asked by `thread_call_enter` of a second thread call, allocated once with `THREAD_CALL_PRIORITY_LOW` (the priority `SwitchNVRAM` uses for its writer) and `THREAD_CALL_OPTIONS_ONCE`, so two writers never overlap. It never runs before `switch_save_data_mounted()`.
-4. The writer copies the publish buffer into its own static buffer under the publish lock, drops the lock, then does all file I/O with no lock held: `vnode_open` with `O_NOFOLLOW`, one `vn_rdwr(UIO_WRITE)`, `VNOP_FSYNC(MNT_WAIT)`, `vnode_close`, as `SwitchNVRAM::writeSlot` does.
+`kern_exec.c` already panics when the offline Data mount fails (`offline scratch Data mount failed`). That is old code and stays as it is. The new call, `switch_save_data_mounted()`, comes after it and only sets a flag.
 
-Lock order: the publish lock is a leaf. It is taken after `tasks_threads_lock`, the status lock and the tally lock have been released, and nothing is acquired under it. No lock is held across I/O. The exit, crash and exception paths and the look never wait for the writer.
+`save.c` has no `panic(` or `assert(`. A failed open, write, fsync or close is counted and tried again later, and five in a row end the writes for that boot. A host test reads the source for both.
 
-## The file
+## Layout
 
-Plain text, two slots of 8 KiB at offsets 0 and 8192 (16 KiB per file, 32 KiB in all), slot `n mod 2` for write `n`, so a torn write leaves the other slot whole. A slot is a header line `SWITCHSTATUS 1 SEQ n LEN l CRC xxxxxxxx` (zlib CRC32 of the body, as `SwitchPanicSave.c`), then:
+Two files, `/private/var/Switch/status-0.bin` and `status-1.bin`, of 128 slots of 8 KiB (1 MiB each). `read_run_logs.sh` already copies `Switch/`.
 
-- `BOOT` uuid (`bootsessionuuid_string`, `NONE` if empty), `KERNEL` uuid (`kernel_uuid_string`, the LC_UUID), `BOOTNO` n, `UP` ms, `BOOTCOMPLETE` ms or 0, `WRITES`, `EVENT WRITES`, `FAILS`, `REASON` (`PERIODIC`, `FIRSTCRASH`, `EXIT`, `BOOTCOMPLETE`, joined)
-- pages 1, 2 and 3 as the strip shows them (launchd, backboardd, SpringBoard, datamigrator, migrationpluginwrapper, locationd and lsd with PID, threads, running, blocked and CPU; `CRASH`, `EXIT`, `FIRST`, `TOP`, `LAST` with `PC`, `LR`, `FAR`, `ESR`, `SLIDE`; backboardd's and SpringBoard's last exits)
-- every process name with exits, crashes and its last end (the screen keeps three lines of them; the file keeps the 16), and the eight fault signatures with count, number of names and fault
-- the last 8 `SwitchStall` lines, as the stall code formats them (the chain of waiting threads, the main thread's `pc` and `lr`, the user frames)
+Each slot is one record: a 256 byte header and a text body. The header holds the magic, a record number, the slot, the reason, the boot number, the Boot UUID, the Kernel UUID, uptime in ms (no RTC), the System Boot Complete time, a CRC-32 of the whole slot, and the writer's counters (below). The body is the three strip pages as shown, every process name with its exits and crashes, every fault signature with PC, LR, FAR, ESR and slide, the crash and exit totals the tables could not hold, and the last five `SwitchStall` lines.
 
-Time is uptime only. The RTC is not read or written.
+A record is whole in its slot. A write cut by power loss spoils that slot's CRC and no other, and the reader skips it.
 
-## Which file a boot takes
+Slots 0 to 3 are written once and never again: the first record, the first crash, the first exit of backboardd or SpringBoard, and System Boot Complete. Slots 4 to 127 are a ring, oldest first. A long boot keeps its early records.
 
-At its first write a boot reads the first 256 bytes of both files (a missing file counts as boot 0) and takes the one with the lower `BOOTNO`, opens it with `O_TRUNC`, and uses the other's number plus 1. The two newest boots are on the card, none is mixed with another, and each slot names its boot and kernel.
+A boot reads both files' first slot, takes the one with the lower boot number, truncates it and numbers the boot one above the other. The two newest boots survive.
 
-## Limits and failures
+## Writing
 
-- 1024 periodic and 64 event writes a boot, then no more. Event writes are at least 5 s apart; events inside that window are folded into the next write.
-- A failed write leaves its reasons set and tries again no sooner than 10 s later. Five failures in a row turn it off for the boot, with one `SwitchStatusFile:` log line. Nothing panics, nothing waits, and no error reaches a caller.
-- Static buffers only (about 18 KiB, debug kernels): no allocation in the I/O path, nothing on the stack.
-- The writer can block on a slow card or APFS; only its own thread call blocks. The strip and the stall reports go on.
+- The crash and exit hooks set a bit in one atomic word and return. They take no lock and do no I/O.
+- The strip's look (every 2 s) copies its pages under a leaf spin lock that nothing nests in, then calls the writer's thread call (`THREAD_CALL_PRIORITY_LOW`, `THREAD_CALL_OPTIONS_ONCE`, as `SwitchNVRAM` does). The look never waits for it.
+- Only the writer does file I/O, with no lock held: `vnode_open`, `vn_rdwr` with `IO_UNIT`, `VNOP_FSYNC`, `vnode_close`.
+- Nothing is written before `switch_save_data_mounted()` has run.
+- A periodic record every 30 s. A crash or exit record at least 5 s after the last one, at most 64 a boot. A burst folds into the next record. The total stops at 4096.
+- A failed request is retried no sooner than 10 s later.
 
-## Checks
+## Writer or kernel
 
-Host: the record text and its bounds, the CRC and the slot choice, the boot choice with missing, torn and equal numbers, the budget and backoff, and source scans (no `vnode_`, `vn_rdwr` or `VNOP_` outside the writer; the hooks and the look hold no I/O; both `kern_exec.c` hooks; `objects.bzl`; the boot-arg word only in the Erista package; no `STATUS_MARKS` or RTC change; release compiles none of it). Mac: the usual `ios17_mac_all.sh` on both kernels.
+Each record carries the writer's counters as they stood before it: requests, successes, failures, short writes, events written and dropped, failures in a row, last errno and the stage it came from (read, open, write, fsync, close), the fsync result, the last and longest I/O time, and the time to the next retry. The Mac tool prints them from the newest record.
 
-## Not established, and why it matters
+A writer that never returns from I/O cannot write that fact itself. Every 30 s the look logs a `SwitchStatusFile:` line to the unified log with the same counters and either `writer idle` or `writer in I/O for N ms`. Because the writer is its own thread call, the look, the stall reports and the rest of the boot go on.
 
-- A kernel-created debug file on the live Data volume of the Erista direct boot has not been written in any recorded run. `SwitchNVRAM` writes `nvram.bin` the same way; whether that driver runs in this boot and the file exists is read from the card's `Switch/` folder.
+So a file that stops growing while the log line still comes means the writer or the volume stopped. No file and no log line means the kernel stopped or the log did not flush.
+
+## Reading it
+
+    tools/package/read_status_file.py OUT_DIR/Switch
+    tools/package/read_status_file.py OUT_DIR/Switch --body first-crash
+
+It lists each file's records by uptime, names every slot that failed its check, flags more than one boot in a file and missing record numbers, and prints the writer counters. `--body` takes `first`, `first-crash`, `first-exit`, `boot-complete`, a record number or `all`.
+
+## Not established
+
+- Whether a kernel-created file lands on the live Data volume of this boot. `SwitchNVRAM` writes `nvram.bin` the same way. `ls -la OUT_DIR/Switch` on the card copy of an earlier run would show it.
 - How much of the last 30 s survives a hand power off depends on APFS committing the fsync.
-- The first write is a device operation and needs its own approval, as does the card update.
+- Whether the first run shows which processes crash and why. The file only keeps what the exit and crash hooks already see.

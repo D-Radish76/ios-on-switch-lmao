@@ -87,6 +87,15 @@ class FullRun(unittest.TestCase):
         self.assertEqual(1, BUILD.count('no_sd_uhs = True'))
         self.assertIn('"--no-sd-uhs"', IMPL)
 
+    def test_the_status_file_word_is_only_the_ios17_boots_and_only_behind_its_own_flag(self) -> None:
+        text = target('erista_ios17_boot')
+        self.assertIn('":erista_ios17_status_file_on": True', text)
+        self.assertIn('"//conditions:default": False', text[text.index('status_file'):])
+        self.assertEqual(1, BUILD.count('status_file = '))
+        self.assertIn('build_setting_default = False', BUILD[BUILD.index('name = "erista_ios17_status_file"'):][:120])
+        self.assertIn('"--status-file"', IMPL)
+        self.assertIn('ctx.attr.status_file and not ctx.attr.full_run', IMPL)
+
     def test_the_other_packages_do_not_name_full_run(self) -> None:
         for name in ('package', 'erista_package', 'erista_rows_work'):
             self.assertNotIn('full_run', target(name), name)
@@ -96,6 +105,12 @@ class Scripts(unittest.TestCase):
     BUILD_SCRIPT = Path('tools/package/ios17_boot_build.sh').read_text()
     MAC_SCRIPT = Path('tools/package/ios17_mac_all.sh').read_text()
     XNU_SCRIPT = Path('tools/package/xnu_mac_all.sh').read_text()
+
+    def test_neither_script_turns_the_status_file_flag_on_and_both_refuse_its_word(self) -> None:
+        for text in (self.BUILD_SCRIPT, self.MAC_SCRIPT, self.XNU_SCRIPT):
+            self.assertNotIn('erista_ios17_status_file=true', text)
+        for text in (self.BUILD_SCRIPT, self.MAC_SCRIPT):
+            self.assertIn("grep -q 'switch-status-file' \"$args\" && fail", text)
 
     def test_only_the_approved_build_script_builds_with_the_flag_on(self) -> None:
         self.assertIn('--approved ios-ios17-build', self.BUILD_SCRIPT)

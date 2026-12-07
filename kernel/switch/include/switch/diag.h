@@ -35,6 +35,15 @@ void switch_status_exec(void);
 void switch_status_tick(uint64_t now);
 void switch_status_crash(const char *name);
 void switch_status_exit(const char *name, int pid, int signal, int code);
+/*
+ * SwitchSave (diag/save.c, Erista and boot-arg switch-status-file=1): the hooks only set a bit or copy text; every file
+ * operation is in one thread call. kern_exec.c calls switch_save_data_mounted once /private/var/Switch exists.
+ */
+void switch_save_exec(void);
+void switch_save_data_mounted(void);
+void switch_save_note_crash(void);
+void switch_save_note_exit(const char *name);
+void switch_save_stall_note(const char *text);
 /* filt_wltouch, after a successful update: a sync wait that returns at once on another wait's knote (diag/workloop.c). */
 void switch_diag_wl_touched(uint32_t command, uint32_t sfflags, uint64_t workloop, uint64_t ident, const void *waiter);
 #else
