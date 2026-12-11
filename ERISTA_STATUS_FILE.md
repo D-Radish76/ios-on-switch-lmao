@@ -57,11 +57,11 @@ So a file that stops growing while the log line still comes means the writer or 
 
     tools/package/read_status_file.py OUT_DIR/Switch
     tools/package/read_status_file.py OUT_DIR/Switch --body first-crash
-    tools/package/log_activity.py DECODED_LOG.csv --stop 95.1
+    tools/package/log_activity.py DECODED_LOG.csv --boot-uuid BOOT_UUID --stop 95.1
 
 It lists each file's records by uptime, names every slot that failed its check, flags more than one boot in a file and missing record numbers, and prints the writer counters. `--body` takes `first`, `first-crash`, `first-exit`, `boot-complete`, a record number or `all`.
 
-`log_activity.py` reads the decoded card log (CSV or JSON lines): records per 10 s, what is left after the last status record, the `SwitchStatusFile:` lines and their gaps. The card's clock is not wall time, so it counts from the first record and anchors on the first `SwitchStall` line.
+`log_activity.py` reads the decoded card log (CSV or JSON lines): records per 10 s, what is left after the last status record, the `SwitchStatusFile:` lines and their gaps. The card's clock is not wall time, so it counts from the first record and anchors on the first `SwitchStall` line. The Boot UUID (printed by `read_status_file.py`) is required: the card keeps older boots' logs, and a log without a record of it is refused.
 
 ## Run 6 steps
 
@@ -92,6 +92,19 @@ After the run, from the Mac:
     tools/package/read_status_file.py ~/run6-logs/Switch --body all > ~/run6-status-bodies.txt
 
 What the result says: no `status-*.bin` at all means the gate, the Data mount or the first write did not happen (look at `SwitchStatusFile:` lines in the unified log and at the counters); records with `failed` above 0 give the errno and stage; a newest record far below the stop time with the log line still counting means the writer or the volume stopped, not the kernel.
+
+## Run 7 (proposed, not built)
+
+Run 6 left two questions the file cannot answer: why the writer's request time grew 89, 554, 4189 ms and then no record came (power off about 5 minutes in), and whether the boot is slow or stuck. The unified log gave nothing for run 6, so every `os_log` line (`SwitchProc`, `SwitchSD`, `SwitchStatusFile`) is out of reach and the record has to carry what is needed. Debug kernels and the status file only; no UHS, no second core, no Launch Services patch.
+
+| Change | Answers |
+| --- | --- |
+| Writer at `THREAD_QOS_USER_INITIATED` (`thread_call_allocate_with_qos`, priority 37) instead of `THREAD_CALL_PRIORITY_LOW` (4) | Priority 4 is Clutch's BG bucket, whose worst case wait to run is 250 ms per wake up (`sched_clutch_root_bucket_wcel_us`, both trees). An fsync wakes many times. IN is 37.5 ms. The writer runs a few ms per 30 s, so it takes no CPU a program would miss. `THREAD_CALL_PRIORITY_KERNEL` (81) is not needed |
+| Per request, in the 48 reserved header bytes (u32 ms): wait before the writer ran, open, writes, fsync, close, the thread's CPU time, its time on the run queue (`runnable_timer` minus CPU, in both trees) | Whether the time is the volume (fsync large, run queue small) or the scheduler (run queue large) |
+| `frameEndNeeded()` as one more flag on the `DISP` line | With `FE` flat: nothing was pending (compositor idle) or a frame was pending and the interrupt never came |
+| The `SwitchProc` lines (CPU and CPU in the last interval of lsd, datamigrator, locationd) and one `SwitchSD` summary (requests, MiB, busy time against wall time, longest latency) in the record body | Whether lsd is CPU bound (about 30 s of CPU per 30 s) or waiting on the card (little CPU, card busy near 100 percent). Two records 30 s apart settle it |
+
+Cost: one pass of host tests for the header, the reader and the body budget (the body keeps 7936 bytes, about 4.2 KB used; the stall line limit and the new lines have to fit together). Nothing here changes what the system does except the writer's priority.
 
 ## Not established
 

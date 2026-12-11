@@ -348,3 +348,15 @@ Owner, 2026-12-11 11:06 JST. Commit `7002ec345`. Mac: 34 of 34 and the wide run 
 | Not established | the owner's stop time (so whether the 125 s record was never due or never finished), the writer's `publish_ms` lag, whether the SpringBoard wait ended, the cut tail of the stall chain, why direct scan stays at 4 frames (no submission and a submission never retired both give the same counters) |
 
 Owner, 2026-12-11 11:16 JST, run 6 power off: about 5 minutes after boot, not timed, "unlikely before 125 s" (approximate, not a measurement). If it holds, the writer built no record from 95.1 s to power off, and records were due about every 30 s (125, 155 and so on). Then the file stops while the boot ran on, which is the case `ERISTA_STATUS_FILE.md` ("Writer or kernel") separates by the `SwitchStatusFile:` log line. Not established: whether the log holds any record after 95 s. `tools/package/log_activity.py` answers that from the decoded card log.
+
+Owner, 2026-12-11 11:52 JST, run 6 card log and status counters (the decode was read directly, `log_activity.py` run on it):
+
+| | |
+| --- | --- |
+| Observed | `run6-decoded.jsonl` holds 12158 records, all with Boot UUID `5B5F2A87-EE05-491E-BB8E-2C9841254747`, all from `Persist/0000000000000004.tracev3`, kernel UUID `D6F7251D-BC46-3207-AFC4-AC4330BCF701` (the fourth run's kernel). The `process` field is null in every record. 0 records carry run 6's Boot UUID `984304C2-97B5-4E1D-8F19-F6DA22AB5A08` and 0 are `SwitchStatusFile:` lines |
+| Established | the card holds no unified log of run 6. The decode is the same 12158 records the fifth run read; it spans 25.0 s and says nothing about run 6, so no stop cause can be read from it |
+| Inferred, not measured | no boot since the fourth has put a record on the card: the fifth run saw five more `tracev3` files of 0 bytes, and a run 6 boot of about five minutes may have ended before logd flushed its buffer (the one flush that exists is from a much longer boot, if `0004` is run 4's). A logd that cannot write (the `logd + 0x19DDC` assertion, `0x2`, probably `ENOENT`) fits as well. The data cannot separate the two. The kernel's own file on the same volume was written, so a write to Data works |
+| Observed, 32.9 s | `DISP LOADER FB OVL 0 SWZ 0 SW 0 PR 0 DI 0 GC 0 BY 0 UF 0 RJ 0 RF 0 FE 2 HW DBL DIR` |
+| Observed, 63.3 s | `DISP DRIVER OVL 0 SWZ 0 SW 3 PR 3 DI 3 GC 0 BY 0 UF 0 RJ 0 RF 0 FE 14 HW ROT DBL DIR` |
+| Observed, 95.1 s | `DISP DRIVER OVL 0 SWZ 0 SW 4 PR 4 DI 4 GC 0 BY 0 UF 0 RJ 0 RF 0 FE 15 HW ROT DBL DIR` |
+| Not established | the cause of the stop of the status file (needs the writer's own phase times), and everything after 95.1 s |
