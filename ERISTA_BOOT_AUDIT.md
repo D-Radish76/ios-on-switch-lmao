@@ -29,7 +29,7 @@ the candidate. It is not written: it needs an approval and a place (`ArmCpu` own
 | `switch_monotonic_clock_start` | Reads the CAR reset bit and the Tegra RTC counter in the PMC page. No write | Read only. Same block on both SoCs; not read on an Erista |
 | `switch_panic_save_init` (`arm_init.c:551`) | Maps PMC and TMR, reads `PMC_RST_STATUS`. Writes PMC `SCRATCH37` to 0 only when it holds `TPAN`. Maps the panic region at `0xb0000000` | Board independent, same registers. The WDT0 reset is armed on panic and shutdown only (`SwitchPanicSave.c:510`) |
 | `switch_board_read_hardware` (`SwitchBoardKernel.h`) | `switch_car_fuse_readable` sets the fuse clock enable and `MISC_CLK_ENB` visibility (CAR writes), then reads HIDREV and ODM4 | Needed to name the board before any gate can run. The loader read the same registers on the Erista (D0) |
-| SD block driver | SDMMC1 | The UHS re-initialisation, with its I2C5 and PLLC4 access, is skipped below HIDREV major 2 (`NativeSwitchBlock.cpp:3715`). See `ERISTA_ADT.md` |
+| SD block driver | SDMMC1 | The UHS re-initialisation, with its I2C5 and PLLC4 access, is skipped below HIDREV major 2 (`NativeSwitchBlock.cpp:3742`). See `ERISTA_ADT.md` |
 | ArmGIC, ArmCpu, ArmDTPlatform | GIC-400 and the PSCI conduit, from the ADT | Required. GIC words were read by D0 |
 | NVRAM | None (RAM until Data mounts) | |
 | `native_legacy_display_probe` | Unknown: no definition in this tree | Default off per its comment. Unaudited |

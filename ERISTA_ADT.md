@@ -62,7 +62,7 @@ the Mac run is Phase N3's), it adds `machine-timeouts`, `maps`, `audio`, `blueto
 
 ## SDMMC tap and trim
 
-The tree carries no tap or trim value, and none is needed for a first boot. `NativeSwitchBlock.cpp:3715` skips the whole
+The tree carries no tap or trim value, and none is needed for a first boot. `NativeSwitchBlock.cpp:3742` skips the whole
 UHS re-initialisation when HIDREV major is below 2 ("not T210B01"), so on an Erista the controller keeps the setup hekate
 and U-Boot left. The tap and trim writes (`setTiming` at `:3480`, the resume path at `:3948`) sit behind that check, and
 the resume path only runs after sleep.

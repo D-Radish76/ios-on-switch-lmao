@@ -125,7 +125,7 @@ shasum -a 256 out/sd/switchroot/ios/IOS17.SII.00* | diff - /tmp/sii-before.txt &
 
 Same image, flags and hold for both boards; the three `IOS17.SII.*` hashes were identical before and after. OLED: 15 of 15 points, `--until userspace` exit 0, processes seen: `launchd`. Erista ADT: `exec`, `shared-cache` and `early-boot` direct, `stable` missing (15 of 16), exit 1, processes seen: `launchd`. M5 is recorded as passed for the OLED run and as failed at `stable` for the Erista ADT run: it reached `Early boot complete`, then panicked.
 
-The panic, `SwitchSD: SDMMC1 interrupt lost: STATUS 0x3 awaited 0x3ff0002` (`NativeSwitchBlock.cpp:1166`), was taken on CPU 0 with INTID 46: fired 0, registered 1, soft-off 0, GIC enabled, pending 1 then 0, active 0, dispatch 0 to 0, filter 0 to 0, priority `0xa0`, target `0x1`, LIC IER 1, CPU0 RPR `0xa0`, HPPIR `0x2e` then `0x3ff`, APR 0, PMR `0xfe`, MC all 0.
+The panic, `SwitchSD: SDMMC1 interrupt lost: STATUS 0x3 awaited 0x3ff0002` (`NativeSwitchBlock.cpp:1187`), was taken on CPU 0 with INTID 46: fired 0, registered 1, soft-off 0, GIC enabled, pending 1 then 0, active 0, dispatch 0 to 0, filter 0 to 0, priority `0xa0`, target `0x1`, LIC IER 1, CPU0 RPR `0xa0`, HPPIR `0x2e` then `0x3ff`, APR 0, PMR `0xfe`, MC all 0.
 
 ## SDMMC1 interrupt held off (analysis, not yet a cause)
 

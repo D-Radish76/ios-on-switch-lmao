@@ -63,7 +63,7 @@ The reference board of this repository is the OLED (`SWITCH_BOARDS` row `OLED`: 
 | Area | Erista (T210) | Mariko (T210B01) | Effect on stages 1 to 21 |
 | --- | --- | --- | --- |
 | CPU, MMU, GIC, timer | same | same | none found: `start.s` and `arm_vm_init.c` contain no board test in the lines read (**inferred** for the rest; the plan notes the same, `ERISTA_NATIVE_PORT_PLAN.md` A-2) |
-| `HIDREV` major (`0x70000804` bits 7:4) | 1 (`00022117`) | 2 | read in BL31 (`tegra_soc_prepare_system_reset` skips the reboot-to-payload when major is 2, `ERISTA_T4A_RESET_PATH.md`), the SD driver (`NativeSwitchBlock.cpp:3715`), the DFLL (`TegraDFLL/platform.c:695`) and `SwitchDisplayMemoryMath.h:50`; none is reached before stage 21 |
+| `HIDREV` major (`0x70000804` bits 7:4) | 1 (`00022117`) | 2 | read in BL31 (`tegra_soc_prepare_system_reset` skips the reboot-to-payload when major is 2, `ERISTA_T4A_RESET_PATH.md`), the SD driver (`NativeSwitchBlock.cpp:3742`), the DFLL (`TegraDFLL/platform.c:695`) and `SwitchDisplayMemoryMath.h:50`; none is reached before stage 21 |
 | DRAM and carveouts | banks and 25 MC words measured equal to the OLED's | | none; layout from `native_xnu_layout.py` is board independent on the evidence so far |
 | Security engines | SE only | SE and SE2 | the loader keeps the pinned seed on the Erista (`loader.c:537`); stage 18 then slides from a repeating seed |
 | ADT | `native_erista_adt.py`, minimal, audited by a table test | OLED tree | the Erista tree has one CPU and no `/psci`; it has not been checked by a real boot (**unknown**) |

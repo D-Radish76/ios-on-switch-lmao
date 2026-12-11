@@ -32,8 +32,47 @@ CITED_LINES = (
 )  # fmt: skip
 
 
+SD = Path('drivers/NativeSwitchBlock/NativeSwitchBlock.cpp')
+DISPLAY = Path('drivers/NativeMobileDisplay/NativeLegacyDisplay.cpp')
+
+PUBLISH = r'^extern "C" int switch_block_publish\(void\)'
+SETUP = r'^bool NativeSwitchBlock::setup\(\)'
+HIDREV_SKIP = r'APB_GP_HIDREV\) >> 4\) & 0xf\) < 2'
+SC7_DISPLAY = r'^static NativeLegacyDisplay \*sc7Display\('
+SD_LOST = r'panic\("SwitchSD: SDMMC1 interrupt lost: STATUS %#x awaited %#x; wait'
+HIDREV_DOCS = (
+    ('ERISTA_IOKIT_DEPENDENCIES.md', '(`NativeSwitchBlock.cpp:{}`)'),
+    ('ERISTA_BOOT_AUDIT.md', '(`NativeSwitchBlock.cpp:{}`)'),
+    ('ERISTA_ADT.md', '`NativeSwitchBlock.cpp:{}`'),
+    ('ERISTA_NATIVE_PORT_PLAN.md', '| `NativeSwitchBlock.cpp:{}` |'),
+    ('ERISTA_RESEARCH.md', '(`NativeSwitchBlock.cpp:{}`)'),
+    ('ERISTA_XNU_BOOT_STAGES.md', 'the SD driver (`NativeSwitchBlock.cpp:{}`)'),
+)
+
+# (source, a line of it, document, the citation that document makes of that line). The number comes from the source,
+# so an edit above a line moves the expected citation instead of failing on an unrelated line.
+DRIVER_CITATIONS = (
+    (SD, PUBLISH, 'ERISTA_IOKIT_DEPENDENCIES.md', 'drivers/NativeSwitchBlock/NativeSwitchBlock.cpp:{}'),
+    (SD, r'^\s+device->registerService\(\);', 'ERISTA_IOKIT_DEPENDENCIES.md', '`registerService` at `:{}`'),
+    (SD, SETUP, 'ERISTA_IOKIT_DEPENDENCIES.md', '`setup()` (`NativeSwitchBlock.cpp:{}`)'),
+    *((SD, HIDREV_SKIP, doc, template) for doc, template in HIDREV_DOCS),
+    (SD, SD_LOST, 'ERISTA_IPADOS_ROADMAP.md', '`NativeSwitchBlock.cpp:{}`'),
+    (DISPLAY, SC7_DISPLAY, 'ERISTA_IOKIT_DEPENDENCIES.md', '`NativeLegacyDisplay.cpp:{}`'),
+    (DISPLAY, SC7_DISPLAY, 'ERISTA_RESEARCH.md', '`NativeLegacyDisplay.cpp:{}`'),
+    (DISPLAY, SC7_DISPLAY, 'ERISTA_NATIVE_PORT_PLAN.md', '`:{}-'),
+    (DISPLAY, r'^extern "C" .*tegra_display_panel_id', 'ERISTA_NATIVE_PORT_PLAN.md', '`NativeLegacyDisplay.cpp:{}`'),
+)
+
+
 def line(path: Path, number: int) -> str:
     return path.read_text(errors='replace').splitlines()[number - 1]
+
+
+def find(path: Path, pattern: str, start: int = 1) -> int:
+    for number, text in enumerate(path.read_text(errors='replace').splitlines(), 1):
+        if number >= start and re.search(pattern, text):
+            return number
+    raise AssertionError(f'{path} has no line from {start} on matching {pattern}')
 
 
 class Stages(unittest.TestCase):
@@ -47,7 +86,25 @@ class Stages(unittest.TestCase):
     def test_the_cited_call_sites_exist(self) -> None:
         for name, number, text in CITED_LINES:
             self.assertIn(text, line(XNU / name, number), f'{name}:{number}')
-        self.assertIn('switch_block_publish', line(Path('drivers/NativeSwitchBlock/NativeSwitchBlock.cpp'), 4725))
+
+    def test_the_sd_driver_is_published_after_it_is_set_up(self) -> None:
+        publish = find(SD, PUBLISH)
+        end = find(SD, r'^}', publish)
+        steps = (
+            r'->setup\(\)',
+            r'owner->prepareTrim\(\)',
+            r'->start\(owner\)',
+            r'gOwner = owner;',
+            r'device->registerService\(\);',
+        )
+        calls = [find(SD, step, publish) for step in steps]
+        self.assertEqual(sorted(calls), calls)
+        self.assertLess(calls[-1], end)
+
+    def test_the_driver_citations_point_where_the_source_has_the_line(self) -> None:
+        for path, pattern, doc, template in DRIVER_CITATIONS:
+            number = find(path, pattern)
+            self.assertIn(template.format(number), Path(doc).read_text(), f'{doc} cites {path.name}:{number}')
 
     def test_the_stage_table_has_all_21_rows(self) -> None:
         text = Path('ERISTA_XNU_BOOT_STAGES.md').read_text()

@@ -15,7 +15,7 @@ Confirmed
   hekate's `di.c`/`di.inl`) and `TegraDisplayPower.cpp` (`erista()` from HIDREV, PLLD_MISC1, BTA timing, LCD pinmux,
   `initLcdPanel`). For this panel `initLcdPanel` sends EXIT_SLEEP_MODE, the 0xB9 unlock, the 0xB1 power control payload
   (`kPowerControlInl`), then SET_DISPLAY_ON.
-- Suspend and resume refuse any panel but the OLED's: `NativeLegacyDisplay.cpp:5404` (`sc7Display`) panics otherwise.
+- Suspend and resume refuse any panel but the OLED's: `NativeLegacyDisplay.cpp:5407` (`sc7Display`) panics otherwise.
 
 Gaps found (backlight, confirmed by reading both sides)
 - hekate lights an LCD panel with three steps (`bdk/display/di.c`): `display_backlight_pwm_init` (line 603) enables the
@@ -171,7 +171,7 @@ Confirmed
 - hekate's SDR104 read of bl33 and U-Boot's own SD setup happen before our code. Our `switch-no-sd-uhs` cannot change
   them. The kernel's SD driver says the card arrives at 3.3 V high speed (`NativeSwitchBlock.cpp:5-8`).
 - The kernel skips the 1.8 V switch on a T210 without the boot arg: `setup()` checks `HIDREV >> 4 & 0xf < 2` and skips
-  with "not T210B01" (`NativeSwitchBlock.cpp:3715`), before any PMIC read. So on an Erista there is no LDO2 write at
+  with "not T210B01" (`NativeSwitchBlock.cpp:3742`), before any PMIC read. So on an Erista there is no LDO2 write at
   boot, with or without `switch-no-sd-uhs`. The arg is a second guard, not the only one.
 - Voltage writes that remain in the driver, none at boot on an Erista: `resetCard` (a card power cycle after a stuck
   command queue, `:2448-2456`) and suspend and resume (`powerOffCard`, `powerOnController`, `:3896-3937`). They switch
