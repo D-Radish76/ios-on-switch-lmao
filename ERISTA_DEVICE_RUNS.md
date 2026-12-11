@@ -392,3 +392,13 @@ Owner, 2026-12-11 14:44 JST. Implementation `f130f65b1`, docs test `e4af1084e`. 
 | Inferred, not measured | at 93.6 s lsd used 151 ms of CPU in the last 2 s (7.5% of the one core) with one thread running and six blocked. On the emulator lsd was near 100% CPU through seeding (45578 ms at the first reading, `NOTES.md` M6). One sample: lsd is not CPU bound here at that moment, so it waits for something. What it waits on is not in the data |
 | Not established | which of three things stopped the file after 93.6 s: the look (the maintenance tick or the look's thread call), the writer's thread call, or the request in flight (open, write, fsync or close that did not return). Whether the SpringBoard wait ended. Why lsd is mostly idle. Why the compositor stays at four frames (an idle compositor and a lost interrupt give the same `FE`) |
 | Decision | no change to QoS 37; no patch to logd, lsd or the display; no disabled service. The `LOAD` wiring is fixed. The next data that can separate the three is the unified log of this boot, if logd wrote it (`ERISTA_STATUS_FILE.md`, "After run 7") |
+
+Owner, 2026-12-11 16:13 JST, run 7 card log. `log_activity.py --boot-uuid 4C7CD5F6-EF3D-4541-937F-1ADD93D8C1AE` on the decode refused: `no record of Boot UUID 4C7CD5F6-EF3D-4541-937F-1ADD93D8C1AE. The log holds 5B5F2A87EE05491EBB8E2C9841254747: 12158 records`.
+
+| | |
+| --- | --- |
+| Observed | the JSONL is 8676219 bytes with 12158 records, all Boot UUID `5B5F2A87EE05491EBB8E2C9841254747`, all from `Persist/0000000000000004.tracev3`, `process` null in every record. The decoder's stderr names no error. 0 records belong to run 7 |
+| Established | it is the same decode as run 6's (the fourth run's log). The card holds no unified log of run 7, so the log cannot separate the three causes of the stop (`ERISTA_STATUS_FILE.md`, "After run 7") |
+| Established | run 7 ran about 23 minutes, so "power off came too early for a flush" is weaker than it was for run 6 (about 5 minutes). It is not ruled out: the one flush that exists came from a boot of about 87 minutes |
+| Not established | which of three: logd did not persist, the decoder missed records, or the kernel stopped early. The data does not separate them. The kernel's own file on the same volume was written, so a write to Data works |
+| Decision | no further log work and no patch to logd. Run 8 uses the status file alone: `d171002cc` puts `PROC`, `SD`, `LOAD` and `FEWHY` in every record. No new diagnostic is added. QoS 37, the safety gates, the SD transfer settings (`switch-no-sd-uhs=1`) and the single core stay. Build, card update and boot of run 8 each need their own approval |

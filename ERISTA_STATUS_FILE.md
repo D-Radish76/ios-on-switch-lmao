@@ -122,7 +122,7 @@ How to read run 7 (the build, card and boot steps are run 6's, and each needs it
 
 The run 7 records had no `LOAD` lines. `save_io` built the writer's view without the published `machine`, `procs` and `nprocs`; that is fixed, and `xnu_save_run_test` runs the real `save.c` from a look to the bytes in a slot, so a published copy the writer does not name fails a test. Run 8 would carry the lines in every record up to the stop.
 
-The file stopped after the fourth periodic record in runs 6 and 7. Three things can do that, and the log of the boot separates them if logd wrote it (`log_activity.py --boot-uuid 4C7CD5F6-EF3D-4541-937F-1ADD93D8C1AE`, the UUID of `status-1.bin`):
+The file stopped after the fourth periodic record in runs 6 and 7. Three things can do that, and the log of the boot separates them if logd wrote it (`log_activity.py --boot-uuid`, with the UUID of the boot):
 
 | Lines after 93.6 s | Meaning |
 | --- | --- |
@@ -131,7 +131,7 @@ The file stopped after the fourth periodic record in runs 6 and 7. Three things 
 | `SwitchStatus:` lines (every 30 s) and no `SwitchStatusFile:` line | not expected: both are written by the same look |
 | no line of either kind after 93.6 s | the look stopped, or nothing reached the log: not told apart without more |
 
-An empty log does not mean the kernel stopped. Run 6's card held no log of its own boot.
+An empty log does not mean the kernel stopped. The cards of runs 6 and 7 held no log of their own boots, so this table has no data so far.
 
 ## Not established
 
