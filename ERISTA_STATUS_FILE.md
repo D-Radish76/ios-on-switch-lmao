@@ -93,7 +93,7 @@ After the run, from the Mac:
 
 What the result says: no `status-*.bin` at all means the gate, the Data mount or the first write did not happen (look at `SwitchStatusFile:` lines in the unified log and at the counters); records with `failed` above 0 give the errno and stage; a newest record far below the stop time with the log line still counting means the writer or the volume stopped, not the kernel.
 
-## Run 7 (written, host tested, not built)
+## Run 7 (ran on 2026-12-11)
 
 Run 6 left two questions the file cannot answer: why the writer's request time grew 89, 554, 4189 ms and then no record came (power off about 5 minutes in, not timed), and whether the boot is slow or stuck. The unified log gave nothing for run 6, so every `os_log` line (`SwitchProc`, `SwitchSD`, `SwitchStatusFile`) is out of reach and the record carries what is needed. Debug kernels and the status file only; no UHS, no second core, no Launch Services patch. Version 2 records; the reader still reads run 6's version 1.
 
@@ -117,6 +117,21 @@ How to read run 7 (the build, card and boot steps are run 6's, and each needs it
 | lsd `+X` is small and `SD` busy is high | the card is the limit |
 | `FE` flat and `FEWHY` 0 | the compositor has nothing to draw; look at what SpringBoard waits for |
 | `FE` flat and `FEWHY` not 0 | a frame waits for an interrupt that does not come |
+
+## After run 7
+
+The run 7 records had no `LOAD` lines. `save_io` built the writer's view without the published `machine`, `procs` and `nprocs`; that is fixed, and `xnu_save_run_test` runs the real `save.c` from a look to the bytes in a slot, so a published copy the writer does not name fails a test. Run 8 would carry the lines in every record up to the stop.
+
+The file stopped after the fourth periodic record in runs 6 and 7. Three things can do that, and the log of the boot separates them if logd wrote it (`log_activity.py --boot-uuid 4C7CD5F6-EF3D-4541-937F-1ADD93D8C1AE`, the UUID of `status-1.bin`):
+
+| Lines after 93.6 s | Meaning |
+| --- | --- |
+| `SwitchStatusFile:` lines every 30 s, `writer in I/O for N ms` with N growing | the look runs and the writer's request does not return: open, write, fsync or close, so the volume or a lock |
+| `SwitchStatusFile:` lines every 30 s, `writer idle`, `requests` not rising | the look runs and asks, and the writer's thread call never starts |
+| `SwitchStatus:` lines (every 30 s) and no `SwitchStatusFile:` line | not expected: both are written by the same look |
+| no line of either kind after 93.6 s | the look stopped, or nothing reached the log: not told apart without more |
+
+An empty log does not mean the kernel stopped. Run 6's card held no log of its own boot.
 
 ## Not established
 

@@ -304,7 +304,10 @@ static unsigned int save_io(const struct switch_save_plan *plan, int32_t *error,
         const struct switch_save_view view = {.pages = (const struct switch_status_text(*)[SWITCH_STATUS_LINES])save_work.pages,
                                               .tally = &save_work.tally,
                                               .stall = (const char(*)[SWITCH_SAVE_STALL_BYTES])save_work.stall,
-                                              .stalls = save_work.stalls};
+                                              .stalls = save_work.stalls,
+                                              .machine = &save_work.machine,
+                                              .procs = save_work.procs,
+                                              .nprocs = save_work.nprocs};
         int resid = 0;
 
         switch_save_compose(&body, &view);

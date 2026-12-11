@@ -26,6 +26,8 @@
 #   xnu_save_test            kernel/switch/diag/save.h: the status file's records (layout, CRC, partial and corrupt slots, run 6's
 #                            version 1), which slot a write takes, pinned early records, the event limit, failures and retries,
 #                            the phase times and the LOAD lines, the worst case body
+#   xnu_save_run_test        save.c run on the host, look to file bytes: what the writer puts in a record, the cadence, a writer that
+#                            does not run, a failed fsync
 #   xnu_save_source_test     save.c as text: debug only, gated three ways, never panics, keeps no lock across I/O, the writer's
 #                            phases and priority; the kern_exec.c hooks, the card and display exports
 #   xnu_render_senders_test  osfmk/ipc/switch_render_senders.h's table and line: the render server's senders by
@@ -447,6 +449,29 @@ build_test(
     targets = [":save_c"],
 )
 
+# The same save.c, linked: an in-memory pair of files and a thread call the test runs stand in for the kernel, so a look's
+# publication can be followed to the bytes the writer puts in the file.
+host_library(
+    name = "save_run",
+    srcs = [
+        "save.h",
+        "save_body.h",
+        "save_kernel_stubs.h",
+        "status.h",
+        "tally.h",
+        "xnu_save_run.c",
+        "//kernel/switch:diag/save.c",
+    ],
+    hdrs = [
+        "switch/diag.h",
+        "xnu_save_run.h",
+    ],
+    defines = ["DEVELOPMENT=1"],
+    force_includes = ["save_fortify.h"],
+    includes = ["."],
+    deps = [":save_kernel"],
+)
+
 host_library(
     name = "save",
     srcs = [
@@ -469,6 +494,15 @@ host_test(
     name = "xnu_save_test",
     srcs = ["xnu_save_test.cpp"],
     deps = [":save"],
+)
+
+host_test(
+    name = "xnu_save_run_test",
+    srcs = ["xnu_save_run_test.cpp"],
+    deps = [
+        ":save",
+        ":save_run",
+    ],
 )
 
 host_test(
