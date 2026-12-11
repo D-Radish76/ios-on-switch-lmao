@@ -3,11 +3,23 @@
 # owner's written approval word, never touches a card, and ends by checking what it built. Run from the repository root.
 #
 #     tools/package/ios17_boot_build.sh --approved ios-ios17-build
+#
+# With --status-file as a third word the package also carries switch-status-file=1 (ERISTA_STATUS_FILE.md): the debug kernel then keeps
+# its status pages in /private/var/Switch/status-*.bin on the Data volume. The word is checked both ways: it must be in the boot-args
+# of that build, exactly once, and in no build without the flag.
 set -u
 [ "${1:-}" = "--approved" ] && [ "${2:-}" = "ios-ios17-build" ] || { echo "REFUSED: needs --approved ios-ios17-build, after the owner's written approval" >&2; exit 2; }
+status_file=0
+case "${3:-}" in
+  "") ;;
+  --status-file) status_file=1 ;;
+  *) echo "REFUSED: unknown word '${3}' (only --status-file)" >&2; exit 2 ;;
+esac
+[ "$#" -le 3 ] || { echo "REFUSED: too many words" >&2; exit 2; }
 status=0
 fail() { printf 'FAILED: %s\n' "$1"; status=1; }
 flags=(--config=ios17 --//install:prebuilt=local --//kernel:early_trace=true --//boot:erista_ios17_boot_run=true)
+[ "$status_file" -eq 1 ] && flags+=(--//boot:erista_ios17_status_file=true)
 log=$(mktemp -t ios17_boot_build.XXXXXX)
 
 # The cooling driver and the accelerator stub are compiled and linked here, into the kernel this package carries.
@@ -39,7 +51,14 @@ if [ -z "$args" ]; then fail "no boot-args.txt beside the loader"; else
   cat "$args"
   grep -q 'switch-no-sd-uhs=1' "$args" || fail "boot-args lack switch-no-sd-uhs=1"
   grep -q 'switch_stop_after_vm' "$args" && fail "boot-args carry the VM-done stop"
-  grep -q 'switch-status-file' "$args" && fail "boot-args carry the status file word without its flag"
+  if [ "$status_file" -eq 1 ]; then
+    [ "$(grep -o 'switch-status-file=1' "$args" | wc -l)" -eq 1 ] && ! grep -q 'switch-status-file=[^1]\|switch-status-file=1[0-9a-z]' "$args" || fail "boot-args lack exactly one switch-status-file=1"
+    save_symbols=$(nm bazel-bin/kernel/kernel.macho 2>/dev/null | grep -c "switch_save_exec\|switch_save_look\|switch_save_data_mounted")
+    [ "${save_symbols:-0}" -ge 3 ] || fail "the kernel lacks SwitchSave's entry points (found ${save_symbols:-0} of 3)"
+    grep -q '#define STATUS_MARKS 0' kernel/switch/diag/status.c || fail "STATUS_MARKS is not 0"
+  else
+    grep -q 'switch-status-file' "$args" && fail "boot-args carry the status file word without its flag"
+  fi
 fi
 shasum -a 256 "$loader" "$package"/switchroot/*/* "$package"/bootloader/*/*
 tools/package/card_ios17.sh record "$package" || fail "card record (an earlier record is kept: remove ~/ios17-record.txt only after looking at it)"

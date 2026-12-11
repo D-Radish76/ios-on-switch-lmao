@@ -56,6 +56,36 @@ So a file that stops growing while the log line still comes means the writer or 
 
 It lists each file's records by uptime, names every slot that failed its check, flags more than one boot in a file and missing record numbers, and prints the writer counters. `--body` takes `first`, `first-crash`, `first-exit`, `boot-complete`, a record number or `all`.
 
+## Run 6 steps
+
+Three separate approvals. Nothing below has been run; the owner's written word comes first for each.
+
+1. Build, word `ios-ios17-build`. Reads and builds only, writes no card:
+
+       RECORD=~/ios17-record-6.txt tools/package/ios17_boot_build.sh --approved ios-ios17-build --status-file
+
+   Without `--status-file` the script still refuses a boot-args file that holds the word. With it, the script also needs the word exactly once, the three `SwitchSave` entry points in the kernel, `STATUS_MARKS 0`, the fan entry points, `switch-no-sd-uhs=1`, the derived Erista board table and the loader margin and slot. Expected boot-args: `-apfs_shared_datavolume switch-no-sd-uhs=1 switch-status-file=1`. Then, reading only: `dwarfdump --uuid bazel-bin/kernel/kernel.macho` (this LC_UUID is the Kernel UUID in the records) and `diff ~/ios17-record-5.txt ~/ios17-record-6.txt` (only the `bl33.bin` line may differ).
+
+2. Card, word `ios-ios17-boot`. Writes FAT files only, no partition and no Data:
+
+       RECORD=~/ios17-record-6.txt tools/package/card_ios17.sh update-check PKG CARD ~/ios17-record-5.txt
+       RECORD=~/ios17-record-6.txt tools/package/card_ios17.sh update PKG CARD ~/ios17-record-5.txt --approved ios-ios17-boot
+
+   `update-check` must say `replaced  switchroot/ios/bl33.bin` and `kept` for the other four. Anything else replaced: stop. After eject and re-insert: `RECORD=~/ios17-record-6.txt tools/package/card_ios17.sh verify CARD` (5 of 5) and the FAT32 fsck as in runs 4 and 5.
+
+3. The boot, a separate written go. It writes `/private/var/Switch/status-0.bin` or `status-1.bin` (at most 1 MiB each) on the Data volume. Attended, one run, the conditions of `ERISTA_IOS17_CARD.md` ("First run"), the stop time set by the owner. The strip's first 60 s are as in run 5; a hand power off loses at most the last 30 s.
+
+After the run, from the Mac:
+
+    tools/package/read_run_logs.sh list
+    tools/package/read_run_logs.sh read diskNsM ~/run6-logs --card diskN
+    ls -la ~/run6-logs/Switch
+    tools/package/read_status_file.py ~/run6-logs/Switch
+    tools/package/read_status_file.py ~/run6-logs/Switch --body first-crash
+    tools/package/read_status_file.py ~/run6-logs/Switch --body all > ~/run6-status-bodies.txt
+
+What the result says: no `status-*.bin` at all means the gate, the Data mount or the first write did not happen (look at `SwitchStatusFile:` lines in the unified log and at the counters); records with `failed` above 0 give the errno and stage; a newest record far below the stop time with the log line still counting means the writer or the volume stopped, not the kernel.
+
 ## Not established
 
 - Whether a kernel-created file lands on the live Data volume of this boot. `SwitchNVRAM` writes `nvram.bin` the same way. `ls -la OUT_DIR/Switch` on the card copy of an earlier run would show it.

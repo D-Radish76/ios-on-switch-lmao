@@ -106,9 +106,13 @@ class Scripts(unittest.TestCase):
     MAC_SCRIPT = Path('tools/package/ios17_mac_all.sh').read_text()
     XNU_SCRIPT = Path('tools/package/xnu_mac_all.sh').read_text()
 
-    def test_neither_script_turns_the_status_file_flag_on_and_both_refuse_its_word(self) -> None:
-        for text in (self.BUILD_SCRIPT, self.MAC_SCRIPT, self.XNU_SCRIPT):
-            self.assertNotIn('erista_ios17_status_file=true', text)
+    def test_only_the_build_script_names_the_status_file_flag_and_only_behind_its_own_word(self) -> None:
+        for text in (self.MAC_SCRIPT, self.XNU_SCRIPT):
+            self.assertNotIn('erista_ios17_status_file', text)
+        lines = [l for l in self.BUILD_SCRIPT.splitlines() if 'erista_ios17_status_file=true' in l]
+        self.assertEqual(1, len(lines), lines)
+        self.assertIn('[ "$status_file" -eq 1 ] && flags+=(', lines[0])
+        self.assertIn('--status-file) status_file=1', self.BUILD_SCRIPT)
         for text in (self.BUILD_SCRIPT, self.MAC_SCRIPT):
             self.assertIn("grep -q 'switch-status-file' \"$args\" && fail", text)
 
