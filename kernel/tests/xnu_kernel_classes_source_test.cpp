@@ -10,6 +10,7 @@
 #include <fstream>
 #include <initializer_list>
 #include <sstream>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,7 @@ using switch_ios::test::Body;
 using switch_ios::test::Count;
 using switch_ios::test::SourceText;
 using testing::HasSubstr;
+using testing::UnorderedElementsAreArray;
 using testing::Not;
 
 namespace {
@@ -78,13 +80,27 @@ TEST(XnuKernelClasses, NoDriverRegistersClassesItself)
 {
     const std::vector<std::filesystem::path> files = sources();
     ASSERT_GT(files.size(), 100u);
-    unsigned registering = 0;
+    std::set<std::string> registering;
     for (const auto &path : files) {
         const std::string source = text(path);
         EXPECT_THAT(source, Not(HasSubstr("OSMetaClass::preModLoad("))) << path;
         EXPECT_THAT(source, Not(HasSubstr("OSMetaClass::postModLoad("))) << path;
         if (source.find("switch_kernel_classes(") != std::string::npos)
-            ++registering;
+            registering.insert(path.generic_string());
     }
-    EXPECT_GE(registering, 12u);
+    // The files that register, by name: a registrar added or removed (QemuMetalPublish.cpp went with the Metal bridge) is a
+    // change of this list, not of a count nobody updates.
+    EXPECT_THAT(registering, UnorderedElementsAreArray(std::vector<std::string>{
+                                 "drivers/NativeSwitchWatchdog/NativeSwitchWatchdogPublish.cpp",
+                                 "drivers/SwitchAccelStub/SwitchAccelStubPublish.cpp",
+                                 "drivers/SwitchJoyCon/SwitchJoyConHID.cpp",
+                                 "drivers/SwitchTouch/SwitchHIDDevice.cpp",
+                                 "drivers/SwitchUSB/SwitchXHCI.cpp",
+                                 "drivers/SwitchUSB/SwitchXUDC.cpp",
+                                 "drivers/SwitchWLAN/SwitchWLANFamily.cpp",
+                                 "drivers/TegraGM20B/TegraGM20B.cpp",
+                                 "kits/qemu/KeyStoreProbe.cpp",
+                                 "kits/qemu/LegacyDisplayProbe.cpp",
+                                 "kits/qemu/ShengPlatformPower.cpp",
+                             }));
 }

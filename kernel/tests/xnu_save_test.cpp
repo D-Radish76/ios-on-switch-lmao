@@ -479,6 +479,33 @@ TEST_F(SaveTest, TheFullBodyHoldsThePagesEveryNameEverySignatureAndTheStallLines
     EXPECT_EQ(switch_ios::test::Count(body, std::string(590, 's')), C.stall_lines) << "the last five stall lines";
 }
 
+TEST_F(SaveTest, TheStallRingKeepsTheLastFiveLinesOldestFirstAndWritesOnlyInsideItsRows)
+{
+    xnu_save_stall_reset();
+    for (unsigned n = 1; n <= C.stall_lines + 3; n++) {
+        const std::string line = "stall " + std::to_string(n);
+        xnu_save_stall_push(line.c_str());
+        EXPECT_EQ(xnu_save_stall_count(), n < C.stall_lines ? n : C.stall_lines);
+    }
+    for (unsigned i = 0; i < C.stall_lines; i++)
+        EXPECT_EQ(std::string(xnu_save_stall_row(i)), "stall " + std::to_string(i + 4)) << i;
+    EXPECT_TRUE(xnu_save_stall_guards_intact());
+}
+
+TEST_F(SaveTest, ALongStallLineIsCutToItsRowWithItsTerminatorAndTouchesNothingElse)
+{
+    xnu_save_stall_reset();
+    const std::string longer(C.stall_bytes * 3, 'L');
+    for (unsigned n = 0; n < C.stall_lines + 2; n++)
+        xnu_save_stall_push(longer.c_str());
+    for (unsigned i = 0; i < C.stall_lines; i++)
+        EXPECT_EQ(std::strlen(xnu_save_stall_row(i)), C.stall_bytes - 1) << i;
+    xnu_save_stall_push("short");
+    EXPECT_STREQ(xnu_save_stall_row(C.stall_lines - 1), "short");
+    EXPECT_EQ(std::strlen(xnu_save_stall_row(C.stall_lines - 2)), C.stall_bytes - 1);
+    EXPECT_TRUE(xnu_save_stall_guards_intact());
+}
+
 TEST(SaveGate, OnlyTheEristaRowPasses)
 {
     EXPECT_TRUE(xnu_save_board_allows("erista"));
@@ -554,6 +581,16 @@ TEST(SaveSource, FileIoIsOnlyInTheWriterAndNoLockIsHeldAcrossIt)
     }
     EXPECT_EQ(locks, 4u);
     EXPECT_NE(save.find("THREAD_CALL_PRIORITY_LOW, THREAD_CALL_OPTIONS_ONCE"), std::string::npos);
+}
+
+TEST(SaveSource, NoCopyInTheFileWritesALargerSizeThanTheRowItNames)
+{
+    const std::string save = switch_ios::test::SourceText("../switch/diag/save.c");
+    EXPECT_EQ(save.find("memmove("), std::string::npos) << "the ring moves a row at a time (switch_save_stall_push)";
+    EXPECT_NE(save.find("switch_save_stall_push(save_pub.stall, &save_pub.stalls, text);"), std::string::npos);
+    const std::string header = switch_ios::test::SourceText("../switch/diag/save.h");
+    EXPECT_EQ(header.find("memmove("), std::string::npos);
+    EXPECT_NE(header.find("memcpy(ring[i - 1u], ring[i], SWITCH_SAVE_STALL_BYTES);"), std::string::npos);
 }
 
 TEST(SaveSource, NothingInTheFilePanicsAndTheWriterCountsInsteadOfStopping)

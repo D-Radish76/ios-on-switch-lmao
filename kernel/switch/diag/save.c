@@ -12,7 +12,6 @@
 
 #include <switch/board.h>
 #include <switch/diag.h>
-#include <switch/sched.h>
 
 #include "save.h"
 
@@ -167,11 +166,7 @@ void switch_save_stall_note(const char *text)
         return;
     }
     lck_spin_lock(&save_lock);
-    if (save_pub.stalls == SWITCH_SAVE_STALL_LINES) {
-        memmove(save_pub.stall[0], save_pub.stall[1], sizeof(save_pub.stall) - sizeof(save_pub.stall[0]));
-        save_pub.stalls--;
-    }
-    strlcpy(save_pub.stall[save_pub.stalls++], text, SWITCH_SAVE_STALL_BYTES);
+    switch_save_stall_push(save_pub.stall, &save_pub.stalls, text);
     lck_spin_unlock(&save_lock);
 }
 

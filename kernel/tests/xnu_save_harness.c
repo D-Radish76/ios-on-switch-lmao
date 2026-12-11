@@ -156,6 +156,45 @@ int xnu_save_check(const uint8_t *slot_buf)
     return (int)switch_save_check_slot(slot_buf);
 }
 
+static struct {
+    char before[32];
+    char rows[SWITCH_SAVE_STALL_LINES][SWITCH_SAVE_STALL_BYTES];
+    char after[32];
+    unsigned int count;
+} ring;
+
+void xnu_save_stall_reset(void)
+{
+    memset(&ring, 0, sizeof(ring));
+    memset(ring.before, 0x5a, sizeof(ring.before));
+    memset(ring.after, 0xa5, sizeof(ring.after));
+}
+
+void xnu_save_stall_push(const char *text)
+{
+    switch_save_stall_push(ring.rows, &ring.count, text);
+}
+
+unsigned xnu_save_stall_count(void)
+{
+    return ring.count;
+}
+
+const char *xnu_save_stall_row(unsigned i)
+{
+    return ring.rows[i];
+}
+
+bool xnu_save_stall_guards_intact(void)
+{
+    for (size_t i = 0; i < sizeof(ring.before); i++) {
+        if ((unsigned char)ring.before[i] != 0x5au || (unsigned char)ring.after[i] != 0xa5u) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool xnu_save_board_allows(const char *name)
 {
     return switch_save_board_allows(name);

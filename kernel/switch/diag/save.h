@@ -276,6 +276,29 @@ static inline void switch_save_result(struct switch_save_state *s, uint64_t now_
     }
 }
 
+/*
+ * The stall ring: `ring` holds up to SWITCH_SAVE_STALL_LINES lines of SWITCH_SAVE_STALL_BYTES, oldest first. A full ring drops
+ * its oldest line; a line longer than a row is cut. Each copy is one row into one row, so no copy leaves the row it writes.
+ */
+static inline void switch_save_stall_push(char ring[SWITCH_SAVE_STALL_LINES][SWITCH_SAVE_STALL_BYTES], unsigned int *count,
+                                          const char *text)
+{
+    size_t n = strlen(text);
+
+    if (*count >= SWITCH_SAVE_STALL_LINES) {
+        for (unsigned int i = 1; i < SWITCH_SAVE_STALL_LINES; i++) {
+            memcpy(ring[i - 1u], ring[i], SWITCH_SAVE_STALL_BYTES);
+        }
+        *count = SWITCH_SAVE_STALL_LINES - 1u;
+    }
+    if (n > SWITCH_SAVE_STALL_BYTES - 1u) {
+        n = SWITCH_SAVE_STALL_BYTES - 1u;
+    }
+    memcpy(ring[*count], text, n);
+    ring[*count][n] = '\0';
+    (*count)++;
+}
+
 /* A bounded body: lines are appended whole, and a line that does not fit is left out and marks the body cut. */
 struct switch_save_body {
     char *text;

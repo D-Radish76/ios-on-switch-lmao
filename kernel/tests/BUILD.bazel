@@ -104,9 +104,10 @@
 #                            adds True Tone's default
 #
 #   bazel test //kernel/tests:all
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("//bazel/lint:defs.bzl", "lint_files")
-load("//bazel/testing:defs.bzl", "host_library", "host_test")
+load("//bazel/testing:defs.bzl", "host_library", "host_shims", "host_test")
 
 lint_files()
 
@@ -385,6 +386,57 @@ copy_file(
     out = "save.h",
 )
 
+# The real save.c, compiled for the host against stand-ins for the kernel headers it includes and with the copies turned into the
+# checked builtins (save_fortify.h). Compile only: a copy that overflows its destination, or a call that does not match a
+# kernel prototype, fails the build of this target.
+copy_file(
+    name = "switch_save_diag_header",
+    src = "//kernel/switch:include/switch/diag.h",
+    out = "switch/diag.h",
+)
+
+host_shims(
+    name = "save_kernel",
+    headers = [
+        "kern/clock.h",
+        "kern/debug.h",
+        "kern/locks.h",
+        "kern/thread_call.h",
+        "os/log.h",
+        "os/atomic_private.h",
+        "pexpert/device_tree.h",
+        "pexpert/pexpert.h",
+        "sys/fcntl.h",
+        "sys/kauth.h",
+        "sys/proc_internal.h",
+        "sys/uio.h",
+        "sys/vnode_internal.h",
+        "uuid/uuid.h",
+        "switch/board.h",
+    ],
+    stubs = "save_kernel_stubs.h",
+)
+
+host_library(
+    name = "save_c",
+    srcs = [
+        "save.h",
+        "status.h",
+        "tally.h",
+        "//kernel/switch:diag/save.c",
+    ],
+    hdrs = ["switch/diag.h"],
+    defines = ["DEVELOPMENT=1"],
+    force_includes = ["save_fortify.h"],
+    includes = ["."],
+    deps = [":save_kernel"],
+)
+
+build_test(
+    name = "save_c_build_test",
+    targets = [":save_c"],
+)
+
 host_library(
     name = "save",
     srcs = [
@@ -408,6 +460,7 @@ host_test(
     data = [
         "//kernel/switch:diag/crash.c",
         "//kernel/switch:diag/save.c",
+        "//kernel/switch:diag/save.h",
         "//kernel/switch:diag/stall.c",
         "//kernel/switch:diag/status.c",
         "//kernel/switch:objects.bzl",

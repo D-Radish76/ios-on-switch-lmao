@@ -57,6 +57,11 @@ struct xnu_save_header_view {
 struct xnu_save_header_view xnu_save_header_get(const uint8_t *slot_buf);
 size_t xnu_save_header_bytes(void);
 int xnu_save_check(const uint8_t *slot_buf); /* 0 empty, 1 valid, 2 bad magic, 3 bad length, 4 bad CRC */
+void xnu_save_stall_reset(void);
+void xnu_save_stall_push(const char *text);
+unsigned xnu_save_stall_count(void);
+const char *xnu_save_stall_row(unsigned i);
+bool xnu_save_stall_guards_intact(void); /* the bytes around the rows, and past the last row, are as they were */
 bool xnu_save_board_allows(const char *name);
 uint32_t xnu_save_crc(const void *data, size_t bytes);
 

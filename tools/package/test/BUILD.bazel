@@ -723,6 +723,7 @@ py_test(
         "//kernel/switch:diag/heartbeat.h",
         "//kernel/switch:include/switch/boot_layout.h",
         "//:ERISTA_FIRST_XNU_BLOCKERS.md",
+        "//:ERISTA_FIRST_XNU_DECISIONS.md",
         "//:ERISTA_FIRST_XNU_BOOT.md",
         "//:ERISTA_FIRST_XNU_BOOT_GATE.md",
         "//:ERISTA_FIRST_XNU_MAC.md",
