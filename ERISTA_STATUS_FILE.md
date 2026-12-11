@@ -57,8 +57,11 @@ So a file that stops growing while the log line still comes means the writer or 
 
     tools/package/read_status_file.py OUT_DIR/Switch
     tools/package/read_status_file.py OUT_DIR/Switch --body first-crash
+    tools/package/log_activity.py DECODED_LOG.csv --stop 95.1
 
 It lists each file's records by uptime, names every slot that failed its check, flags more than one boot in a file and missing record numbers, and prints the writer counters. `--body` takes `first`, `first-crash`, `first-exit`, `boot-complete`, a record number or `all`.
+
+`log_activity.py` reads the decoded card log (CSV or JSON lines): records per 10 s, what is left after the last status record, the `SwitchStatusFile:` lines and their gaps. The card's clock is not wall time, so it counts from the first record and anchors on the first `SwitchStall` line.
 
 ## Run 6 steps
 

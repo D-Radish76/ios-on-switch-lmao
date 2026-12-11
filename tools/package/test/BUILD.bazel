@@ -1150,6 +1150,13 @@ py_test(
     data = ["//tools/package:read_status_file.py"],
 )
 
+# What a decoded card log shows after the last status record: times from the first record, the stall line as the uptime anchor.
+py_test(
+    name = "log_activity_test",
+    srcs = ["log_activity_test.py"],
+    data = ["//tools/package:log_activity.py"],
+)
+
 # The VM done stop sits before serial, the platform expert, the timebase and the STARTUP chain (iOS 17's arm_init.c; iOS 27's has none).
 py_test(
     name = "vm_done_order_test",

@@ -655,6 +655,7 @@ exports_files([
     "card_ios17.sh",
     "read_run_logs.sh",
     "read_status_file.py",
+    "log_activity.py",
     "card_xnu.sh",
     "ios17_boot_build.sh",
     "ios17_mac_all.sh",
