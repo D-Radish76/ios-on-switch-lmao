@@ -173,6 +173,7 @@ struct switch_status_display {
     uint64_t frame_ends;
     uint32_t swizzled, swaps, presents, direct, gpu, bytes, underflows, rejected, refused;
     bool hw_rotate, rotated, double_buffered, direct_on;
+    uint32_t frame_end_why; /* SwitchBootMark.h's bits: why the frame end interrupt is wanted (not on the strip; the saved record has it) */
 };
 
 /* What line 0 and lines 4 to 6 say. `fan` is false before the fan service has a reading to show. */

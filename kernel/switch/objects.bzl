@@ -76,6 +76,7 @@ SWITCH_OBJECTS = {
         ("osfmk/kern/sched_prim.c", "diag/stall_chain.c", []),
         ("osfmk/kern/sched_prim.c", "diag/stall_user.c", []),
         ("osfmk/kern/sched_prim.c", "diag/proc.c", []),
+        ("osfmk/kern/sched_prim.c", "diag/save_sched.c", []),
         ("osfmk/kern/sched_prim.c", "diag/status.c", []),
         ("osfmk/kern/sched_prim.c", "diag/tally.c", []),
         ("osfmk/kern/sched_prim.c", "diag/stall_frame.c", []),

@@ -924,6 +924,22 @@ public:
         *busyNs = __atomic_load_n(&stats.trimNs, __ATOMIC_RELAXED);
     }
 
+#if DEVELOPMENT || DEBUG
+    // Read only, from any thread, no lock: what logStats prints, for the status file (a diagnostic, not a measurement).
+    void statusStats(uint64_t *requests, uint64_t *bytes, uint64_t *busyNs, uint64_t *wallNs, uint64_t *maxLatencyNs,
+                     uint64_t *errors) const
+    {
+        const uint64_t first = __atomic_load_n(&stats.firstNs, __ATOMIC_RELAXED);
+
+        *requests = __atomic_load_n(&stats.reads, __ATOMIC_RELAXED) + __atomic_load_n(&stats.writes, __ATOMIC_RELAXED);
+        *bytes = __atomic_load_n(&stats.readBytes, __ATOMIC_RELAXED) + __atomic_load_n(&stats.writeBytes, __ATOMIC_RELAXED);
+        *busyNs = __atomic_load_n(&stats.busyNs, __ATOMIC_RELAXED);
+        *wallNs = first != 0 ? switch_now_ns() - first : 0;
+        *maxLatencyNs = __atomic_load_n(&stats.maxLatencyNs, __ATOMIC_RELAXED);
+        *errors = __atomic_load_n(&stats.errors, __ATOMIC_RELAXED);
+    }
+#endif
+
     // SD 5.1 Discard (SD Status DISCARD_SUPPORT) frees blocks without defining what they then read, which is what an
     // unmap asks. A card without it erases the unmapped AUs later, in idle time (SwitchSdTrim.h).
     bool canUnmap() const
@@ -961,6 +977,17 @@ extern "C" bool switch_sd_trim_stats(uint64_t *erases, uint64_t *sectors, uint64
     gOwner->trimStats(erases, sectors, busy_ns);
     return true;
 }
+
+#if DEVELOPMENT || DEBUG
+extern "C" bool switch_sd_status(uint64_t *requests, uint64_t *bytes, uint64_t *busy_ns, uint64_t *wall_ns,
+                                 uint64_t *max_latency_ns, uint64_t *errors)
+{
+    if (!gOwner)
+        return false;
+    gOwner->statusStats(requests, bytes, busy_ns, wall_ns, max_latency_ns, errors);
+    return true;
+}
+#endif
 
 namespace {
 void putString(OSDictionary *dictionary, const char *key, const char *value)

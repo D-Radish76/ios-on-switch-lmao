@@ -69,6 +69,10 @@ struct switch_boot_display {
     uint32_t swizzled;  /* CPU frames through swizzle(), where the strip is laid over */
     uint32_t swaps, presents, direct, gpu, bytes, underflows, rejected;
     uint32_t hw_rotate, rotated, double_buffered, direct_on;
+    /* The frame end interrupt's reasons (NativeLegacyDisplay's frameEndNeeded, the plain members only): 1 vsync armed, 2 a flip
+     * pending, 4 a replaced flip, 8 a copy drawing, 16 a frame held, 32 a kick deferred, 64 a present deferred. 0 with the
+     * frame end count flat is an idle compositor; any bit with it flat is a frame waiting for an interrupt. */
+    uint32_t frame_end_why;
 };
 /* NativeLegacyDisplay, when the strip's copy over a frame was refused. */
 void switch_boot_panel_refused(void);

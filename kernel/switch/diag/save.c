@@ -5,7 +5,7 @@
  * layout, tools/package/read_status_file.py the reader).
  *
  * It never decides anything about the boot. The hooks only set a bit; the look (status.c) copies its pages under a lock that
- * nothing nests in; one low priority thread call does every file operation with no lock held. Nothing here panics: a
+ * nothing nests in; one thread call does every file operation with no lock held. Nothing here panics: a
  * failed open, write or fsync is counted and tried again later, and five in a row end the writes for the boot. The one
  * panic on the way to this point is kern_exec.c's, when the Data volume itself will not mount, and it is older than this file.
  */
@@ -19,6 +19,7 @@
 #include <kern/debug.h>
 #include <kern/locks.h>
 #include <kern/thread_call.h>
+#include <mach/thread_policy.h>
 #include <os/log.h>
 #include <pexpert/device_tree.h>
 #include <pexpert/pexpert.h>
@@ -46,6 +47,9 @@ struct save_published {
     uint32_t looks;
     struct switch_status_text pages[SWITCH_STATUS_PAGES][SWITCH_STATUS_LINES];
     struct switch_tally tally;
+    struct switch_save_machine machine;
+    struct switch_save_proc procs[SWITCH_SAVE_PROCS];
+    unsigned int nprocs;
     unsigned int stalls;
     char stall[SWITCH_SAVE_STALL_LINES][SWITCH_SAVE_STALL_BYTES];
 };
@@ -68,6 +72,7 @@ static uint32_t save_asked;                    /* reasons the hooks set, the loo
 static uint32_t save_hint;                     /* the writer still has reasons pending */
 static uint32_t save_crashes, save_watched_exits;
 static uint64_t save_io_since_ms;               /* when the request in flight began, 0 when the writer is idle */
+static uint64_t save_enter_us;                  /* when the look first asked for the writer while it was idle, 0 once it ran */
 static thread_call_t save_call;
 
 /* The writer's own: touched only by the one thread call (THREAD_CALL_OPTIONS_ONCE). */
@@ -84,6 +89,19 @@ static uint64_t save_ms(void)
 
     absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
     return ns / 1000000ull;
+}
+
+static uint64_t save_us(void)
+{
+    uint64_t ns = 0;
+
+    absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+    return ns / 1000ull;
+}
+
+static uint32_t save_us32(uint64_t from, uint64_t to)
+{
+    return to > from && to - from < UINT32_MAX ? (uint32_t)(to - from) : (to > from ? UINT32_MAX : 0u);
 }
 
 /* The three conditions, once: this is a debug kernel (the file is not built otherwise), the word is 1, and the device tree says Erista. */
@@ -120,7 +138,9 @@ void switch_save_exec(void)
     if (os_atomic_load(&save_enabled, acquire) != 0 || !save_gate()) {
         return;
     }
-    call = thread_call_allocate_with_options(save_writer, NULL, THREAD_CALL_PRIORITY_LOW, THREAD_CALL_OPTIONS_ONCE);
+    /* Not LOW (priority 4, Clutch's BG bucket, which may wait 250 ms to run each time an fsync wakes it): IN waits 37.5 ms and
+     * the writer runs a few ms per 30 s. Not KERNEL (81): nothing here needs to preempt a program. */
+    call = thread_call_allocate_with_qos(save_writer, NULL, THREAD_QOS_USER_INITIATED, THREAD_CALL_OPTIONS_ONCE);
     if (call == NULL) {
         printf("SwitchStatusFile: off, no thread call\n");
         return;
@@ -170,13 +190,24 @@ void switch_save_stall_note(const char *text)
     lck_spin_unlock(&save_lock);
 }
 
+/* diag/proc.c, once per process per round: the CPU time it has used and, from the round before, the interval. */
+void switch_save_proc_note(const char *name, int pid, uint64_t cpu_ms, bool known, uint64_t delta_ms, uint64_t span_ms)
+{
+    if (os_atomic_load(&save_enabled, relaxed) == 0) {
+        return;
+    }
+    lck_spin_lock(&save_lock);
+    switch_save_proc_put(save_pub.procs, &save_pub.nprocs, name, pid, known, cpu_ms, delta_ms, span_ms);
+    lck_spin_unlock(&save_lock);
+}
+
 /*
  * status.c's look, after it has composed its pages and released every lock of its own. `periodic` is true on every
  * SWITCH_SAVE_PERIOD_MS look.
  */
 void switch_save_look(struct switch_status_text pages[SWITCH_STATUS_PAGES][SWITCH_STATUS_LINES],
-                      const struct switch_tally *tally, uint64_t now_ms, uint64_t boot_complete_ms, uint32_t looks,
-                      bool periodic)
+                      const struct switch_tally *tally, const struct switch_save_machine *machine, uint64_t now_ms,
+                      uint64_t boot_complete_ms, uint32_t looks, bool periodic)
 {
     static bool boot_complete_seen;
     struct save_stats stats;
@@ -188,6 +219,7 @@ void switch_save_look(struct switch_status_text pages[SWITCH_STATUS_PAGES][SWITC
     lck_spin_lock(&save_lock);
     memcpy(save_pub.pages, pages, sizeof(save_pub.pages));
     memcpy(&save_pub.tally, tally, sizeof(save_pub.tally));
+    save_pub.machine = *machine;
     save_pub.publish_ms = now_ms;
     save_pub.boot_complete_ms = boot_complete_ms;
     save_pub.looks = looks;
@@ -210,6 +242,9 @@ void switch_save_look(struct switch_status_text pages[SWITCH_STATUS_PAGES][SWITC
     }
     asked = os_atomic_load(&save_asked, relaxed);
     if (asked != 0 || os_atomic_load(&save_hint, relaxed) != 0) {
+        if (os_atomic_load(&save_io_since_ms, relaxed) == 0) {
+            os_atomic_cmpxchg(&save_enter_us, 0, save_us(), relaxed);
+        }
         thread_call_enter(save_call);
     }
 }
@@ -227,7 +262,7 @@ static uint32_t save_read_boot_no(const char *path, vfs_context_t ctx)
     }
     if (vn_rdwr(UIO_READ, vp, (caddr_t)&h, (int)sizeof(h), 0, UIO_SYSSPACE, IO_NOAUTH, vfs_context_ucred(ctx), &resid,
                 vfs_context_proc(ctx)) == 0 && resid == 0 && memcmp(h.magic, SWITCH_SAVE_MAGIC, sizeof(h.magic)) == 0 &&
-        h.version == SWITCH_SAVE_VERSION) {
+        h.version >= SWITCH_SAVE_VERSION_MIN && h.version <= SWITCH_SAVE_VERSION) {
         boot_no = h.boot_no;
     }
     vnode_close(vp, FREAD, ctx);
@@ -236,11 +271,12 @@ static uint32_t save_read_boot_no(const char *path, vfs_context_t ctx)
 
 /* The I/O of one request; returns the number of slots written. `*error`, `*stage`, `*fsync_rc` and `*short_write` say how it went. */
 static unsigned int save_io(const struct switch_save_plan *plan, int32_t *error, int32_t *stage, int32_t *fsync_rc,
-                            bool *short_write)
+                            bool *short_write, struct switch_save_phases *phases)
 {
     vfs_context_t ctx = vfs_context_kernel();
     vnode_t vp = NULLVP;
     unsigned int written = 0;
+    uint64_t began = save_us(), mark;
     int rc;
 
     if (!save_file_chosen) {
@@ -251,6 +287,8 @@ static unsigned int save_io(const struct switch_save_plan *plan, int32_t *error,
     *stage = SWITCH_SAVE_STAGE_OPEN;
     rc = vnode_open(save_file_index == 0 ? SAVE_FILE_0 : SAVE_FILE_1,
                     O_CREAT | FREAD | FWRITE | O_NOFOLLOW | (save_file_chosen ? 0 : O_TRUNC), 0600, 0, &vp, ctx);
+    mark = save_us();
+    phases->open_us = save_us32(began, mark);
     if (rc != 0) {
         *error = rc;
         return 0;
@@ -284,6 +322,8 @@ static unsigned int save_io(const struct switch_save_plan *plan, int32_t *error,
         }
         written++;
     }
+    began = save_us();
+    phases->write_us = save_us32(mark, began);
     if (*error == 0) {
         *stage = SWITCH_SAVE_STAGE_FSYNC;
         *fsync_rc = VNOP_FSYNC(vp, MNT_WAIT, ctx);
@@ -291,7 +331,10 @@ static unsigned int save_io(const struct switch_save_plan *plan, int32_t *error,
             *error = *fsync_rc;
         }
     }
+    mark = save_us();
+    phases->fsync_us = save_us32(began, mark);
     rc = vnode_close(vp, FREAD | FWRITE, ctx);
+    phases->close_us = save_us32(mark, save_us());
     if (rc != 0 && *error == 0) {
         *error = rc;
         *stage = SWITCH_SAVE_STAGE_CLOSE;
@@ -307,7 +350,8 @@ static void save_writer(__unused thread_call_param_t p0, __unused thread_call_pa
     int32_t error = 0, stage = SWITCH_SAVE_STAGE_NONE, fsync_rc = 0;
     bool short_write = false;
     unsigned int written = 0;
-    uint64_t start, end;
+    uint64_t start, end, enter_us = os_atomic_xchg(&save_enter_us, 0, relaxed), cpu0, runnable0, cpu1, runnable1;
+    struct switch_save_phases phases = {0};
 
     save_state.mounted = os_atomic_load(&save_mounted, acquire) != 0;
     reasons = switch_save_take(&save_state, save_ms(), asked);
@@ -326,11 +370,17 @@ static void save_writer(__unused thread_call_param_t p0, __unused thread_call_pa
     plan = switch_save_plan_for(&save_state, reasons);
     start = save_ms();
     os_atomic_store(&save_io_since_ms, start != 0 ? start : 1, relaxed);
-    written = save_io(&plan, &error, &stage, &fsync_rc, &short_write);
+    phases.wait_us = enter_us != 0 ? save_us32(enter_us, save_us()) : 0u;
+    switch_save_thread_times(&cpu0, &runnable0);
+    written = save_io(&plan, &error, &stage, &fsync_rc, &short_write, &phases);
+    switch_save_thread_times(&cpu1, &runnable1);
     end = save_ms();
+    phases.cpu_us = save_us32(0, (cpu1 - cpu0) / 1000ull);
+    phases.runq_us = runnable1 - runnable0 > cpu1 - cpu0 ? save_us32(0, ((runnable1 - runnable0) - (cpu1 - cpu0)) / 1000ull) : 0u;
     os_atomic_store(&save_io_since_ms, 0, relaxed);
     switch_save_result(&save_state, end, reasons, &plan, written, error, stage, fsync_rc, short_write,
                        (uint32_t)(end - start));
+    switch_save_phases_note(&save_state, &phases);
     os_atomic_store(&save_hint, save_state.pending != 0 ? 1u : 0u, relaxed);
     lck_spin_lock(&save_lock);
     save_stats = (struct save_stats){.requests = save_state.requests, .ok = save_state.ok, .failed = save_state.failed,

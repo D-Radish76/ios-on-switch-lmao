@@ -10,6 +10,7 @@ the records around it are still read. Exit status: 0 when a record was read, 1 w
 """
 
 import argparse
+import re
 import struct
 import sys
 import zlib
@@ -21,7 +22,7 @@ HEADER_BYTES = 256
 BODY_MAX = SLOT_BYTES - HEADER_BYTES
 PINS = 4
 MAGIC = b'SWSTAT01'
-HEADER = struct.Struct('<8sII6I3Q2I8I3i3I40s40s48x')
+HEADER = struct.Struct('<8sII6I3Q2I8I3i3I40s40s7I20x')
 CRC_OFFSET = 64
 
 FIELDS = (
@@ -29,7 +30,9 @@ FIELDS = (
     'uptime_ms', 'publish_ms', 'boot_complete_ms', 'crc', 'looks',
     'requests', 'ok', 'failed', 'shorts', 'event_writes', 'ring_wraps', 'dropped', 'consecutive_fails',
     'last_errno', 'last_fsync', 'last_stage', 'max_io_ms', 'last_io_ms', 'retry_ms', 'boot_uuid', 'kernel_uuid',
+    'io_wait_us', 'io_open_us', 'io_write_us', 'io_fsync_us', 'io_close_us', 'io_cpu_us', 'io_runq_us',
 )
+VERSIONS = (1, 2)  # 1 is run 6's: the phase words are zero there and are shown as unknown
 
 REASONS = ((0x01, 'first'), (0x02, 'first-crash'), (0x04, 'first-exit'), (0x08, 'boot-complete'), (0x10, 'periodic'),
            (0x20, 'crash'), (0x40, 'exit'))
@@ -59,7 +62,7 @@ def check_slot(raw):
     fields = dict(zip(FIELDS, HEADER.unpack_from(raw)))
     fields['boot_uuid'] = fields['boot_uuid'].split(b'\0', 1)[0].decode('ascii', 'replace')
     fields['kernel_uuid'] = fields['kernel_uuid'].split(b'\0', 1)[0].decode('ascii', 'replace')
-    if fields['magic'] != MAGIC or fields['version'] != 1:
+    if fields['magic'] != MAGIC or fields['version'] not in VERSIONS:
         return 'magic', None
     if fields['header_bytes'] != HEADER_BYTES or fields['body_bytes'] > BODY_MAX:
         return 'length', None
@@ -147,6 +150,54 @@ def print_scan(scan, out):
         out.write('  %4d %4d %9.1f %-22s %6d ms %6d ms %4d ms looks %d%s%s\n' %
                   (r.seq, r.slot, r.uptime_ms / 1000, r.reasons, r.last_io_ms, r.max_io_ms, r.uptime_ms - r.publish_ms, r.looks,
                    flag, done))
+    print_phases(scan, out)
+    print_load(scan, out)
+
+
+def print_phases(scan, out):
+    """How the request before each record divided, in ms. Version 1 records (run 6) do not have them."""
+    rows = [r for r in scan.records if r.version >= 2]
+    if not rows:
+        return
+    out.write('  the request before each record, ms: wait for the writer, open, writes, fsync, close; its own CPU time and time '
+              'on a run queue (wall time not in any of these was sleeping)\n')
+    out.write('  %4s %9s %8s %8s %8s %8s %8s %8s %8s\n' % ('seq', 'io', 'wait', 'open', 'write', 'fsync', 'close', 'cpu', 'runq'))
+    for r in rows:
+        out.write('  %4d %9d %8.1f %8.1f %8.1f %8.1f %8.1f %8.1f %8.1f\n' % (
+            r.seq, r.last_io_ms, r.io_wait_us / 1000, r.io_open_us / 1000, r.io_write_us / 1000, r.io_fsync_us / 1000,
+            r.io_close_us / 1000, r.io_cpu_us / 1000, r.io_runq_us / 1000))
+
+
+PROC = re.compile(r'^PROC (\S+) (\d+) CPU (\d+)(?: MS \+(\d+) IN (\d+))? ?(FIRST )?MS$', re.M)
+SD = re.compile(r'^SD RQ (\d+) MIB (\d+) BUSY (\d+) OF (\d+) MS MAXLAT (\d+) US ERR (\d+)$', re.M)
+FEWHY = re.compile(r'^FEWHY (\d+)$', re.M)
+WHY = ((1, 'vsync armed'), (2, 'flip pending'), (4, 'flip replaced'), (8, 'copy drawing'), (16, 'frame held'),
+       (32, 'kick deferred'), (64, 'present deferred'))
+
+
+def print_load(scan, out):
+    """What each record's LOAD lines say: process CPU, the card's busy share, why the display wants its frame end."""
+    shown = False
+    for r in scan.records:
+        procs = PROC.findall(r.body)
+        sd = SD.search(r.body)
+        why = FEWHY.search(r.body)
+        if not (procs or sd or why):
+            continue
+        if not shown:
+            out.write('  load at each record\n')
+            shown = True
+        parts = []
+        for name, pid, cpu, delta, span, first in procs:
+            parts.append('%s[%s] cpu %s ms%s' % (name, pid, cpu, ' (+%s in %s ms)' % (delta, span) if delta else ' (first look)'))
+        if sd:
+            rq, mib, busy, wall, lat, err = (int(x) for x in sd.groups())
+            parts.append('SD %d requests %d MiB busy %d of %d ms (%d%%) longest %d us errors %d' % (
+                rq, mib, busy, wall, busy * 100 // wall if wall else 0, lat, err))
+        if why:
+            bits = int(why.group(1))
+            parts.append('frame end wanted by: %s' % (', '.join(n for b, n in WHY if bits & b) or 'nothing'))
+        out.write('  %4d %5.1f s  %s\n' % (r.seq, r.uptime_ms / 1000, '; '.join(parts)))
 
 
 def pick(scans, which):

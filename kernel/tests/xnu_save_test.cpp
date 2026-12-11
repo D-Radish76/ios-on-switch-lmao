@@ -1,6 +1,6 @@
-// kernel/switch/diag/save.h, the decisions of SwitchSave: the 8 KiB record a status file holds, which slot a write takes, the
-// pinned early records, the event limits, what failed I/O does to the writes after it; and save.c, the hooks and the
-// kern_exec.c call as text (the three gates, no panic, no I/O in a hook or under a lock).
+// kernel/switch/diag/save.h, the decisions of SwitchSave: the 8 KiB record a status file holds (version 2, and run 6's version 1),
+// which slot a write takes, the pinned early records, the event limits, what failed I/O does to the writes after it, the body
+// and its worst case. xnu_save_source_test.cpp reads save.c as text.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -78,6 +78,25 @@ protected:
         xnu_save_mount(true);
     }
 };
+} // namespace
+
+namespace {
+std::string ComposeBody(bool load, const xnu_save_machine &m, unsigned stalls, size_t stall_len, bool *cut)
+{
+    std::vector<char> out(C.body_bytes + 1);
+    const std::string stall(stall_len, 's');
+    const char *lines[] = {stall.c_str(), stall.c_str(), stall.c_str(), stall.c_str(), stall.c_str()};
+    const size_t n = load ? xnu_save_compose_load(out.data(), C.body_bytes, cut, lines, stalls, &m)
+                          : xnu_save_compose(out.data(), C.body_bytes, cut, lines, stalls);
+    return std::string(out.data(), n);
+}
+
+uint32_t Word(const Slot &s, size_t at)
+{
+    uint32_t v;
+    std::memcpy(&v, s.data() + at, sizeof(v));
+    return v;
+}
 } // namespace
 
 TEST(SaveLayout, ASlotIs8KiBAndAFileIsOneMiBOf128)
@@ -518,139 +537,114 @@ TEST(SaveGate, OnlyTheEristaRowPasses)
 
 // ---- the source -------------------------------------------------------------------------------------------------------
 
-TEST(SaveSource, TheWholeFileIsDebugOnlyAndIsBuiltIntoTheExitObject)
+TEST_F(SaveTest, TheHeaderCarriesTheLastRequestsPhasesAtTheirOffsets)
 {
-    const std::string save = switch_ios::test::SourceText("../switch/diag/save.c");
-    const auto debug = save.find("#if DEVELOPMENT || DEBUG");
-    ASSERT_NE(debug, std::string::npos);
-    EXPECT_LT(debug, save.find("static "));
-    EXPECT_LT(debug, save.find("save_gate"));
-    EXPECT_NE(save.rfind("#endif /* DEVELOPMENT || DEBUG */"), std::string::npos);
-    const std::string objects = switch_ios::test::SourceText("../switch/objects.bzl");
-    EXPECT_NE(objects.find("(\"bsd/kern/kern_exit.c\", \"diag/save.c\", [])"), std::string::npos);
+    const xnu_save_phases p = {.wait_us = 250000, .open_us = 1200, .write_us = 3400, .fsync_us = 4189000, .close_us = 80,
+                               .cpu_us = 6100, .runq_us = 120000};
+    xnu_save_phases_note(&p);
+    const Slot s = Build(C.periodic, 5);
+    const xnu_save_header_view h = xnu_save_header_get(s.data());
+    EXPECT_EQ(h.version, 2u);
+    EXPECT_EQ(h.io_wait_us, 250000u);
+    EXPECT_EQ(h.io_open_us, 1200u);
+    EXPECT_EQ(h.io_write_us, 3400u);
+    EXPECT_EQ(h.io_fsync_us, 4189000u);
+    EXPECT_EQ(h.io_close_us, 80u);
+    EXPECT_EQ(h.io_cpu_us, 6100u);
+    EXPECT_EQ(h.io_runq_us, 120000u);
+    EXPECT_EQ(Word(s, 208), 250000u) << "the Mac reader reads them from 208, in this order";
+    EXPECT_EQ(Word(s, 220), 4189000u);
+    EXPECT_EQ(Word(s, 232), 120000u);
+    EXPECT_EQ(Word(s, 236), 0u) << "the rest of the 256 bytes is still reserved";
+    EXPECT_EQ(xnu_save_check(s.data()), 1);
 }
 
-TEST(SaveSource, ItIsOffUnlessTheBootArgIsOneAndTheDeviceTreeNamesAnErista)
+TEST_F(SaveTest, ARecordWithNoPhasesYetHasThemZero)
 {
-    const std::string save = switch_ios::test::SourceText("../switch/diag/save.c");
-    const std::string gate = switch_ios::test::Body(save, "static bool save_gate(void)");
-    const auto arg = gate.find("PE_parse_boot_argn(\"switch-status-file\"");
-    const auto tree = gate.find("SecureDTLookupEntry");
-    const auto board = gate.find("switch_save_board_allows(switch_board_by_compatible(");
-    ASSERT_NE(arg, std::string::npos);
-    ASSERT_NE(board, std::string::npos);
-    EXPECT_LT(arg, tree);
-    EXPECT_LT(tree, board);
-    EXPECT_NE(gate.find("word != 1"), std::string::npos);
-    const std::string exec = switch_ios::test::Body(save, "void switch_save_exec(void)");
-    EXPECT_LT(exec.find("save_gate()"), exec.find("thread_call_allocate_with_options"));
-    EXPECT_LT(exec.find("thread_call_allocate_with_options"), exec.find("os_atomic_store(&save_enabled, 1"));
+    const Slot s = Build(C.first, 0);
+    const xnu_save_header_view h = xnu_save_header_get(s.data());
+    EXPECT_EQ(h.io_fsync_us + h.io_cpu_us + h.io_runq_us + h.io_wait_us, 0u);
 }
 
-TEST(SaveSource, NoHookDoesFileIoOrWaitsAndEachReturnsWhenNotEnabled)
+TEST_F(SaveTest, RunSixsVersionOneRecordsStillCheckAndTheirPhasesReadAsZero)
 {
-    const std::string save = switch_ios::test::SourceText("../switch/diag/save.c");
-    for (const char *signature : {"void switch_save_data_mounted(void)", "void switch_save_note_crash(void)",
-                                  "void switch_save_note_exit(const char *name)", "void switch_save_stall_note(const char *text)"}) {
-        const std::string body = switch_ios::test::Body(save, signature);
-        for (const char *forbidden : {"vnode_", "vn_rdwr", "VNOP_", "thread_call_enter", "IOSleep", "msleep", "os_log", "printf"})
-            EXPECT_EQ(body.find(forbidden), std::string::npos) << signature << " " << forbidden;
+    const xnu_save_phases p = {.wait_us = 9, .open_us = 9, .write_us = 9, .fsync_us = 9, .close_us = 9, .cpu_us = 9, .runq_us = 9};
+    xnu_save_phases_note(&p);
+    Slot s = Build(C.periodic, 5);
+    xnu_save_make_v1(s.data());
+    EXPECT_EQ(xnu_save_check(s.data()), 1) << "a v1 record is whole";
+    const xnu_save_header_view h = xnu_save_header_get(s.data());
+    EXPECT_EQ(h.version, 1u);
+    EXPECT_EQ(h.io_fsync_us, 0u);
+    EXPECT_EQ(h.seq, 1u);
+    Slot v3 = Build(C.periodic, 5);
+    v3[8] = 3;
+    EXPECT_EQ(xnu_save_check(v3.data()), 2) << "a version this code does not know is not a record";
+    Slot v0 = Build(C.periodic, 5);
+    v0[8] = 0;
+    EXPECT_EQ(xnu_save_check(v0.data()), 2);
+}
+
+TEST_F(SaveTest, TheLoadLinesCarryTheProcessesTheCardAndTheDisplayWhenThereAreSome)
+{
+    xnu_save_procs_reset();
+    xnu_save_proc_put("lsd", 100, true, 64653, 40, 30100);
+    xnu_save_proc_put("datamigrator", 104, false, 55, 0, 0);
+    const xnu_save_machine m = {.sd_known = true, .sd_requests = 12345, .sd_mib = 456, .sd_busy_ms = 5200, .sd_wall_ms = 95000,
+                                .sd_max_latency_us = 5000, .sd_errors = 0, .display_known = true, .frame_end_why = 3};
+    bool cut = true;
+    const std::string body = ComposeBody(true, m, 0, 0, &cut);
+    EXPECT_FALSE(cut);
+    for (const char *needle : {"\nLOAD\n", "PROC lsd 100 CPU 64653 MS +40 IN 30100 MS\n", "PROC datamigrator 104 CPU 55 FIRST MS\n",
+                               "SD RQ 12345 MIB 456 BUSY 5200 OF 95000 MS MAXLAT 5000 US ERR 0\n", "FEWHY 3\n"})
+        EXPECT_NE(body.find(needle), std::string::npos) << needle;
+    EXPECT_LT(body.find("PAGE 3"), body.find("\nLOAD\n"));
+    EXPECT_LT(body.find("\nLOAD\n"), body.find("\nNAMES\n")) << "before the lists that grow in a crash storm";
+    xnu_save_machine none = {};
+    const std::string bare = ComposeBody(true, none, 0, 0, &cut);
+    EXPECT_NE(bare.find("SD NONE\n"), std::string::npos);
+    EXPECT_NE(bare.find("FEWHY NONE\n"), std::string::npos);
+    const std::string without = ComposeBody(false, none, 0, 0, &cut);
+    EXPECT_EQ(without.find("LOAD"), std::string::npos) << "run 6's body is unchanged when there is no machine";
+    xnu_save_procs_reset();
+}
+
+TEST_F(SaveTest, ARoundOfTheSameNameReplacesItsRowAndASeventhNameIsDropped)
+{
+    xnu_save_procs_reset();
+    xnu_save_proc_put("lsd", 100, false, 10, 0, 0);
+    xnu_save_proc_put("lsd", 100, true, 70, 60, 30000);
+    EXPECT_EQ(xnu_save_procs_count(), 1u);
+    for (const char *name : {"a", "b", "c", "d", "e", "f"})
+        xnu_save_proc_put(name, 1, false, 1, 0, 0);
+    EXPECT_EQ(xnu_save_procs_count(), 6u);
+    xnu_save_machine m = {};
+    bool cut = false;
+    const std::string body = ComposeBody(true, m, 0, 0, &cut);
+    EXPECT_NE(body.find("PROC lsd 100 CPU 70 MS +60 IN 30000 MS"), std::string::npos);
+    EXPECT_EQ(body.find("PROC f "), std::string::npos);
+    xnu_save_procs_reset();
+}
+
+TEST_F(SaveTest, TheWorstBodyWithTheLoadLinesStillFitsInASlot)
+{
+    for (unsigned n = 0; n < 20; n++) {
+        char name[20];
+        std::snprintf(name, sizeof(name), "proc%u", n);
+        xnu_save_tally_exit(name, 100 + static_cast<int>(n), 0, 0);
+        xnu_save_tally_crash(name, 100 + static_cast<int>(n), 11, 0x180000000ull + n * 0x1000);
     }
-    for (const char *signature :
-         {"void switch_save_note_crash(void)", "void switch_save_note_exit(const char *name)", "void switch_save_stall_note(const char *text)"}) {
-        EXPECT_NE(switch_ios::test::Body(save, signature).find("save_enabled"), std::string::npos) << signature;
-    }
-}
-
-TEST(SaveSource, FileIoIsOnlyInTheWriterAndNoLockIsHeldAcrossIt)
-{
-    const std::string save = switch_ios::test::SourceText("../switch/diag/save.c");
-    const std::string look = switch_ios::test::Body(save, "void switch_save_look(");
-    for (const char *forbidden : {"vnode_", "vn_rdwr", "VNOP_"})
-        EXPECT_EQ(look.find(forbidden), std::string::npos) << forbidden;
-    std::size_t at = 0;
-    unsigned locks = 0;
-    while ((at = save.find("lck_spin_lock(&save_lock);", at)) != std::string::npos) {
-        const std::size_t end = save.find("lck_spin_unlock(&save_lock);", at);
-        ASSERT_NE(end, std::string::npos);
-        const std::string held = save.substr(at + 26, end - at - 26);
-        for (const char *forbidden : {"vnode_", "vn_rdwr", "VNOP_", "os_log", "printf", "thread_call", "kalloc", "lck_"})
-            EXPECT_EQ(held.find(forbidden), std::string::npos) << forbidden;
-        locks++;
-        at = end;
-    }
-    EXPECT_EQ(locks, 4u);
-    EXPECT_NE(save.find("THREAD_CALL_PRIORITY_LOW, THREAD_CALL_OPTIONS_ONCE"), std::string::npos);
-}
-
-TEST(SaveSource, NoCopyInTheFileWritesALargerSizeThanTheRowItNames)
-{
-    const std::string save = switch_ios::test::SourceText("../switch/diag/save.c");
-    EXPECT_EQ(save.find("memmove("), std::string::npos) << "the ring moves a row at a time (switch_save_stall_push)";
-    EXPECT_NE(save.find("switch_save_stall_push(save_pub.stall, &save_pub.stalls, text);"), std::string::npos);
-    const std::string header = switch_ios::test::SourceText("../switch/diag/save.h");
-    EXPECT_EQ(header.find("memmove("), std::string::npos);
-    EXPECT_NE(header.find("memcpy(ring[i - 1u], ring[i], SWITCH_SAVE_STALL_BYTES);"), std::string::npos);
-}
-
-TEST(SaveSource, NothingInTheFilePanicsAndTheWriterCountsInsteadOfStopping)
-{
-    const std::string save = switch_ios::test::SourceText("../switch/diag/save.c");
-    for (const char *forbidden : {"panic(", "assert(", "kernel_debug_string", "while (", "for (;;)"})
-        EXPECT_EQ(save.find(forbidden), std::string::npos) << forbidden;
-    const std::string writer = switch_ios::test::Body(save, "static void save_writer(__unused thread_call_param_t p0");
-    EXPECT_NE(writer.find("switch_save_result("), std::string::npos);
-    EXPECT_NE(writer.find("save_io_since_ms"), std::string::npos);
-}
-
-TEST(SaveSource, AWriterThatNeverReturnsLeavesTheLookAndTheOtherDiagnosticsRunning)
-{
-    const std::string save = switch_ios::test::SourceText("../switch/diag/save.c");
-    const std::string look = switch_ios::test::Body(save, "void switch_save_look(");
-    EXPECT_NE(look.find("thread_call_enter(save_call)"), std::string::npos) << "enter returns at once while the call runs";
-    EXPECT_NE(look.find("in I/O for"), std::string::npos) << "the periodic line says the writer is stuck in I/O, and for how long";
-    EXPECT_EQ(look.find("lck_mtx"), std::string::npos);
-    const std::string status = switch_ios::test::SourceText("../switch/diag/status.c");
-    EXPECT_NE(status.find("switch_save_look(pages, &tally_view,"), std::string::npos);
-    const std::string crash = switch_ios::test::Body(status, "void switch_status_crash(const char *name)");
-    EXPECT_NE(crash.find("switch_save_note_crash();"), std::string::npos);
-    const std::string exit = switch_ios::test::Body(status, "void switch_status_exit(");
-    EXPECT_NE(exit.find("switch_save_note_exit(name);"), std::string::npos);
-    EXPECT_NE(status.find("#define STATUS_MARKS 0"), std::string::npos);
-}
-
-TEST(SaveSource, BootCompleteAndTheFirstCrashAndExitAreAskedForOnce)
-{
-    const std::string save = switch_ios::test::SourceText("../switch/diag/save.c");
-    EXPECT_NE(save.find("SWITCH_SAVE_BOOT_COMPLETE"), std::string::npos);
-    EXPECT_NE(save.find("boot_complete_ms != 0 && !boot_complete_seen"), std::string::npos);
-    EXPECT_NE(save.find("before == 0 ? SWITCH_SAVE_FIRST_CRASH : SWITCH_SAVE_CRASH"), std::string::npos);
-    EXPECT_NE(save.find("before == 0 ? SWITCH_SAVE_FIRST_EXIT : SWITCH_SAVE_EXIT"), std::string::npos);
-    EXPECT_NE(save.find("slot == SWITCH_STATUS_BACKBOARDD || slot == SWITCH_STATUS_SPRINGBOARD"), std::string::npos);
-}
-
-TEST(SaveSource, TheStallReportsAreKeptAfterTheirLocksAreReleased)
-{
-    const std::string stall = switch_ios::test::SourceText("../switch/diag/stall.c");
-    EXPECT_EQ(switch_ios::test::Count(stall, "switch_save_stall_note(l.text);"), 2u);
-    const auto note = stall.find("switch_save_stall_note(l.text);");
-    const auto release = stall.rfind("simple_unlock(&stall_lock);", note);
-    ASSERT_NE(release, std::string::npos);
-    EXPECT_LT(release, note);
-}
-
-TEST(SaveSource, TheKernelCallsItOnlyOnceDataIsMountedAndAddsNoPanic)
-{
-    for (const char *tree : {"../xnu-10063.141.1/bsd/kern/kern_exec.c", "../xnu-12377.121.6/bsd/kern/kern_exec.c"}) {
-        const std::string exec = switch_ios::test::SourceText(tree);
-        const auto mount_panic = exec.find("panic(\"offline scratch Data mount failed: %d\", data_error);");
-        const auto nvram = exec.find("(void)switch_nvram_data_mounted();");
-        const auto save = exec.find("switch_save_data_mounted();");
-        ASSERT_NE(mount_panic, std::string::npos);
-        ASSERT_NE(save, std::string::npos);
-        EXPECT_LT(mount_panic, nvram) << tree;
-        EXPECT_LT(nvram, save) << tree;
-        EXPECT_EQ(switch_ios::test::Count(exec, "switch_save_data_mounted();"), 1u) << tree;
-        EXPECT_EQ(exec.substr(nvram, save - nvram), "(void)switch_nvram_data_mounted();\n#if DEVELOPMENT || DEBUG\n\textern void switch_save_data_mounted(void);\n\t") << tree;
-    }
+    xnu_save_procs_reset();
+    for (const char *name : {"abcdefghijklmno", "bcdefghijklmnop", "cdefghijklmnopq", "defghijklmnopqr", "efghijklmnopqrs",
+                             "fghijklmnopqrst"})
+        xnu_save_proc_put(name, 2147483647, true, UINT64_MAX, UINT64_MAX, UINT64_MAX);
+    const xnu_save_machine m = {.sd_known = true, .sd_requests = UINT64_MAX, .sd_mib = UINT64_MAX, .sd_busy_ms = UINT64_MAX,
+                                .sd_wall_ms = UINT64_MAX, .sd_max_latency_us = UINT64_MAX, .sd_errors = UINT64_MAX,
+                                .display_known = true, .frame_end_why = 127};
+    bool cut = true;
+    const std::string body = ComposeBody(true, m, 5, C.stall_bytes - 1, &cut);
+    EXPECT_FALSE(cut) << "worst case " << body.size() << " of " << C.body_bytes;
+    EXPECT_LT(body.size(), C.body_bytes);
+    EXPECT_EQ(switch_ios::test::Count(body, std::string(C.stall_bytes - 1, 's')), C.stall_lines);
+    xnu_save_procs_reset();
 }

@@ -3235,6 +3235,9 @@ public:
         out->rotated = rotated;
         out->double_buffered = doubleBuffer;
         out->direct_on = directOn;
+        out->frame_end_why = (vsyncArmed ? 1u : 0u) | (ring.pending != kNoBuffer ? 2u : 0u) |
+                             (ring.superseded != kNoBuffer ? 4u : 0u) | (ring.drawing != kNoBuffer ? 8u : 0u) |
+                             (ring.held != kNoBuffer ? 16u : 0u) | (kickDeferred ? 32u : 0u) | (presentDeferred ? 64u : 0u);
     }
 #endif
 

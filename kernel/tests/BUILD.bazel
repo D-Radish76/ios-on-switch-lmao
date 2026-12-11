@@ -23,9 +23,11 @@
 #   xnu_tally_test           kernel/switch/diag/tally.h: the run's exits and crashes by name and by fault, the first and last
 #                            crash, the fault most crashes share, the exits of backboardd and SpringBoard, and the two strip
 #                            pages that show them; that the hooks pass the registers and tally.c is debug only
-#   xnu_save_test            kernel/switch/diag/save.h: the status file's records (layout, CRC, partial and corrupt slots), which
-#                            slot a write takes, pinned early records, the event limit, failures and retries; that save.c is
-#                            debug only, gated three ways, never panics and keeps no lock across I/O; the kern_exec.c hooks
+#   xnu_save_test            kernel/switch/diag/save.h: the status file's records (layout, CRC, partial and corrupt slots, run 6's
+#                            version 1), which slot a write takes, pinned early records, the event limit, failures and retries,
+#                            the phase times and the LOAD lines, the worst case body
+#   xnu_save_source_test     save.c as text: debug only, gated three ways, never panics, keeps no lock across I/O, the writer's
+#                            phases and priority; the kern_exec.c hooks, the card and display exports
 #   xnu_render_senders_test  osfmk/ipc/switch_render_senders.h's table and line: the render server's senders by
 #                            process, largest first, with their rates and top ids, the rest as others
 #   xnu_render_senders_source_test  ipc_kmsg_send counts a message under its destination port's lock, only for the
@@ -386,6 +388,12 @@ copy_file(
     out = "save.h",
 )
 
+copy_file(
+    name = "switch_save_body",
+    src = "//kernel/switch:diag/save_body.h",
+    out = "save_body.h",
+)
+
 # The real save.c, compiled for the host against stand-ins for the kernel headers it includes and with the copies turned into the
 # checked builtins (save_fortify.h). Compile only: a copy that overflows its destination, or a call that does not match a
 # kernel prototype, fails the build of this target.
@@ -402,6 +410,7 @@ host_shims(
         "kern/debug.h",
         "kern/locks.h",
         "kern/thread_call.h",
+        "mach/thread_policy.h",
         "os/log.h",
         "os/atomic_private.h",
         "pexpert/device_tree.h",
@@ -421,6 +430,7 @@ host_library(
     name = "save_c",
     srcs = [
         "save.h",
+        "save_body.h",
         "status.h",
         "tally.h",
         "//kernel/switch:diag/save.c",
@@ -441,6 +451,7 @@ host_library(
     name = "save",
     srcs = [
         "save.h",
+        "save_body.h",
         "status.h",
         "tally.h",
         "xnu_save_harness.c",
@@ -457,17 +468,27 @@ host_library(
 host_test(
     name = "xnu_save_test",
     srcs = ["xnu_save_test.cpp"],
+    deps = [":save"],
+)
+
+host_test(
+    name = "xnu_save_source_test",
+    srcs = ["xnu_save_source_test.cpp"],
     data = [
+        "//drivers/NativeMobileDisplay:NativeLegacyDisplay.cpp",
+        "//drivers/NativeSwitchBlock:NativeSwitchBlock.cpp",
         "//kernel/switch:diag/crash.c",
+        "//kernel/switch:diag/proc.c",
         "//kernel/switch:diag/save.c",
         "//kernel/switch:diag/save.h",
+        "//kernel/switch:diag/save_body.h",
+        "//kernel/switch:diag/save_sched.c",
         "//kernel/switch:diag/stall.c",
         "//kernel/switch:diag/status.c",
         "//kernel/switch:objects.bzl",
         "//kernel/xnu-10063.141.1/bsd:kern/kern_exec.c",
         "//kernel/xnu-12377.121.6/bsd:kern/kern_exec.c",
     ],
-    deps = [":save"],
 )
 
 # --- kernel/switch/sched/stats.h ------------------------------------------------------------------------------------------

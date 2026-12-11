@@ -30,6 +30,8 @@ typedef void (*thread_call_func_t)(thread_call_param_t, thread_call_param_t);
 #define THREAD_CALL_PRIORITY_LOW 2
 #define THREAD_CALL_OPTIONS_ONCE 1
 thread_call_t thread_call_allocate_with_options(thread_call_func_t func, thread_call_param_t p0, int priority, int options);
+#define THREAD_QOS_USER_INITIATED 5
+thread_call_t thread_call_allocate_with_qos(thread_call_func_t func, thread_call_param_t p0, int qos_tier, int options);
 bool thread_call_enter(thread_call_t call);
 
 uint64_t mach_absolute_time(void);
@@ -45,6 +47,8 @@ int printf(const char *format, ...) __attribute__((format(printf, 1, 2)));
 #define os_atomic_or(p, v, order) ((void)(*(p) |= (v)))
 #define os_atomic_inc_orig(p, order) ((*(p))++)
 #define os_atomic_xchg(p, v, order) __atomic_exchange_n((p), (v), __ATOMIC_RELAXED)
+#define os_atomic_cmpxchg(p, e, v, order) \
+    ({ __typeof__(*(p)) expected_ = (e); __atomic_compare_exchange_n((p), &expected_, (v), false, __ATOMIC_RELAXED, __ATOMIC_RELAXED); })
 
 enum { kSuccess = 0 };
 typedef void *DTEntry;

@@ -16,6 +16,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "save_body.h"
 #include "status.h"
 #include "tally.h"
 
@@ -27,11 +28,10 @@
 #define SWITCH_SAVE_PINS         4u
 #define SWITCH_SAVE_PLAN_MAX     (SWITCH_SAVE_PINS + 1u)
 #define SWITCH_SAVE_UUID_BYTES   40u
-#define SWITCH_SAVE_STALL_LINES  5u
-#define SWITCH_SAVE_STALL_BYTES  600u
 
-#define SWITCH_SAVE_MAGIC   "SWSTAT01"
-#define SWITCH_SAVE_VERSION 1u
+#define SWITCH_SAVE_MAGIC       "SWSTAT01"
+#define SWITCH_SAVE_VERSION     2u /* v2 fills the header's phase times (offsets 208 to 235); v1 (run 6) has them zero */
+#define SWITCH_SAVE_VERSION_MIN 1u
 
 /* Why a record was written. The first four are pins; PERIODIC, CRASH and EXIT go to the ring. */
 #define SWITCH_SAVE_FIRST         0x01u
@@ -78,9 +78,20 @@ struct switch_save_header {
     uint32_t max_io_ms, last_io_ms, retry_ms;
     char boot_uuid[SWITCH_SAVE_UUID_BYTES];
     char kernel_uuid[SWITCH_SAVE_UUID_BYTES];
-    uint8_t reserved[SWITCH_SAVE_HEADER_BYTES - 208u];
+    uint32_t io_wait_us, io_open_us, io_write_us, io_fsync_us, io_close_us, io_cpu_us, io_runq_us;
+    uint8_t reserved[SWITCH_SAVE_HEADER_BYTES - 236u];
 };
 _Static_assert(sizeof(struct switch_save_header) == SWITCH_SAVE_HEADER_BYTES, "the header is 256 bytes");
+
+/*
+ * How the last request's wall time divided, microseconds: from the look asking for the writer to its first instruction (0 when
+ * the ask came while it was busy), then open, writes, fsync and close; `cpu` is the writer thread's own run time over the
+ * request and `runq` the time it was runnable and not on a CPU (runnable time minus cpu, within a scheduling quantum, 0 if the
+ * two clocks disagree). Wall time not in any of them was spent sleeping: on the volume or on a lock.
+ */
+struct switch_save_phases {
+    uint32_t wait_us, open_us, write_us, fsync_us, close_us, cpu_us, runq_us;
+};
 
 /* The writer's state, which only the writer touches. */
 struct switch_save_state {
@@ -92,6 +103,7 @@ struct switch_save_state {
     uint32_t requests, ok, failed, shorts, event_writes, writes, dropped, consecutive_fails;
     int32_t last_errno, last_fsync, last_stage;
     uint32_t max_io_ms, last_io_ms;
+    struct switch_save_phases last_phases;
     uint64_t retry_at_ms, last_event_ms;
 };
 
@@ -276,6 +288,11 @@ static inline void switch_save_result(struct switch_save_state *s, uint64_t now_
     }
 }
 
+static inline void switch_save_phases_note(struct switch_save_state *s, const struct switch_save_phases *p)
+{
+    s->last_phases = *p;
+}
+
 /*
  * The stall ring: `ring` holds up to SWITCH_SAVE_STALL_LINES lines of SWITCH_SAVE_STALL_BYTES, oldest first. A full ring drops
  * its oldest line; a line longer than a row is cut. Each copy is one row into one row, so no copy leaves the row it writes.
@@ -297,101 +314,6 @@ static inline void switch_save_stall_push(char ring[SWITCH_SAVE_STALL_LINES][SWI
     memcpy(ring[*count], text, n);
     ring[*count][n] = '\0';
     (*count)++;
-}
-
-/* A bounded body: lines are appended whole, and a line that does not fit is left out and marks the body cut. */
-struct switch_save_body {
-    char *text;
-    uint32_t cap, at;
-    bool cut;
-};
-
-static inline void switch_save_line(struct switch_save_body *b, const char *line)
-{
-    const size_t n = strlen(line);
-
-    if (b->cut || n + 1u > b->cap - b->at) {
-        b->cut = true;
-        return;
-    }
-    memcpy(b->text + b->at, line, n);
-    b->at += (uint32_t)n;
-    b->text[b->at++] = '\n';
-}
-
-static inline void switch_save_text_line(struct switch_save_body *b, const struct switch_status_text *t)
-{
-    switch_save_line(b, t->text);
-}
-
-/*
- * The body of a record: the strip's three pages as the strip shows them, then what the screen has no room for: every name's
- * exits and crashes with how its last exit ended, every fault signature (a line for the count and one for the fault), the
- * crash and exit totals the table could not hold, and the last stall lines, oldest first.
- */
-struct switch_save_view {
-    const struct switch_status_text (*pages)[SWITCH_STATUS_LINES];
-    const struct switch_tally *tally;
-    const char (*stall)[SWITCH_SAVE_STALL_BYTES];
-    unsigned int stalls;
-};
-
-static inline void switch_save_compose(struct switch_save_body *b, const struct switch_save_view *v)
-{
-    struct switch_status_text t;
-
-    for (unsigned int page = 0; page < SWITCH_STATUS_PAGES; page++) {
-        t = (struct switch_status_text){.at = 0};
-        switch_status_str(&t, "PAGE ");
-        switch_status_dec(&t, page + 1u);
-        switch_save_text_line(b, &t);
-        for (unsigned int i = 0; i < SWITCH_STATUS_LINES; i++) {
-            switch_save_text_line(b, &v->pages[page][i]);
-        }
-    }
-    switch_save_line(b, "NAMES");
-    for (unsigned int n = 0; n < v->tally->used_names; n++) {
-        const struct switch_tally_name *name = &v->tally->names[n];
-
-        t = (struct switch_status_text){.at = 0};
-        switch_status_str(&t, name->name);
-        switch_status_str(&t, " E");
-        switch_status_dec(&t, name->exits);
-        switch_status_str(&t, " C");
-        switch_status_dec(&t, name->crashes);
-        switch_status_str(&t, name->last_signal != 0 ? " S" : " X");
-        switch_status_dec(&t, (uint64_t)(name->last_signal != 0 ? name->last_signal : name->last_code));
-        switch_save_text_line(b, &t);
-    }
-    t = (struct switch_status_text){.at = 0};
-    switch_status_str(&t, "UNLISTED EXIT ");
-    switch_status_dec(&t, v->tally->other_exits);
-    switch_status_str(&t, " CRASH ");
-    switch_status_dec(&t, v->tally->other_crashes);
-    switch_status_str(&t, " SIGNATURES ");
-    switch_status_dec(&t, v->tally->other_signatures);
-    switch_save_text_line(b, &t);
-    switch_save_line(b, "SIGNATURES");
-    for (unsigned int s = 0; s < v->tally->used_signatures; s++) {
-        const struct switch_tally_signature *sig = &v->tally->signatures[s];
-
-        t = (struct switch_status_text){.at = 0};
-        switch_status_str(&t, "X");
-        switch_status_dec(&t, sig->count);
-        switch_status_str(&t, " NAMES ");
-        switch_status_dec(&t, switch_tally_bits(sig->names));
-        switch_status_str(&t, " FIRST ");
-        switch_status_str(&t, sig->first_name);
-        switch_save_text_line(b, &t);
-        t = (struct switch_status_text){.at = 0};
-        switch_status_str(&t, " ");
-        switch_tally_put_fault(&t, &sig->fault);
-        switch_save_text_line(b, &t);
-    }
-    switch_save_line(b, "STALL");
-    for (unsigned int i = 0; i < v->stalls && i < SWITCH_SAVE_STALL_LINES; i++) {
-        switch_save_line(b, v->stall[i]);
-    }
 }
 
 /* What the writer knows when it builds a record. */
@@ -439,6 +361,13 @@ static inline void switch_save_build(uint8_t *slot_buf, struct switch_save_state
     h.max_io_ms = s->max_io_ms;
     h.last_io_ms = s->last_io_ms;
     h.retry_ms = s->retry_at_ms > st->uptime_ms ? (uint32_t)(s->retry_at_ms - st->uptime_ms) : 0u;
+    h.io_wait_us = s->last_phases.wait_us;
+    h.io_open_us = s->last_phases.open_us;
+    h.io_write_us = s->last_phases.write_us;
+    h.io_fsync_us = s->last_phases.fsync_us;
+    h.io_close_us = s->last_phases.close_us;
+    h.io_cpu_us = s->last_phases.cpu_us;
+    h.io_runq_us = s->last_phases.runq_us;
     if (st->boot_uuid != NULL) {
         strncpy(h.boot_uuid, st->boot_uuid, SWITCH_SAVE_UUID_BYTES - 1u);
     }
@@ -473,7 +402,8 @@ static inline enum switch_save_check switch_save_check_slot(const uint8_t *slot_
         return SWITCH_SAVE_EMPTY;
     }
     memcpy(&h, slot_buf, sizeof(h));
-    if (memcmp(h.magic, SWITCH_SAVE_MAGIC, sizeof(h.magic)) != 0 || h.version != SWITCH_SAVE_VERSION) {
+    if (memcmp(h.magic, SWITCH_SAVE_MAGIC, sizeof(h.magic)) != 0 ||
+        h.version < SWITCH_SAVE_VERSION_MIN || h.version > SWITCH_SAVE_VERSION) {
         return SWITCH_SAVE_BAD_MAGIC;
     }
     if (h.header_bytes != SWITCH_SAVE_HEADER_BYTES || h.body_bytes > SWITCH_SAVE_BODY_BYTES) {
@@ -486,7 +416,7 @@ static inline enum switch_save_check switch_save_check_slot(const uint8_t *slot_
 
 /* save.c (debug kernels): the one call the strip's look makes. The other hooks are declared in <switch/diag.h>. */
 void switch_save_look(struct switch_status_text pages[SWITCH_STATUS_PAGES][SWITCH_STATUS_LINES],
-                      const struct switch_tally *tally, uint64_t now_ms, uint64_t boot_complete_ms, uint32_t looks,
-                      bool periodic);
+                      const struct switch_tally *tally, const struct switch_save_machine *machine, uint64_t now_ms,
+                      uint64_t boot_complete_ms, uint32_t looks, bool periodic);
 
 #endif /* SWITCH_DIAG_SAVE_H */

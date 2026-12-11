@@ -1,7 +1,9 @@
 """read_status_file.py: the records of a status file, the slots that do not check out, and the runs apart.
 
 GOLDEN is a record built by kernel/switch/diag/save.h itself (the host harness, reason periodic, slot 5, boot 7, uptime
-31000 ms), so a layout that drifts between the kernel's C and this reader fails here.
+31000 ms), so a layout that drifts between the kernel's C and this reader fails here. GOLDEN is run 6's version 1 layout
+(phase words zero); GOLDEN_V2 is the same record built with the phase times 250000, 1200, 3400, 4189000, 80, 6100 and
+120000 us.
 """
 
 import io
@@ -22,20 +24,28 @@ GOLDEN = bytes.fromhex(
     '44364637323531442d424334362d333230372d414643342d4143343333304243463730310000000000000000000000000000000000000000'
     '00000000000000000000000000000000000000000000000000000000000000005041474520310a4c41554e4348440a'
 )
+GOLDEN_V2 = bytes.fromhex(
+    '5357535441543031020000000001000001000000050000000f00000010000000070000000000000018790000000000000e79000000000000'
+    'a8610000000000002a9643fa0700000000000000000000000000000000000000000000000000000000000000000000000000000000000000'
+    '0000000000000000000000000000000035423546324138372d454530352d343931452d424238452d32433938343132353437343700000000'
+    '44364637323531442d424334362d333230372d414643342d4143343333304243463730310000000090d00300b0040000480d000048eb3f00'
+    '50000000d4170000c0d4010000000000000000000000000000000000000000005041474520310a4c41554e4348440a'
+)
 BOOT = 'AAAAAAAA-0000-0000-0000-000000000001'
 
 
-def record(seq, slot, reason, uptime_ms=1000, boot_no=1, boot=BOOT, body='PAGE 1\nX\n', **counters):
+def record(seq, slot, reason, uptime_ms=1000, boot_no=1, boot=BOOT, body='PAGE 1\nX\n', version=2, phases=(0,) * 7,
+           **counters):
     """One slot as save.h builds it."""
     values = dict(requests=0, ok=0, failed=0, shorts=0, event_writes=0, ring_wraps=0, dropped=0, consecutive_fails=0,
                   last_errno=0, last_fsync=0, last_stage=0, max_io_ms=0, last_io_ms=0, retry_ms=0)
     values.update(counters)
     text = body.encode()
-    head = rsf.HEADER.pack(rsf.MAGIC, 1, 256, seq, slot, len(text), reason, boot_no, 0, uptime_ms, uptime_ms - 5, 0, 0, 3,
+    head = rsf.HEADER.pack(rsf.MAGIC, version, 256, seq, slot, len(text), reason, boot_no, 0, uptime_ms, uptime_ms - 5, 0, 0, 3,
                            *[values[k] for k in ('requests', 'ok', 'failed', 'shorts', 'event_writes', 'ring_wraps',
                                                  'dropped', 'consecutive_fails', 'last_errno', 'last_fsync', 'last_stage',
                                                  'max_io_ms', 'last_io_ms', 'retry_ms')],
-                           boot.encode(), b'D6F7251D-0000')
+                           boot.encode(), b'D6F7251D-0000', *phases)
     raw = bytearray(head + text)
     raw.extend(bytes(rsf.SLOT_BYTES - len(raw)))
     raw[64:68] = struct.pack('<I', zlib.crc32(bytes(raw)))
@@ -77,6 +87,53 @@ class ReadStatusFileTest(unittest.TestCase):
         self.assertEqual(fields['boot_uuid'], '5B5F2A87-EE05-491E-BB8E-2C9841254747')
         self.assertEqual(fields['kernel_uuid'], 'D6F7251D-BC46-3207-AFC4-AC4330BCF701')
         self.assertEqual(fields['boot_complete_ms'], 25000)
+
+    def test_run_sixs_version_one_record_still_reads_and_has_no_phases(self):
+        raw = GOLDEN + bytes(rsf.SLOT_BYTES - len(GOLDEN))
+        scan = self.scan(image({5: raw}))
+        self.assertEqual(scan.records[0].version, 1)
+        self.assertEqual(scan.records[0].io_fsync_us, 0)
+        status, out = self.run_tool(self.write('status-0.bin', image({5: raw})))
+        self.assertEqual(status, 0)
+        self.assertNotIn('the request before each record', out)
+
+    def test_the_version_two_layout_is_the_one_the_kernels_c_writes(self):
+        verdict, fields = rsf.check_slot(GOLDEN_V2 + bytes(rsf.SLOT_BYTES - len(GOLDEN_V2)))
+        self.assertEqual(verdict, 'ok')
+        self.assertEqual(fields['version'], 2)
+        self.assertEqual([fields[k] for k in ('io_wait_us', 'io_open_us', 'io_write_us', 'io_fsync_us', 'io_close_us',
+                                              'io_cpu_us', 'io_runq_us')],
+                         [250000, 1200, 3400, 4189000, 80, 6100, 120000])
+        self.assertEqual(fields['boot_uuid'], '5B5F2A87-EE05-491E-BB8E-2C9841254747')
+
+    def test_a_version_this_reader_does_not_know_is_not_a_record(self):
+        for version in (0, 3):
+            self.assertEqual(rsf.check_slot(record(1, 0, 1, version=version))[0], 'magic')
+
+    def test_the_phases_print_per_record_and_a_mixed_file_prints_only_the_new_ones(self):
+        old = record(1, 0, 1, version=1)
+        new = record(2, 4, 0x10, uptime_ms=63300, requests=1, ok=1, last_io_ms=4189, max_io_ms=4189,
+                     phases=(250000, 1200, 3400, 4100000, 80, 6100, 120000))
+        status, out = self.run_tool(self.write('status-0.bin', image({0: old, 4: new})))
+        self.assertEqual(status, 0)
+        self.assertIn('the request before each record', out)
+        self.assertRegex(out, r'\n\s+2\s+4189\s+250\.0\s+1\.2\s+3\.4\s+4100\.0\s+0\.1\s+6\.1\s+120\.0\n')
+        self.assertNotRegex(out, r'\n\s+1\s+0\s+0\.0\s+0\.0\s+0\.0')
+
+    def test_the_load_lines_are_summarised_for_each_record(self):
+        body = ('PAGE 1\nX\nLOAD\nPROC lsd 100 CPU 64653 MS +40 IN 30100 MS\nPROC datamigrator 104 CPU 55 FIRST MS\n'
+                'SD RQ 12345 MIB 456 BUSY 5200 OF 95000 MS MAXLAT 5000 US ERR 0\nFEWHY 0\nNAMES\n')
+        status, out = self.run_tool(self.write('status-0.bin', image({0: record(1, 0, 1, uptime_ms=95100, body=body)})))
+        self.assertEqual(status, 0)
+        self.assertIn('lsd[100] cpu 64653 ms (+40 in 30100 ms)', out)
+        self.assertIn('datamigrator[104] cpu 55 ms (first look)', out)
+        self.assertIn('SD 12345 requests 456 MiB busy 5200 of 95000 ms (5%) longest 5000 us errors 0', out)
+        self.assertIn('frame end wanted by: nothing', out)
+
+    def test_the_display_reasons_are_named(self):
+        body = 'LOAD\nSD NONE\nFEWHY 6\n'
+        status, out = self.run_tool(self.write('status-0.bin', image({0: record(1, 0, 1, body=body)})))
+        self.assertIn('frame end wanted by: flip pending, flip replaced', out)
 
     def test_the_golden_body_and_our_own_builder_agree_on_the_crc(self):
         mine = record(1, 5, 0x10, uptime_ms=31000, boot_no=7, body='PAGE 1\nLAUNCHD\n',

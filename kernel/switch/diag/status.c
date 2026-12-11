@@ -51,6 +51,8 @@ void switch_status_look(thread_call_param_t p0, thread_call_param_t p1);
 #define STATUS_MARKS 0
 
 extern bool switch_display_status(struct switch_boot_display *out) __attribute__((weak));
+extern bool switch_sd_status(uint64_t *requests, uint64_t *bytes, uint64_t *busy_ns, uint64_t *wall_ns,
+                             uint64_t *max_latency_ns, uint64_t *errors) __attribute__((weak));
 
 static SIMPLE_LOCK_DECLARE(status_lock, 0);
 static thread_call_t status_call;
@@ -233,6 +235,26 @@ static void status_display(struct switch_status_display *out)
     out->rotated = d.rotated != 0;
     out->double_buffered = d.double_buffered != 0;
     out->direct_on = d.direct_on != 0;
+    out->frame_end_why = d.frame_end_why;
+}
+
+/* What the saved record carries besides the strip: the card's counters and the display's frame end reasons. */
+static void status_machine(const struct switch_status_display *display, struct switch_save_machine *out)
+{
+    uint64_t requests, bytes, busy_ns, wall_ns, max_latency_ns, errors;
+
+    *out = (struct switch_save_machine){0};
+    out->display_known = display->known;
+    out->frame_end_why = display->frame_end_why;
+    if (switch_sd_status != NULL && switch_sd_status(&requests, &bytes, &busy_ns, &wall_ns, &max_latency_ns, &errors)) {
+        out->sd_known = true;
+        out->sd_requests = requests;
+        out->sd_mib = bytes >> 20;
+        out->sd_busy_ms = busy_ns / 1000000ull;
+        out->sd_wall_ms = wall_ns / 1000000ull;
+        out->sd_max_latency_us = max_latency_ns / 1000ull;
+        out->sd_errors = errors;
+    }
 }
 
 /* SWITCH_MARK_USER's bits: SpringBoard, backboardd, the display driver owns the scanout, it showed a frame. */
@@ -248,6 +270,7 @@ void switch_status_look(__unused thread_call_param_t p0, __unused thread_call_pa
     static struct switch_status_proc procs[SWITCH_STATUS_PROCS];
     static struct switch_status_text others;
     static struct switch_tally tally_view;
+    static struct switch_save_machine machine;
     static struct switch_status_text pages[SWITCH_STATUS_PAGES][SWITCH_STATUS_LINES];
     static unsigned int looks, stage_seen;
     static bool previous_known;
@@ -334,7 +357,8 @@ void switch_status_look(__unused thread_call_param_t p0, __unused thread_call_pa
             switch_power_trail_mark(SWITCH_MARK_USER | stage);
         }
     }
-    switch_save_look(pages, &tally_view, now_ns / 1000000ull, boot_ns / 1000000ull, looks,
+    status_machine(&view.display, &machine);
+    switch_save_look(pages, &tally_view, &machine, now_ns / 1000000ull, boot_ns / 1000000ull, looks,
                      looks % SWITCH_SAVE_LOOKS == 0);
     if (looks++ % STATUS_LOG_EVERY == 0) {
         for (unsigned int page = 0; page < SWITCH_STATUS_PAGES; page++) {

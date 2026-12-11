@@ -53,6 +53,8 @@ struct xnu_save_header_view {
     int last_errno, last_fsync, last_stage;
     unsigned max_io_ms, last_io_ms, retry_ms;
     char boot_uuid[40], kernel_uuid[40];
+    unsigned io_wait_us, io_open_us, io_write_us, io_fsync_us, io_close_us, io_cpu_us, io_runq_us;
+    unsigned version;
 };
 struct xnu_save_header_view xnu_save_header_get(const uint8_t *slot_buf);
 size_t xnu_save_header_bytes(void);
@@ -69,6 +71,26 @@ void xnu_save_tally_exit(const char *name, int pid, int signal, int code);
 void xnu_save_tally_crash(const char *name, int pid, int signal, uint64_t pc);
 /* The body the kernel composes from three pages, the tally and `stalls` lines; returns its length, `cut` set when it did not fit. */
 size_t xnu_save_compose(char *out, size_t capacity, bool *cut, const char *const *stall, unsigned stalls);
+
+struct xnu_save_machine {
+    bool sd_known;
+    uint64_t sd_requests, sd_mib, sd_busy_ms, sd_wall_ms, sd_max_latency_us, sd_errors;
+    bool display_known;
+    unsigned frame_end_why;
+};
+void xnu_save_procs_reset(void);
+void xnu_save_proc_put(const char *name, int pid, bool known, uint64_t cpu_ms, uint64_t delta_ms, uint64_t span_ms);
+unsigned xnu_save_procs_count(void);
+/* As xnu_save_compose, with the LOAD lines: the machine and the rows xnu_save_proc_put kept. */
+size_t xnu_save_compose_load(char *out, size_t capacity, bool *cut, const char *const *stall, unsigned stalls,
+                             const struct xnu_save_machine *machine);
+
+struct xnu_save_phases {
+    unsigned wait_us, open_us, write_us, fsync_us, close_us, cpu_us, runq_us;
+};
+void xnu_save_phases_note(const struct xnu_save_phases *phases);
+/* A record the way run 6's kernel built it: version 1, the phase bytes zero, the CRC over that. */
+void xnu_save_make_v1(uint8_t *slot_buf);
 
 #ifdef __cplusplus
 }

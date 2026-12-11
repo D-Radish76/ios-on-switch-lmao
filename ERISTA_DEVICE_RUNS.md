@@ -360,3 +360,13 @@ Owner, 2026-12-11 11:52 JST, run 6 card log and status counters (the decode was 
 | Observed, 63.3 s | `DISP DRIVER OVL 0 SWZ 0 SW 3 PR 3 DI 3 GC 0 BY 0 UF 0 RJ 0 RF 0 FE 14 HW ROT DBL DIR` |
 | Observed, 95.1 s | `DISP DRIVER OVL 0 SWZ 0 SW 4 PR 4 DI 4 GC 0 BY 0 UF 0 RJ 0 RF 0 FE 15 HW ROT DBL DIR` |
 | Not established | the cause of the stop of the status file (needs the writer's own phase times), and everything after 95.1 s |
+
+Owner, 2026-12-11 12:17 JST, `logd` disassembled on the Mac from the IPSW (LC_UUID `F65F3793-7045-37BC-ACAC-47B490488799`, source version 1510.140.4, `__TEXT` at `0x100000000`; the UUID is the one in the earlier error log):
+
+| | |
+| --- | --- |
+| Observed, disassembly | the function at `0x100019D40` calls `open` (`0x100019D68`) with flags `0x00100100`, `O_RDONLY | O_NOFOLLOW | O_DIRECTORY`; a result of -1 goes to `0x100019DB0`, which reads errno and calls `__os_assumes_log` (`0x100019DD8`); the assertion address `logd + 0x19DDC` is the instruction after that call. The close failure path joins the same call. On success it calls `0x100009A6C`, which runs `__os_trace_fdscandir_b` |
+| Observed, disassembly | four callers pass a path: `os_trace_sysprefsdir_path` (`0x100007A0C`), `os_trace_app_cryptex_sysprefsdir_path` (`0x100007A30`), `os_trace_os_cryptex_sysprefsdir_path` (`0x100007A58`) and `os_trace_intprefsdir_path` (`0x100007A8C`, development builds only). All four use the format `%s/Subsystems` |
+| Established | the assertion is the failed open of a logging profile directory, `<prefs dir>/Subsystems`, not `tracev3` persistence. The failing errno is 2 in the earlier log, so ENOENT is likely but the call's errno was not read from the binary |
+| Not established | which of the four directories is missing, whether the same assertion occurs on the emulator, and whether it has anything to do with logd not flushing. The project's own material keeps no emulator `logd` log and no logd source; it only names `/private/var/preferences/Logging/Subsystems/` (the `/Library/Preferences/Logging` of this device) for its profile files, and `drivers/NativeMobileDisplay/logging` copies iOS 27's `/System/Library/Preferences/Logging/Subsystems` profile |
+| Decision | no patch to logd and no directory created: nothing here ties the assertion to the missing log. A directory that is missing on a real device too (the development build one, the cryptex ones before they are mounted) would raise the same assertion there |

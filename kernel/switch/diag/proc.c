@@ -25,6 +25,7 @@
  * boot; past the last, one line says so.
  */
 
+#include <switch/diag.h>
 #include <switch/sched.h>
 #include <switch/xnu.h>
 
@@ -371,6 +372,7 @@ static void proc_report_task(const struct proc_target *tg, unsigned int quota, u
     switch_proc_pick_threads(infos, used, &proc_seen, now_ns, quota, &picks);
     d = switch_proc_note(&proc_pids, tg->pid, proc_round, cpu_ns, now_ns);
     switch_task_name(tg->task, process, sizeof(process));
+    switch_save_proc_note(process, tg->pid, cpu_ns / 1000000ull, d.known, d.cpu_ns / 1000000ull, d.span_ns / 1000000ull);
     switch_stall_put(&h, "%s[%d] cpu %llu ms", process, tg->pid, cpu_ns / 1000000ull);
     if (d.known) {
         switch_stall_put(&h, " (+%llu ms in %llu.%llu s)", d.cpu_ns / 1000000ull, d.span_ns / 1000000000ull,

@@ -141,6 +141,14 @@ struct xnu_save_header_view xnu_save_header_get(const uint8_t *slot_buf)
     v.max_io_ms = h.max_io_ms;
     v.last_io_ms = h.last_io_ms;
     v.retry_ms = h.retry_ms;
+    v.io_wait_us = h.io_wait_us;
+    v.io_open_us = h.io_open_us;
+    v.io_write_us = h.io_write_us;
+    v.io_fsync_us = h.io_fsync_us;
+    v.io_close_us = h.io_close_us;
+    v.io_cpu_us = h.io_cpu_us;
+    v.io_runq_us = h.io_runq_us;
+    v.version = h.version;
     memcpy(v.boot_uuid, h.boot_uuid, sizeof(v.boot_uuid));
     memcpy(v.kernel_uuid, h.kernel_uuid, sizeof(v.kernel_uuid));
     return v;
@@ -218,7 +226,49 @@ void xnu_save_tally_crash(const char *name, int pid, int signal, uint64_t pc)
     switch_tally_crash(&book, name, pid, &f, 1000);
 }
 
-size_t xnu_save_compose(char *out, size_t capacity, bool *cut, const char *const *stall, unsigned stalls)
+static struct switch_save_proc proc_rows[SWITCH_SAVE_PROCS];
+static unsigned int proc_count;
+
+void xnu_save_procs_reset(void)
+{
+    memset(proc_rows, 0, sizeof(proc_rows));
+    proc_count = 0;
+}
+
+void xnu_save_proc_put(const char *name, int pid, bool known, uint64_t cpu_ms, uint64_t delta_ms, uint64_t span_ms)
+{
+    switch_save_proc_put(proc_rows, &proc_count, name, pid, known, cpu_ms, delta_ms, span_ms);
+}
+
+unsigned xnu_save_procs_count(void)
+{
+    return proc_count;
+}
+
+void xnu_save_phases_note(const struct xnu_save_phases *p)
+{
+    const struct switch_save_phases phases = {.wait_us = p->wait_us, .open_us = p->open_us, .write_us = p->write_us,
+                                              .fsync_us = p->fsync_us, .close_us = p->close_us, .cpu_us = p->cpu_us,
+                                              .runq_us = p->runq_us};
+
+    switch_save_phases_note(&state, &phases);
+}
+
+void xnu_save_make_v1(uint8_t *slot_buf)
+{
+    struct switch_save_header h;
+
+    memcpy(&h, slot_buf, sizeof(h));
+    h.version = 1;
+    memset(&h.io_wait_us, 0, sizeof(h.io_wait_us) * 7);
+    h.crc = 0;
+    memcpy(slot_buf, &h, sizeof(h));
+    h.crc = switch_save_crc32(0, slot_buf, SWITCH_SAVE_SLOT_BYTES);
+    memcpy(slot_buf + offsetof(struct switch_save_header, crc), &h.crc, sizeof(h.crc));
+}
+
+static size_t compose(char *out, size_t capacity, bool *cut, const char *const *stall, unsigned stalls,
+                      const struct switch_save_machine *machine)
 {
     static struct switch_status_text pages[SWITCH_STATUS_PAGES][SWITCH_STATUS_LINES];
     static char lines[SWITCH_SAVE_STALL_LINES][SWITCH_SAVE_STALL_BYTES];
@@ -238,11 +288,29 @@ size_t xnu_save_compose(char *out, size_t capacity, bool *cut, const char *const
     {
         const struct switch_save_view view = {.pages = (const struct switch_status_text (*)[SWITCH_STATUS_LINES])pages,
                                               .tally = &book, .stall = (const char (*)[SWITCH_SAVE_STALL_BYTES])lines,
-                                              .stalls = stalls};
+                                              .stalls = stalls, .machine = machine, .procs = proc_rows,
+                                              .nprocs = proc_count};
 
         switch_save_compose(&b, &view);
     }
     out[b.at] = 0;
     *cut = b.cut;
     return b.at;
+}
+
+size_t xnu_save_compose(char *out, size_t capacity, bool *cut, const char *const *stall, unsigned stalls)
+{
+    return compose(out, capacity, cut, stall, stalls, NULL);
+}
+
+size_t xnu_save_compose_load(char *out, size_t capacity, bool *cut, const char *const *stall, unsigned stalls,
+                             const struct xnu_save_machine *m)
+{
+    const struct switch_save_machine machine = {.sd_known = m->sd_known, .sd_requests = m->sd_requests,
+                                                .sd_mib = m->sd_mib, .sd_busy_ms = m->sd_busy_ms,
+                                                .sd_wall_ms = m->sd_wall_ms, .sd_max_latency_us = m->sd_max_latency_us,
+                                                .sd_errors = m->sd_errors, .display_known = m->display_known,
+                                                .frame_end_why = m->frame_end_why};
+
+    return compose(out, capacity, cut, stall, stalls, &machine);
 }

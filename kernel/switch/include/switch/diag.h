@@ -6,6 +6,7 @@
 #ifndef SWITCH_DIAG_H
 #define SWITCH_DIAG_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/cdefs.h>
@@ -44,6 +45,8 @@ void switch_save_data_mounted(void);
 void switch_save_note_crash(void);
 void switch_save_note_exit(const char *name);
 void switch_save_stall_note(const char *text);
+void switch_save_proc_note(const char *name, int pid, uint64_t cpu_ms, bool known, uint64_t delta_ms, uint64_t span_ms);
+void switch_save_thread_times(uint64_t *cpu_ns, uint64_t *runnable_ns);
 /* filt_wltouch, after a successful update: a sync wait that returns at once on another wait's knote (diag/workloop.c). */
 void switch_diag_wl_touched(uint32_t command, uint32_t sfflags, uint64_t workloop, uint64_t ident, const void *waiter);
 #else
