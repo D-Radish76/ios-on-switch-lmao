@@ -153,6 +153,15 @@ class ReadStatusFileTest(unittest.TestCase):
         self.assertIn('7 requests, 5 ok, 2 failed, 1 short, in a row 2, last errno 28 at write, fsync 5, io 40 ms (longest 900), '
                       'retry in 4000 ms, 3 events dropped', out)
 
+    def test_every_record_shows_the_io_time_it_carries_and_how_late_it_was_built(self):
+        first = record(1, 0, 1, uptime_ms=2300)
+        second = record(2, 4, 2, uptime_ms=32900, requests=1, ok=1, last_io_ms=89, max_io_ms=89)
+        third = record(3, 5, 2, uptime_ms=63300, requests=2, ok=2, last_io_ms=554, max_io_ms=554)
+        status, out = self.run_tool(self.write('status-0.bin', image({0: first, 4: second, 5: third})))
+        self.assertEqual(status, 0)
+        self.assertRegex(out, r'32\.9 .*\s+89 ms\s+89 ms\s+5 ms')
+        self.assertRegex(out, r'63\.3 .*\s+554 ms\s+554 ms\s+5 ms')
+
     def test_a_folder_reads_both_files_and_the_body_options_pick_records(self):
         self.write('status-0.bin', image({0: record(1, 0, 1, body='PAGE 1\nA\n'), 1: record(2, 1, 2, body='PAGE 1\nCRASH\n')}))
         self.write('status-1.bin', image({0: record(1, 0, 1, boot_no=2, boot='BBBBBBBB-0000', body='PAGE 1\nB\n')}))

@@ -26,6 +26,10 @@ Two files, `/private/var/Switch/status-0.bin` and `status-1.bin`, of 128 slots o
 
 Each slot is one record: a 256 byte header and a text body. The header holds the magic, a record number, the slot, the reason, the boot number, the Boot UUID, the Kernel UUID, uptime in ms (no RTC), the System Boot Complete time, a CRC-32 of the whole slot, and the writer's counters (below). The body is the three strip pages as shown, every process name with its exits and crashes, every fault signature with PC, LR, FAR, ESR and slide, the crash and exit totals the tables could not hold, and the last five `SwitchStall` lines.
 
+Header offsets (little endian, from `struct switch_save_header`): magic 0, version 8, header bytes 12, record number 16, slot 20, body bytes 24, reason 28, boot number 32, flags 36, uptime ms 40 (u64), publish ms 48 (u64), Boot Complete ms 56 (u64), CRC 64, looks 68, then eight writer counters from 72 (requests, ok, failed, shorts, event writes, ring wraps, dropped, failures in a row), last errno 104, last fsync 108, last stage 112, longest I/O ms 116, last I/O ms 120, retry ms 124, Boot UUID 128, Kernel UUID 168.
+
+A record carries the counters of the writer before it, so its I/O times belong to the request before its own. Uptime minus publish is how late the writer built it.
+
 A record is whole in its slot. A write cut by power loss spoils that slot's CRC and no other, and the reader skips it.
 
 Slots 0 to 3 are written once and never again: the first record, the first crash, the first exit of backboardd or SpringBoard, and System Boot Complete. Slots 4 to 127 are a ring, oldest first. A long boot keeps its early records.

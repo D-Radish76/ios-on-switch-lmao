@@ -140,11 +140,13 @@ def print_scan(scan, out):
     first = scan.records[0]
     out.write('  boot %d, boot UUID %s, kernel UUID %s\n' % (first.boot_no, first.boot_uuid, first.kernel_uuid))
     out.write('  %s\n' % last_health(scan))
-    out.write('  %4s %4s %9s %-22s %s\n' % ('seq', 'slot', 'uptime s', 'reason', 'note'))
+    out.write('  %4s %4s %9s %-22s %8s %8s %6s %s\n' % ('seq', 'slot', 'uptime s', 'reason', 'prev io', 'max io', 'lag', 'note'))
     for r in scan.records:
         flag = ' cut' if r.flags & 1 else ''
         done = ' boot complete at %.1f s' % (r.boot_complete_ms / 1000) if r.boot_complete_ms else ''
-        out.write('  %4d %4d %9.1f %-22s looks %d%s%s\n' % (r.seq, r.slot, r.uptime_ms / 1000, r.reasons, r.looks, flag, done))
+        out.write('  %4d %4d %9.1f %-22s %6d ms %6d ms %4d ms looks %d%s%s\n' %
+                  (r.seq, r.slot, r.uptime_ms / 1000, r.reasons, r.last_io_ms, r.max_io_ms, r.uptime_ms - r.publish_ms, r.looks,
+                   flag, done))
 
 
 def pick(scans, which):
