@@ -88,7 +88,7 @@ struct Boot {
     }
 };
 
-const Boot &Run()
+const Boot &RunSaveHarness()
 {
     static const Boot boot;
     return boot;
@@ -96,13 +96,13 @@ const Boot &Run()
 
 TEST(SaveRun, TheWriterIsEnabledAtTheQosRun7Chose)
 {
-    EXPECT_TRUE(Run().enabled);
-    EXPECT_EQ(Run().qos, 5);
+    EXPECT_TRUE(RunSaveHarness().enabled);
+    EXPECT_EQ(RunSaveHarness().qos, 5);
 }
 
 TEST(SaveRun, SevenPeriodicRecordsFollowEachOtherAndNothingStopsAfterTheFourth)
 {
-    const Boot &boot = Run();
+    const Boot &boot = RunSaveHarness();
 
     for (unsigned i = 0; i < 7; i++) {
         ASSERT_TRUE(boot.ring[i].present);
@@ -118,16 +118,16 @@ TEST(SaveRun, SevenPeriodicRecordsFollowEachOtherAndNothingStopsAfterTheFourth)
 TEST(SaveRun, EveryRecordCarriesTheLoadLines)
 {
     for (unsigned i = 0; i < 7; i++) {
-        ASSERT_TRUE(Run().ring[i].present);
-        EXPECT_TRUE(Has(Run().ring[i], "LOAD\n")) << i;
-        EXPECT_TRUE(Has(Run().ring[i], "SD RQ ")) << i;
-        EXPECT_TRUE(Has(Run().ring[i], "FEWHY 3\n")) << i;
+        ASSERT_TRUE(RunSaveHarness().ring[i].present);
+        EXPECT_TRUE(Has(RunSaveHarness().ring[i], "LOAD\n")) << i;
+        EXPECT_TRUE(Has(RunSaveHarness().ring[i], "SD RQ ")) << i;
+        EXPECT_TRUE(Has(RunSaveHarness().ring[i], "FEWHY 3\n")) << i;
     }
 }
 
 TEST(SaveRun, TheLoadLinesFollowThePagesAndComeBeforeTheNames)
 {
-    const Record &r = Run().ring[3];
+    const Record &r = RunSaveHarness().ring[3];
     const size_t page3 = r.body.find("PAGE 3\n"), load = r.body.find("LOAD\n"), names = r.body.find("NAMES\n");
 
     ASSERT_TRUE(page3 != std::string::npos && load != std::string::npos && names != std::string::npos);
@@ -137,7 +137,7 @@ TEST(SaveRun, TheLoadLinesFollowThePagesAndComeBeforeTheNames)
 
 TEST(SaveRun, TheProcessLinesAreSwitchProcsLatestRound)
 {
-    const Record &first = Run().ring[0], &last = Run().ring[6];
+    const Record &first = RunSaveHarness().ring[0], &last = RunSaveHarness().ring[6];
 
     EXPECT_TRUE(Has(first, "PROC lsd 100 CPU 40 FIRST MS\n"));
     EXPECT_TRUE(Has(last, "PROC lsd 100 CPU 930 MS +150 IN 2000 MS\n"));
@@ -146,21 +146,21 @@ TEST(SaveRun, TheProcessLinesAreSwitchProcsLatestRound)
 
 TEST(SaveRun, TheCardCountersAreTheLooksCopy)
 {
-    EXPECT_TRUE(Has(Run().ring[0], "SD RQ 100 MIB 10 BUSY 500 OF 2000 MS MAXLAT 25000 US ERR 0\n"));
-    EXPECT_TRUE(Has(Run().ring[6], "SD RQ 9100 MIB 910 BUSY 45500 OF 182000 MS MAXLAT 25000 US ERR 0\n"));
+    EXPECT_TRUE(Has(RunSaveHarness().ring[0], "SD RQ 100 MIB 10 BUSY 500 OF 2000 MS MAXLAT 25000 US ERR 0\n"));
+    EXPECT_TRUE(Has(RunSaveHarness().ring[6], "SD RQ 9100 MIB 910 BUSY 45500 OF 182000 MS MAXLAT 25000 US ERR 0\n"));
 }
 
 TEST(SaveRun, EveryRecordCarriesItsPhaseWordsAfterTheFirst)
 {
-    EXPECT_EQ(Run().ring[0].header.version, 2u);
-    EXPECT_GT(Run().ring[2].header.io_cpu_us, 0u);
-    EXPECT_GT(Run().ring[2].header.io_runq_us, 0u);
+    EXPECT_EQ(RunSaveHarness().ring[0].header.version, 2u);
+    EXPECT_GT(RunSaveHarness().ring[2].header.io_cpu_us, 0u);
+    EXPECT_GT(RunSaveHarness().ring[2].header.io_runq_us, 0u);
 }
 
 TEST(SaveRun, NoLockIsLeftHeldAndEveryRequestWasSynced)
 {
-    EXPECT_TRUE(Run().balanced);
-    EXPECT_EQ(Run().fsyncs, Run().writer_runs);
+    EXPECT_TRUE(RunSaveHarness().balanced);
+    EXPECT_EQ(RunSaveHarness().fsyncs, RunSaveHarness().writer_runs);
 }
 
 // The same boot after its seventh record: the card and display unknown, a writer that does not run, a failed fsync.
@@ -170,7 +170,7 @@ struct After {
 
     After()
     {
-        const Boot &boot = Run();
+        const Boot &boot = RunSaveHarness();
         const unsigned file = boot.file;
         const uint64_t base = kFirstLookMs + kLookMs * 7 * kLooksPerRecord;
         const xnu_run_machine none{};

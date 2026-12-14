@@ -402,3 +402,11 @@ Owner, 2026-12-11 16:13 JST, run 7 card log. `log_activity.py --boot-uuid 4C7CD5
 | Established | run 7 ran about 23 minutes, so "power off came too early for a flush" is weaker than it was for run 6 (about 5 minutes). It is not ruled out: the one flush that exists came from a boot of about 87 minutes |
 | Not established | which of three: logd did not persist, the decoder missed records, or the kernel stopped early. The data does not separate them. The kernel's own file on the same volume was written, so a write to Data works |
 | Decision | no further log work and no patch to logd. Run 8 uses the status file alone: `d171002cc` puts `PROC`, `SD`, `LOAD` and `FEWHY` in every record. No new diagnostic is added. QoS 37, the safety gates, the SD transfer settings (`switch-no-sd-uhs=1`) and the single core stay. Build, card update and boot of run 8 each need their own approval |
+
+Owner, 2026-12-14 12:42 JST, the collected `tracev3` files of run 7 by size:
+
+| | |
+| --- | --- |
+| Observed | `Persist/0001` to `0003` and `0005` to `0008`: 0 bytes each. `Persist/0004`: 466 KB. `Special/0001`: 0 bytes. Of the 9 files, only `0004` (the fourth run's) holds data |
+| Established | the decode holds no run 7 record because the collected files hold no new data, not because the decoder dropped any |
+| Not established | why nothing was persisted (logd's profile directory assertion, a flush that never came, or a boot that stopped before one). No further log work and no logd patch |
