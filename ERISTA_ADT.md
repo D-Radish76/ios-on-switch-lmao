@@ -72,6 +72,12 @@ driver is not established, so they are not copied. If Erista UHS is wanted later
 the board's row, taken from a measurement of the Erista's own sampling window, not from this DTB. Before the SLEEP
 feature is enabled on the Erista, the resume path needs the same board check (it writes B01's `kTrimB01`).
 
+hekate's `sdmmc_driver.c` (read through a web fetch on 2026-12-14, to be checked on the Mac) keeps separate T210 values
+for SDMMC1: trim 2 and tap 4, against the B01 values 14 and 11 that this driver carries. The DTB's `tap-delay 4` and
+`trim-delay 2` equal the T210 pair. T210 also sets periodic pad calibration, uses 1.8 V offsets `0x7B`/`0x7B` where B01
+uses 6/6, falls back to drive codes 11 and 15 where B01 uses 8 and 8, pulls the CLK pad down, and writes the pad slew
+word `0x50000000`. None of that is in `calibratePads` or `reinitialize`.
+
 ## PMIC differences
 
 The ADT has none. The drivers do, and these are the ones that act on every board:
