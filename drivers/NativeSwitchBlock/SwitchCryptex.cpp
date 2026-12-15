@@ -29,6 +29,7 @@
 #include <sys/stat.h>
 #include <sys/ubc.h>
 #include <sys/vnode.h>
+#include <pexpert/pexpert.h>
 #include <vm/pmap.h>
 #include "SwitchClientCopy.h"
 #include "SwitchCryptex.h"
@@ -1292,7 +1293,7 @@ extern "C" int switch_cryptex_manifest_sha384(dev_t device, const char *uuid, ui
 //    kRecordAfterBootS after System Boot Complete (SpringBoard finished startup: SwitchPower's boot-done hint), and this
 //    file saves the files' ranges (file id, pages) as runs of up to kMaxRun pages (through gaps of up to kMaxGap
 //    pages), in first-read order, at most kListCapPages, next to the System image (kListSuffix; the header keys both
-//    images' id, size and mtime). A boot that has not reached SpringBoard by kRecordBackstopS after the mounts saves
+//    images' id, size and mtime). A boot that has not reached SpringBoard by gPrefetch.windowS after the mounts saves
 //    nothing: a crash loop's reads (ReportCrash symbolicating the shared cache) would be replayed on every boot after;
 //  - replay: on every later boot, right after both cryptexes are mounted, kWorkers kernel threads page the runs in, in
 //    order (vnode_pagein on the file: absent pages only, into the file's own pages, read and checked like any page-in).
@@ -1315,8 +1316,8 @@ constexpr uint64_t kInFlightBytes = static_cast<uint64_t>(3 * kMaxRun) * kPage;
 constexpr uint64_t kRecordAfterBootS = 5;
 constexpr uint64_t kListCapPages = (768ULL << 20) / kPage;
 constexpr uint32_t kLogEntries = 1u << 16;  // 2 MiB, allocated on recording boots only
-// The 11-04 boots reached SpringBoard 110-135 s after the mounts.
-constexpr uint64_t kRecordBackstopS = 180;
+// The 11-04 boots reached SpringBoard 110-135 s after the mounts, so the window defaults to 180 s
+// (kSwitchWindowDefaultS); a boot that takes longer (the Erista, the emulator's 491.8 s) sets switch-prefetch-window.
 // A prefetch read on the card this long with no other finishing was lost (they complete from the SD driver's interrupts).
 constexpr uint32_t kFlowTimeoutS = 30;
 constexpr char kListSuffix[] = ".boot-prefetch";
@@ -1354,6 +1355,7 @@ struct {
     // ioLeft: the boot's read phases still running (the replay, the recording window); at 0 the cache shrinks.
     uint32_t next = 0, done = 0, files = 0, missing = 0, workers = 0, ioLeft = 0, windowDone = 0;
     uint64_t bytes = 0, startedMs = 0;
+    uint32_t windowS = kSwitchWindowDefaultS;
     VolumeMap map[SWITCH_CRYPTEX_COUNT] = {};
 } gPrefetch;
 
@@ -1937,7 +1939,7 @@ void endBootWindow(bool complete)
     } else if (__atomic_exchange_n(&gPrefetch.log, nullptr, __ATOMIC_ACQ_REL)) {
         const uint32_t logged = switch_cluster_record_stop();
         IOLog("SwitchBootPrefetch: no System Boot Complete %llu s after the mounts: the %u reads logged are not kept\n",
-              kRecordBackstopS, logged);
+              static_cast<uint64_t>(gPrefetch.windowS), logged);
     }
     bootIoDone();
 }
@@ -1980,6 +1982,16 @@ void prefetchStart()
         IOLog("SwitchBootPrefetch: off this boot (the images' attributes)\n");
         return;
     }
+    uint64_t windowArg = 0;
+    const char *windowRefusal = nullptr;
+    const bool windowGiven = PE_parse_boot_argn("switch-prefetch-window", &windowArg, sizeof(windowArg));
+    gPrefetch.windowS = switchPrefetchWindow(windowGiven, windowArg, &windowRefusal);
+    if (windowRefusal) {
+        IOLog("SwitchBootPrefetch: switch-prefetch-window=%llu refused (%s), the window stays %u s\n", windowArg,
+              windowRefusal, gPrefetch.windowS);
+    } else if (gPrefetch.windowS != kSwitchWindowDefaultS) {
+        IOLog("SwitchBootPrefetch: the window is %u s (boot-arg switch-prefetch-window)\n", gPrefetch.windowS);
+    }
     gPrefetch.loadCall = thread_call_allocate_with_options(cpuLoad, nullptr, THREAD_CALL_PRIORITY_LOW, 0);
     gPrefetch.backstopCall = thread_call_allocate_with_options(backstop, nullptr, THREAD_CALL_PRIORITY_LOW, 0);
     gPrefetch.bootCall = thread_call_allocate_with_options(afterBoot, nullptr, THREAD_CALL_PRIORITY_LOW, 0);
@@ -1991,7 +2003,7 @@ void prefetchStart()
     // The boot's read phases: the replay (if any) and the boot's window, both before endBootWindow can run.
     gPrefetch.ioLeft = runs ? 2 : 1;
     uint64_t deadline = 0;
-    clock_interval_to_deadline(static_cast<uint32_t>(kRecordBackstopS), NSEC_PER_SEC, &deadline);
+    clock_interval_to_deadline(gPrefetch.windowS, NSEC_PER_SEC, &deadline);
     thread_call_enter_delayed(gPrefetch.backstopCall, deadline);
     gFlow.foregroundReads = gFlow.foregroundBytes = 0;
     gFlow.window = true;

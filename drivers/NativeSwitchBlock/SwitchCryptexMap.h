@@ -244,6 +244,34 @@ inline const char *switchListStale(const SwitchReplayResult &r, uint64_t capPage
     return nullptr;
 }
 
+// How long a recording boot's window stays open when System Boot Complete does not come: 180 s unless the boot-arg
+// switch-prefetch-window asks for more. The value arrives as the 64-bit number PE_parse_boot_argn reads (a negative or
+// huge one is large here), so nothing is truncated to a 32-bit second count before this check.
+constexpr uint32_t kSwitchWindowDefaultS = 180;
+constexpr uint32_t kSwitchWindowMaxS = 7200;
+
+// The window to use, and why a given value was refused (nullptr when it was absent or accepted). A refused value leaves
+// the default, so a typo never shortens or lengthens the window silently.
+inline uint32_t switchPrefetchWindow(bool present, uint64_t value, const char **refusal)
+{
+    *refusal = nullptr;
+    if (!present)
+        return kSwitchWindowDefaultS;
+    if (value < kSwitchWindowDefaultS || value > kSwitchWindowMaxS) {
+        *refusal = "outside 180 to 7200 s";
+        return kSwitchWindowDefaultS;
+    }
+    return static_cast<uint32_t>(value);
+}
+
+// Whether a recording boot keeps its log: System Boot Complete arrives `completeAtS` after the mounts and the window
+// ends `afterBootS` later, the backstop `windowS` after the mounts, and whichever comes first acts (a tie is the
+// backstop's, as thread_call_enter_delayed gives no order between equal deadlines).
+inline bool switchRecordingKept(uint64_t windowS, uint64_t completeAtS, uint64_t afterBootS)
+{
+    return completeAtS + afterBootS < windowS;
+}
+
 // Whether a saved header is a list this build replays for these images (at most maxRuns runs), or why not.
 inline const char *switchListRefusal(const SwitchListHeader &saved, const SwitchImageKey (&images)[2], uint32_t maxRuns)
 {

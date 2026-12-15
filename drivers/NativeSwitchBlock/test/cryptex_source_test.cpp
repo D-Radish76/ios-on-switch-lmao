@@ -186,3 +186,25 @@ TEST(CryptexSource, ACompletionRunsInTheKernelBand)
         body("Pending *takePending()"),
         HasSubstr("p->call = thread_call_allocate_with_options(finishRequest, p, THREAD_CALL_PRIORITY_KERNEL, 0);"));
 }
+
+// switch-prefetch-window sets how long a recording boot waits for System Boot Complete. The default, the range and the
+// 64-bit read are in SwitchCryptexMap.h (cryptex_map_test.cpp); the driver must use that code, read the value into 64
+// bits, take the window from it for the backstop, and leave the end of a recording at Boot Complete plus 5 s.
+TEST(CryptexSource, TheRecordingWindowComesFromTheBootArgOnly)
+{
+    const std::string start = body("void prefetchStart()");
+    EXPECT_THAT(start, HasSubstr("uint64_t windowArg = 0;"));
+    EXPECT_THAT(start, HasSubstr("PE_parse_boot_argn(\"switch-prefetch-window\", &windowArg, sizeof(windowArg))"));
+    EXPECT_THAT(start, HasSubstr("switchPrefetchWindow(windowGiven, windowArg, &windowRefusal)"));
+    EXPECT_THAT(start, HasSubstr("clock_interval_to_deadline(gPrefetch.windowS, NSEC_PER_SEC, &deadline);"));
+    EXPECT_THAT(cryptex(), Not(HasSubstr("kRecordBackstopS")));
+    EXPECT_THAT(body("void endBootWindow(bool complete)"), HasSubstr("if (complete) {\n        saveRecording();"));
+    EXPECT_THAT(
+        body("extern \"C\" void switch_boot_io_complete(void)"),
+        HasSubstr("clock_interval_to_deadline(static_cast<uint32_t>(kRecordAfterBootS), NSEC_PER_SEC, &deadline);"));
+    EXPECT_THAT(cryptex(), HasSubstr("constexpr uint64_t kRecordAfterBootS = 5;"));
+    // The log keeps its fixed size however long the window is: reads past it are counted and not stored.
+    EXPECT_THAT(cryptex(), HasSubstr("constexpr uint32_t kLogEntries = 1u << 16;"));
+    EXPECT_THAT(body("void saveRecording()"),
+                HasSubstr("const uint32_t entries = appended < kLogEntries ? appended : kLogEntries;"));
+}

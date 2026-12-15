@@ -70,6 +70,11 @@ Only those three spellings count. Anything else gives 1, the plain path with non
 log says `SwitchUIScale: switch-ui-scale=1.60 is not 1, 1.25 or 1.6: scale 1` (with your value), so a typo is easy
 to spot.
 
+`switch-prefetch-window=` is how many seconds after the cryptex mounts the boot prefetch waits for System Boot Complete
+before it gives up recording a list. It takes 180 to 7200 and defaults to 180. A boot that completes later than that, such as
+the emulator's at about 490 s, needs a larger value to record anything. Another value is refused and the kernel log says
+`SwitchBootPrefetch: switch-prefetch-window=... refused`.
+
 Both builds' own line is `-apfs_shared_datavolume`: Apple's AppleKeyStore reads it, and its other source, the ADT's
 `/filesystems e-apfs`, would also switch apfs.kext into a mode that hasn't run here yet.
 

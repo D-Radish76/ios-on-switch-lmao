@@ -293,6 +293,57 @@ TEST(CryptexMap, AReplayBootDropsAListThatNoLongerMatchesIt)
     EXPECT_EQ(switchListStale({cap, 0, 0}, cap, page), nullptr);
 }
 
+// switch-prefetch-window: 180 s unless the boot-arg gives 180 to 7200. PE_parse_boot_argn is read into 64 bits, so a
+// value past 32 bits (or a negative one) is large here and refused, not truncated into range.
+TEST(CryptexMap, ThePrefetchWindowIsTheDefaultUnlessAskedForInRange)
+{
+    const char *why = "unset";
+    EXPECT_EQ(switchPrefetchWindow(false, 900, &why), 180u);
+    EXPECT_EQ(why, nullptr) << "an absent boot-arg is not a refusal";
+    for (const uint64_t ok : {180ull, 181ull, 600ull, 900ull, 7199ull, 7200ull}) {
+        EXPECT_EQ(switchPrefetchWindow(true, ok, &why), ok);
+        EXPECT_EQ(why, nullptr) << ok;
+    }
+    for (const uint64_t bad : {0ull, 1ull, 179ull, 7201ull, 65536ull, 4294967296ull + 600, 4294967296ull + 180,
+                               ~0ull, ~0ull - 4ull /* -5 */, 1ull << 63}) {
+        why = nullptr;
+        EXPECT_EQ(switchPrefetchWindow(true, bad, &why), 180u) << bad;
+        EXPECT_STREQ(why, "outside 180 to 7200 s") << bad;
+    }
+    EXPECT_EQ(kSwitchWindowDefaultS, 180u);
+    EXPECT_LE(uint64_t{kSwitchWindowMaxS} * 1000000000ull, UINT64_MAX / 2) << "the deadline's nanoseconds fit";
+}
+
+// A recording boot keeps its log only if System Boot Complete plus the 5 s that follow comes before the window ends.
+// The emulator's Boot Complete is at 491.8 s; the 11-04 boots' 110 to 135 s. The default keeps the 11-04 boots as before.
+TEST(CryptexMap, ARecordingBootThatCompletesAfterTheDefaultWindowIsKeptOnlyByALongerOne)
+{
+    constexpr uint64_t after = 5;
+    EXPECT_TRUE(switchRecordingKept(180, 110, after));
+    EXPECT_TRUE(switchRecordingKept(180, 135, after));
+    EXPECT_TRUE(switchRecordingKept(180, 174, after));
+    EXPECT_FALSE(switchRecordingKept(180, 175, after)) << "the backstop wins a tie";
+    EXPECT_FALSE(switchRecordingKept(180, 176, after));
+    EXPECT_FALSE(switchRecordingKept(180, 491, after)) << "the emulator's boot with the default window";
+    EXPECT_FALSE(switchRecordingKept(480, 491, after));
+    EXPECT_FALSE(switchRecordingKept(496, 491, after)) << "Boot Complete + 5 s must also fit";
+    EXPECT_TRUE(switchRecordingKept(497, 491, after));
+    EXPECT_TRUE(switchRecordingKept(600, 491, after));
+    EXPECT_TRUE(switchRecordingKept(900, 491, after));
+    EXPECT_TRUE(switchRecordingKept(kSwitchWindowMaxS, 7194, after));
+    EXPECT_FALSE(switchRecordingKept(kSwitchWindowMaxS, 7195, after));
+    EXPECT_FALSE(switchRecordingKept(900, 5000, after)) << "a boot that does not complete in time keeps nothing";
+}
+
+// The window changes nothing in the list: the format, the keys and the checks are the ones the saved-list test pins.
+TEST(CryptexMap, TheWindowDoesNotTouchTheListFormat)
+{
+    EXPECT_EQ(sizeof(SwitchListHeader), 96u);
+    EXPECT_EQ(sizeof(SwitchRun), 16u);
+    EXPECT_EQ(kSwitchListVersion, 2u);
+    EXPECT_EQ(std::memcmp(kSwitchListMagic, "SWCHPF02", 8), 0);
+}
+
 // Against a brute-force model: every VM page holding a byte of the run and of the file is paged in, nothing else, and the
 // page-in is whole VM pages. At 4 KiB VM pages it is the run itself, cut at the file's last page.
 TEST(CryptexMap, ARunPagesInTheWholeVmPagesItTouches)
