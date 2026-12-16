@@ -1,6 +1,6 @@
 # Erista: the boot prefetch list
 
-Written 2026-12-15. Source reading and host tests only. Nothing here runs on a device, writes a card or changes a board.
+Written 2026-12-15, updated 2026-12-16. Source reading and host tests only. Nothing here runs on a device, writes a card or changes a board.
 
 ## What it is
 
@@ -18,8 +18,7 @@ Complete is at 491.8 s and the Erista has not reached one, so neither could writ
 `switch-prefetch-window=<seconds>` sets the window. It takes 180 to 7200 and defaults to 180. Any other value (0, 179, 7201,
 a negative number, a number past 32 bits) is refused, the window stays 180 and the kernel log says
 `SwitchBootPrefetch: switch-prefetch-window=<value> refused`. The value is read into 64 bits so nothing is truncated into
-range. The log of a recording boot keeps its 65536 entries (2 MiB) whatever the window is; later reads are counted and not
-stored, so a long window cannot grow memory. Without the boot-arg every board and both XNU trees behave as before.
+range. The log of a recording boot keeps its 65536 entries (2 MiB) whatever the window is (next section). Without the boot-arg every board and both XNU trees behave as before.
 `cryptex_map_test` pins the range and the keep rule, `cryptex_source_test` pins the driver's use of them.
 
 ## Recording and replaying on the emulator
@@ -30,13 +29,42 @@ about speed. The recording boot needs about 600 guest seconds (`--hold 600`, abo
 1. `bazel run //tools/emu:check -- --kind=ios17 --board=erista --until gui --hold 600 --timeout 7200 --bootargs "switch-no-gpu switch-prefetch-window=900"`.
 2. In `kernel.log`: `the window is 900 s`, `no list to replay (none saved); this boot records one`, and after Boot Complete
    `recorded N runs (X MiB) of F cryptex files`. `no System Boot Complete 900 s after the mounts` means the boot was too slow.
-3. The card is opened with `snapshot=on`, so the list is gone when QEMU exits. A second boot cannot find it either. Keeping
-   it needs a change to `tools/emu/machine.py` that is not made: a qcow2 overlay in the run directory, backed by the
-   card's VMDK, in place of `snapshot=on`. The shared image stays read only. A second boot on the same overlay then shows
-   `SwitchBootPrefetch: N MiB of the cryptexes' files ... in X of Y runs` with the read ahead used and no missing file.
-4. To take the list out, `qemu-img convert -O raw overlay.qcow2 card.raw`, `hdiutil attach -imagekey
-   diskimage-class=CRawDiskImage -nomount card.raw`, and mount the Preboot volume read only with `diskutil mount readOnly`.
-   Only a copy of the image is touched.
+3. The card is opened with `snapshot=on` unless `--keep-card` is given, so the list is gone when QEMU exits. With
+   `--keep-card` (any of `boot`, `check`) the run's writes go to `card-overlay.qcow2` in the run directory, a qcow2
+   backed by the run's `card.vmdk`, which QEMU opens read only as a backing file. It needs `qemu-img` on the Mac
+   (`brew install qemu`, or `--qemu-img PATH`): the pinned tegra_qemu is built without tools. After `qemu-img info`
+   shows a qcow2 over exactly this card's VMDK at the card's size, `keep.json` records the descriptor's hash and every
+   backing file's size and mtime, and the run's end checks them again and prints a warning if one changed. The overlay
+   and `keep.json` stay after a normal end, after a kill and after a QEMU crash; a run directory that holds either is
+   refused, with or without the flag, before its card is rebuilt.
+4. After QEMU has ended, `bazel run //tools/emu:prefetch_extract -- out/emu/<run>` takes the list out. It refuses while
+   `keep.json` names a live QEMU or `lsof` shows the overlay open, and `qemu-img` opens the overlay with its image lock, so
+   a QEMU that still holds it makes the read fail. It runs `qemu-img check` (no repair), converts the iOS partition to a
+   sparse raw copy, attaches the copy with `hdiutil attach -nomount -readonly`, checks the disk's `BusProtocol` is `Disk
+   Image`, takes the one Preboot volume of the container whose store is on the copy, mounts it with `diskutil mount
+   readOnly`, copies `Switch-Staging/*.boot-prefetch` to `<run>/prefetch-extract/`, unmounts, detaches and deletes the
+   raw copy. It prints each list's runs, files, MiB and whether the checksum matches. The overlay is never written and
+   no existing copy is replaced. A copy of the iOS partition alone is attached with no partition map; if `hdiutil`
+   does not present that as an APFS container, this step fails and says so, and nothing else is changed.
+
+5. The replay boot is `... check --kind=ios17 --board=erista --until gui --hold 300 --timeout 7200 --out out/emu/<second>
+   --continue-card out/emu/<first> --package <the first run's package>`. It makes a new overlay backed by the first
+   run's overlay, which is not written (its size and mtime are checked again at the end), and boots that card: the same
+   kernel, boot files and bootargs, so `--bootargs` is refused, and `--sd` is not used. The first run must have ended,
+   have an unchanged base and pass `qemu-img check`; a run that was itself a continuation cannot be continued. In
+   `kernel.log` the replay shows as `SwitchBootPrefetch: N MiB of the cryptexes' files ... in X of Y runs`, no missing
+   file and no `saved for other cryptex images`. `prefetch_extract` also works on the second run.
+
+## When the log is full
+
+The recording log has 65536 entries. On the XNU side (`switch_cluster_record`, identical in both trees) every read of a
+cryptex file takes the next slot by an atomic increment, and a slot at or past the capacity is not written. The
+increment goes on, so the count is true. `saveRecording()` then keeps `min(count, 65536)` entries and the kernel log says
+`recorded ... (K of N reads not kept ...)` with `K` the reads past the cap plus those whose vnode was gone. So a 900 s
+window does not grow memory or fail; it keeps the first 65536 reads in time order and loses the later ones. Whether a
+900 s emulator boot reaches the cap is unknown until `grep "not kept" kernel.log` on a run. If `N` is above 65536 the
+list is a prefix of the boot, which is the part a next boot needs soonest. The cap is not raised without that number.
+The record function is the same text in both trees. No host test reads `vfs_cluster.c`, so that half is read, not pinned.
 
 ## Moving a list to the card (design, not built)
 
@@ -65,11 +93,26 @@ mounted writable. The write to the card is a separate step and needs the owner's
 
 ## Reading the card without writing
 
-`read_run_logs.sh read` copies logs from the Data volume and cannot answer two questions: is there a Launch Services
-database (`*.csstore` on Data) and is there a `.boot-prefetch` (on Preboot, with the two DMGs' size, file id and mtime). A
-read only `inventory` subcommand would take the same gates (`check_volume`, `mount_read_only`, the cleanup trap), accept
-the `Data` and `Preboot` roles, and print `find` results with size, inode and mtime for `*.csstore` or for
-`Switch-Staging`, copying nothing. It would be tested with `SWITCH_LOG_ROOT` like the existing script. It is not written.
+`tools/package/read_run_logs.sh inventory diskNsM --card diskN --role Data|Preboot` answers two questions `read` cannot:
+is there a Launch Services database on Data, and is there a `.boot-prefetch` on Preboot. It runs the same checks as
+`read` (APFS, not a snapshot, external, removable, one physical store on the card's disk, that disk not a disk image),
+and `--role` must be a role the volume lists: a Data volume with `--role Preboot`, or the reverse, is refused before any
+mount. The volume is mounted with `diskutil mount readOnly`, must report not writable, and is unmounted on every exit.
+
+Data lists `*.csstore` and paths with `LaunchServices` or `com.apple.lsd`. Preboot lists `*.boot-prefetch`, everything
+under `Switch-Staging` and `*.dmg` under a `cryptex` path. Each row is size, inode, mtime with fractions and the path
+(the inode is the file id the list's key holds). Nothing is copied or changed. `find`'s own errors are kept apart from
+"no match": a search that could not enter a folder prints what it found, says `INCOMPLETE` with the first errors and exits
+3, and never prints `no matching file`. A mount that hides root-owned folders from the Mac user shows up this way; run it
+with `sudo`. A complete search with nothing found prints `no matching file (<role> search complete)`.
+
+## What an emulator run can settle
+
+It settles function: the window is read, a list is recorded, saved, accepted by the next boot and replayed, with the
+checksum and key checks passing. It does not settle speed, because the clock is the instruction count. A boot time from
+it is not a gain on the device. A list that records and replays fine leaves the Launch Services wait and the record loss
+after 124 s where they were: those are separate problems. Moving a list to the device, writing to APFS, a device build,
+an SD update and a device boot are not part of this.
 
 ## Judging a run with a list
 

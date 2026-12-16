@@ -78,9 +78,13 @@ appear under three or more pids (a restart loop heuristic, not a verdict), and `
 lists processes only one board started and warns `CONDITIONS DIFFER` when kind, card image, build flags or hold differ.
 
 The card never changes: QEMU opens it with `snapshot=on`, so writes go to a temporary overlay and the `IOS17.SII.*`
-files and the cached base stay as they were. Each run has its own directory (`out/emu/<kind>-<board>-<time>`) and its own
-FAT clone and overlay, so the OLED and Erista runs share only read-only inputs: the image, the cached base, and the
-kernel when the flags match.
+files and the cached base stay as they were. `--keep-card` (boot and check) opens it instead on `card-overlay.qcow2` in
+the run directory, a qcow2 over the run's `card.vmdk` that outlives QEMU, needs `qemu-img` (`brew install qemu`) and is
+never replaced; `--continue-card out/emu/<run>` boots again on that run's card with a new overlay over its overlay
+(which is not written); `bazel run //tools/emu:prefetch_extract -- out/emu/<run>` copies `.boot-prefetch` out of its
+Preboot volume read only (`ERISTA_BOOT_PREFETCH.md`). Each run has its own directory (`out/emu/<kind>-<board>-<time>`)
+and its own FAT clone and overlay, so the OLED and Erista runs share only read-only inputs: the image, the cached base,
+and the kernel when the flags match.
 
 Each point is `direct`, `implied`, `unobservable` (the record could not be read) or `missing`. `--compare` takes the
 `points.json` of an `--board=oled` run with the same kind, card and flags and names each miss as the ADT's (the OLED run
@@ -120,7 +124,7 @@ when the GIC (an SGI or SPI) or the legacy interrupt controller (TMR10-13) has s
 The SD card is a 2 TiB VMDK of flat extents. It holds hekate's hybrid MBR and GPT, a FAT with the run's boot files
 and `bootargs.txt`, and the iOS partition, which maps straight onto the install image from `bazel run //:image`
 (`out/sd/switchroot/ios/IOS<NN>.SII.*` in this checkout or the main one, else
-`~/Library/Caches/switch-ios/sd-<build>/switchroot/ios/`). QEMU writes to a snapshot overlay, so a run
+`~/Library/Caches/switch-ios/sd-<build>/switchroot/ios/`). QEMU writes to a snapshot overlay (or a kept qcow2 over it), so a run
 never changes the image. The card is 2 TiB rather than the real 1 TB because QEMU only takes power-of-two cards.
 
 The GPU (patch 0030) answers our TegraGM20B kext's bring-up with synthesized firmware: the PMU's ACR load and

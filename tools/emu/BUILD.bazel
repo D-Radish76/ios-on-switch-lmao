@@ -35,6 +35,7 @@ py_library(
         "gpucheck.py",
         "gpulog.py",
         "hekate.py",
+        "keepcard.py",
         "machine.py",
         "monitor.py",
         "gui.py",
@@ -221,6 +222,29 @@ py_test(
 py_library(
     name = "boot_lib",
     srcs = ["boot.py"],
+    deps = [":emu_lib"],
+)
+
+# bazel run //tools/emu:prefetch_extract -- out/emu/<run>: .boot-prefetch out of a --keep-card run, read only.
+py_binary(
+    name = "prefetch_extract",
+    srcs = ["prefetch_extract.py"],
+    deps = [":emu_lib"],
+)
+
+py_test(
+    name = "keepcard_test",
+    srcs = ["keepcard_test.py"],
+    deps = [":boot_lib"],
+)
+
+py_test(
+    name = "prefetch_extract_test",
+    srcs = [
+        "prefetch_extract.py",
+        "prefetch_extract_test.py",
+    ],
+    data = ["//drivers/NativeSwitchBlock:SwitchCryptex.cpp"],
     deps = [":emu_lib"],
 )
 

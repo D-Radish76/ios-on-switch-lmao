@@ -18,7 +18,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from tools.emu import machine, qemu, report, sdcard
+from tools.emu import keepcard, machine, qemu, report, sdcard
 from tools.emu.monitor import Monitor, socket_path
 from tools.install import stages
 
@@ -124,6 +124,8 @@ def run_machine(
     command = machine.command(run, inputs)
     with (run / 'qemu.log').open('w') as log:
         process = subprocess.Popen(command, cwd=run, stdout=log, stderr=subprocess.STDOUT)
+    if inputs.overlay:
+        keepcard.started(run, process.pid)
     try:
         while not inputs.qmp.exists() and process.poll() is None:
             time.sleep(0.1)
@@ -147,7 +149,10 @@ def run_machine(
     finally:
         if process.poll() is None:
             process.kill()
+            process.wait()
         shutil.rmtree(inputs.qmp.parent, ignore_errors=True)
+        if inputs.overlay:
+            print(keepcard.finished(run, process.returncode == 0))
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -160,6 +165,16 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument('--kernel', type=Path, help="--package's prelinked kernel, for the live kernel log")
     parser.add_argument('--bazel-flag', action='append', default=[], help="a flag for the board's package build")
     parser.add_argument('--qemu', type=Path, help='this qemu-system-aarch64 instead of the cached build')
+    parser.add_argument(
+        '--keep-card', action='store_true', help='keep the run\'s card writes in <run>/card-overlay.qcow2 (README)'
+    )
+    parser.add_argument('--qemu-img', type=Path, help='--keep-card: this qemu-img instead of the one on PATH')
+    parser.add_argument(
+        '--continue-card',
+        type=Path,
+        metavar='RUN',
+        help="--keep-card on RUN's kept card (its kernel, boot files and bootargs), with RUN's overlay not written",
+    )
     parser.add_argument('--mttcg', action='store_true', help='one host thread per core, guest time from the clock')
 
 
@@ -172,9 +187,17 @@ def prepare(args: argparse.Namespace) -> tuple[Path, machine.Inputs]:
     binary = caller_path(args.qemu).resolve() if args.qemu else qemu.ensure()
     run = (caller_path(args.out) if args.out else workspace() / 'out/emu' / f'{args.kind}-{args.board}-{time.strftime("%Y%m%d-%H%M%S")}').resolve()
     run.mkdir(parents=True, exist_ok=True)
+    keepcard.refuse_existing(run)
+    parent = caller_path(args.continue_card).resolve() if getattr(args, 'continue_card', None) else None
+    keep = getattr(args, 'keep_card', False) or parent
+    img = keepcard.qemu_img(caller_path(args.qemu_img) if getattr(args, 'qemu_img', None) else None) if keep else None
+    if parent:
+        card = keepcard.continue_from(parent, img, args.board, args.bootargs)
     (run / 'board.txt').write_text(f'{args.board}\n')
     image = None if args.sd == 'none' else caller_path(args.sd) if args.sd else default_image(args.kind)
-    card = sdcard.card_for_run(image, run, card_files(package, run, args.bootargs))
+    if not parent:
+        card = sdcard.card_for_run(image, run, card_files(package, run, args.bootargs))
+    overlay = keepcard.create(run, card, img, parent) if img else None
     inputs = machine.Inputs(
         qemu=binary,
         package=package,
@@ -183,6 +206,7 @@ def prepare(args: argparse.Namespace) -> tuple[Path, machine.Inputs]:
         qmp=socket_path(),
         kernel=kernel,
         icount=not args.mttcg,
+        overlay=overlay,
     )
     return run, inputs
 

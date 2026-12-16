@@ -18,6 +18,7 @@ class Inputs:
     qmp: Path
     kernel: Path | None = None
     icount: bool = True
+    overlay: Path | None = None  # --keep-card: a qcow2 over `sd` that keeps the run's writes (keepcard.py)
 
 
 def _load(path: str, address: int) -> list[str]:
@@ -71,6 +72,8 @@ def command(run: Path, inputs: Inputs) -> list[str]:
         # interrupts that had not been lost: kernel work at priority 92-95 filled all four cores past TegraI2C's
         # deadline while its work loop (81) waited. shift=0 makes guest CPU time about the A57's.
         args += ['-icount', 'shift=0']
-    if inputs.sd:
+    if inputs.sd and inputs.overlay:
+        args += ['-drive', f'if=sd,index=0,format=qcow2,file={inputs.overlay}']
+    elif inputs.sd:
         args += ['-drive', f'if=sd,index=0,format=vmdk,file={inputs.sd},snapshot=on']
     return args

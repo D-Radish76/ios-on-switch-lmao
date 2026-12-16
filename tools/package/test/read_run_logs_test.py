@@ -108,6 +108,29 @@ else:
 '''
 
 
+DATA_LS = {
+    'mobile/Library/Caches/com.apple.LaunchServices-134.csstore': b'database',
+    'mobile/Library/Caches/com.apple.LaunchServices/Cache/x.db': b'cache',
+    'root/Library/Caches/com.apple.LaunchServices-134.csstore': b'root database',
+    'db/lsd/com.apple.lsdschemes.plist': b'schemes',
+    'mobile/Library/Preferences/com.apple.lsd.plist': b'lsd prefs',
+}
+PREBOOT = {
+    'Switch-Staging/044-76034-038.dmg.boot-prefetch': b'list',
+    'Switch-Staging/044-76034-038.dmg': b'cryptex 1',
+    'Switch-Staging/141-10410-227.dmg': b'cryptex 2',
+    'UUID/cryptex1/current/os.dmg': b'os cryptex',
+    'UUID/boot/kernelcache': b'kernel',
+    'UUID/System/Library/x.plist': b'x',
+}
+PREBOOT_LISTED = set(PREBOOT) - {'UUID/boot/kernelcache', 'UUID/System/Library/x.plist'}
+FAKE_FIND = '''#!/bin/bash
+printf './mobile/Library/Caches/com.apple.LaunchServices-134.csstore\\0'
+echo "find: './root': Permission denied" >&2
+exit 1
+'''
+
+
 def lay(root, files):
     for name, data in files.items():
         path = Path(root, name)
@@ -160,6 +183,8 @@ class ReadRunLogsTest(unittest.TestCase):
         tmp = Path(self.tmp.name)
         self.root = tmp / 'data'
         self.out = tmp / 'out'
+        self.scratch = tmp / 'scratch'
+        self.scratch.mkdir()
         lay(self.root, VOLUME)
         self.bin = tmp / 'bin'
         self.bin.mkdir()
@@ -389,6 +414,142 @@ class ReadRunLogsTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('diskutil unmount /dev/disk15s2', result.stderr)
         self.assertEqual({str(p.relative_to(self.out)) for p in self.out.rglob('*') if p.is_file()}, COPIED)
+
+    # inventory: what is listed, and that nothing is copied or written.
+    def run_inventory(self, volume='disk15s2', card='disk14', role='Data', root=None, find=None):
+        env = dict(os.environ)
+        env['PATH'] = f'{self.bin}{os.pathsep}{env["PATH"]}'
+        env['FAKE_STATE'] = str(self.state_path)
+        env['TMPDIR'] = str(self.scratch)
+        if root is not None:
+            env['SWITCH_LOG_ROOT'] = str(root)
+        if find:
+            fake = self.bin / 'find'
+            fake.write_text(find)
+            fake.chmod(0o755)
+        return subprocess.run(
+            [str(SCRIPT), 'inventory', volume, '--card', card, '--role', role],
+            env=env, capture_output=True, text=True, check=False,
+        )  # fmt: skip
+
+    def listed(self, result):
+        rows = [line.split('\t') for line in result.stdout.splitlines() if line.count('\t') == 3][1:]
+        return {row[3]: row[:3] for row in rows}
+
+    def test_a_data_volume_lists_launch_services_files_with_size_inode_and_mtime(self):
+        lay(self.root, DATA_LS)
+        result = self.run_inventory(root=self.root)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = self.listed(result)
+        self.assertEqual(set(rows), set(DATA_LS))
+        for name, (size, inode, mtime) in rows.items():
+            stat_result = (self.root / name).stat()
+            self.assertEqual((int(size), int(inode)), (stat_result.st_size, stat_result.st_ino))
+            self.assertAlmostEqual(float(mtime), stat_result.st_mtime_ns / 1e9, places=5)
+        self.assertIn('search complete', result.stdout)
+
+    def test_a_preboot_volume_lists_prefetch_lists_and_the_cryptex_images(self):
+        pre = Path(self.tmp.name, 'preboot')
+        lay(pre, {**PREBOOT, **DATA_LS})
+        result = self.run_inventory(role='Preboot', root=pre)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(set(self.listed(result)), PREBOOT_LISTED | {'UUID/cryptex1/current/os.dmg'})
+
+    def test_inventory_copies_nothing_and_writes_nothing(self):
+        lay(self.root, DATA_LS)
+        before = listing(self.root)
+        self.assertEqual(self.run_inventory(root=self.root).returncode, 0)
+        self.assertEqual(listing(self.root), before)
+        self.assertFalse(self.out.exists())
+
+    def test_inventory_leaves_no_temporary_files_whatever_the_search_found(self):
+        for find in (None, FAKE_FIND):
+            self.run_inventory(root=self.root, find=find)
+            self.assertEqual(list(self.scratch.iterdir()), [])
+
+    def test_a_complete_search_with_no_match_says_so(self):
+        result = self.run_inventory(root=self.root)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('no matching file (Data search complete)', result.stdout)
+
+    def test_a_search_that_could_not_enter_a_folder_is_partial_and_never_reports_no_match(self):
+        result = self.run_inventory(root=self.root, find=FAKE_FIND)
+        self.assertEqual(result.returncode, 3)
+        self.assertNotIn('no matching file', result.stdout)
+        self.assertNotIn('search complete', result.stdout)
+        self.assertIn('INCOMPLETE', result.stderr)
+        self.assertIn('Permission denied', result.stderr)
+
+    def test_the_role_is_checked_against_the_volume_and_a_mix_up_is_refused_before_a_mount(self):
+        for volume, role, text in (('disk15s2', 'Preboot', 'not a Preboot volume'),
+                                   ('disk15s3', 'Data', 'not a Data volume'),
+                                   ('disk15s1', 'Data', 'not a Data volume')):
+            self.state['info'][volume] = volume_info(volume, 'disk14s2')
+            self.save()
+            with self.subTest(volume=volume, role=role):
+                self.refused(self.run_inventory(volume=volume, role=role), text)
+
+    def test_a_card_volume_is_listed_from_a_read_only_mount_and_unmounted(self):
+        pre = Path(self.tmp.name, 'preboot')
+        lay(pre, PREBOOT)
+        self.state['mount_path'] = str(pre)
+        self.state['info']['disk15s3'] = volume_info('disk15s3', 'disk14s2')
+        self.save()
+        result = self.run_inventory(volume='disk15s3', role='Preboot')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(set(self.listed(result)), PREBOOT_LISTED | {'UUID/cryptex1/current/os.dmg'})
+        calls = self.calls()
+        self.assertGreater(calls.index('unmount /dev/disk15s3'), calls.index('mount readOnly /dev/disk15s3'))
+        self.assertNotIn('mount /dev/disk15s3', calls)
+        self.assertEqual(self.mounted(), {})
+
+    def test_the_card_checks_of_read_apply_to_inventory(self):
+        self.refused(self.run_inventory(volume='disk13s2', card='disk14'), 'not on the card disk14')
+        self.refused(self.run_inventory(volume='disk13s2', card='disk12'), 'disk image')
+        self.refused(self.run_inventory(card='disk99'), 'not on the card disk99')
+        self.set_info('disk15s2', Internal=True)
+        self.refused(self.run_inventory(), 'Internal')
+
+    def test_inventory_unmounts_after_a_partial_search_and_after_a_writable_mount(self):
+        pre = Path(self.tmp.name, 'preboot')
+        lay(pre, PREBOOT)
+        self.state['mount_path'] = str(pre)
+        self.save()
+        result = self.run_inventory(find=FAKE_FIND)
+        self.assertEqual(result.returncode, 3)
+        self.assertEqual(self.mounted(), {})
+        self.assertIn('unmount /dev/disk15s2', self.calls())
+        self.state['mount_writable'] = True
+        self.save()
+        result = self.run_inventory()
+        self.assertIn('mounted writable', result.stderr)
+        self.assertEqual(self.mounted(), {})
+
+    def test_a_volume_that_will_not_unmount_after_inventory_fails_the_run(self):
+        self.state['unmount_fails'] = True
+        self.save()
+        result = self.run_inventory()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('diskutil unmount /dev/disk15s2', result.stderr)
+
+    def test_inventory_needs_every_argument_in_order_and_a_known_role(self):
+        env = dict(os.environ, PATH=f'{self.bin}{os.pathsep}{os.environ["PATH"]}', FAKE_STATE=str(self.state_path))
+        for args in (['disk15s2', '--card', 'disk14'], ['disk15s2', '--role', 'Data', '--card', 'disk14'],
+                     ['disk15s2', '--card', 'disk14', '--role', 'System'], ['disk15', '--card', 'disk14', '--role', 'Data'],
+                     ['disk15s2', '--card', 'disk14s2', '--role', 'Data'], ['disk15s2', '--card', 'disk14', '--role', '']):
+            with self.subTest(args=args):
+                result = subprocess.run([str(SCRIPT), 'inventory', *args], env=env, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.calls(), [])
+
+    def test_the_inventory_code_cannot_copy_move_remove_or_write(self):
+        text = SCRIPT.read_text()
+        code = text[text.index('file_facts() {'):text.index('case "${1:-}" in')]
+        for forbidden in ('cp ', 'mv ', 'rm ', 'tar ', 'mkdir', 'touch', 'chmod', 'chown', '-delete', '-exec', 'sed -i',
+                          'dd ', 'tee'):
+            self.assertNotIn(forbidden, code)
+        for part in ('Switch-Staging', '*.boot-prefetch', '*.csstore', 'LaunchServices'):
+            self.assertIn(part, code)
 
     # The script as text.
     def test_the_script_only_reads_and_never_looks_a_volume_up_by_name_or_uuid(self):

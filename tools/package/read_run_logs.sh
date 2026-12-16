@@ -4,12 +4,19 @@
 #
 #   read_run_logs.sh list                                  what the Mac sees on external disks
 #   read_run_logs.sh read diskNsM OUT_DIR --card diskN     mount the Data volume diskNsM read only, copy, unmount
+#   read_run_logs.sh inventory diskNsM --card diskN --role Data|Preboot
+#                                                          list files (path, size, inode, mtime), copy nothing
 #
 # diskNsM is the APFS volume (not the container or the partition) and diskN the card's whole disk: the volume is accepted
 # only when its container's physical store is on that disk. A volume name or UUID is never used to find it, because a
 # disk image on the Mac can carry the same ones.
 #
-# SWITCH_LOG_ROOT=<dir> reads from a folder laid out like the Data volume instead of a disk (the host test does).
+# inventory takes the role the volume must have and refuses the other: a Data volume lists Launch Services files and
+# *.csstore, a Preboot volume *.boot-prefetch and what is under Switch-Staging (the cryptex images). The inode is the
+# file id the kernel's prefetch list is keyed by. Exit 3 means some directory could not be searched (a mount that hides
+# root-owned folders from this user needs sudo): the list is then partial, and no match is not a finding.
+#
+# SWITCH_LOG_ROOT=<dir> reads from a folder laid out like the volume instead of a disk (the host test does).
 set -u
 
 # Paths on the Data volume (iOS's /private/var). Directories are copied whole, the patterns are searched for.
@@ -18,6 +25,7 @@ SEARCH_UNDER="containers/Shared/SystemGroup"
 BIGGEST_K=131072
 
 LIST_FILE=""
+ERR_FILE=""
 MOUNTED_BY_US=""
 STATUS=0
 
@@ -27,6 +35,7 @@ fail() { echo "FAILED: $*" >&2; exit 1; }
 # unmount is reported and makes the run fail, whatever else happened.
 cleanup() {
   [ -n "$LIST_FILE" ] && rm -f "$LIST_FILE"
+  [ -n "$ERR_FILE" ] && rm -f "$ERR_FILE"
   if [ -n "$MOUNTED_BY_US" ]; then
     if diskutil unmount "/dev/$MOUNTED_BY_US" >/dev/null 2>&1; then
       MOUNTED_BY_US=""
@@ -61,9 +70,9 @@ list_disks() {
 }
 
 # What the card's volume is, checked from the structured data: APFS, on external removable media, in a container whose
-# physical store sits on the card's disk, and the Data role.
+# physical store sits on the card's disk, and the role asked for (Data unless the third argument says otherwise).
 check_volume() {
-  vol="$1"; card="$2"
+  vol="$1"; card="$2"; role="${3:-Data}"
   PLIST="$(info_plist "$vol")"
   [ -n "$PLIST" ] || fail "no information for $vol"
   need FilesystemType apfs "$vol"
@@ -88,26 +97,27 @@ check_volume() {
   protocol="$(value BusProtocol)"
   [ "$protocol" != "Disk Image" ] || fail "$card is a disk image, not a card"
   echo "$vol: APFS in $container, store $store on $card (${protocol:-bus unknown}), external, removable"
-  check_role "$vol" "$container"
+  check_role "$vol" "$container" "$role"
 }
 
-# The Data role from `diskutil apfs list`: the volume must list it among its Roles.
+# The role from `diskutil apfs list`: the volume must list it among its Roles.
 check_role() {
-  vol="$1"; container="$2"
+  vol="$1"; container="$2"; role="$3"
   PLIST="$(diskutil apfs list -plist "$container" 2>/dev/null)"
   [ -n "$PLIST" ] || fail "diskutil apfs list gave nothing for $container"
   i=0
   while [ -n "$(value Containers.0.Volumes.$i.DeviceIdentifier)" ]; do
     if [ "$(value Containers.0.Volumes.$i.DeviceIdentifier)" = "$vol" ]; then
-      j=0
+      j=0; roles=""
       while [ -n "$(value Containers.0.Volumes.$i.Roles.$j)" ]; do
-        if [ "$(value Containers.0.Volumes.$i.Roles.$j)" = "Data" ]; then
-          echo "$vol: role Data"
+        if [ "$(value Containers.0.Volumes.$i.Roles.$j)" = "$role" ]; then
+          echo "$vol: role $role"
           return 0
         fi
+        roles="$roles $(value Containers.0.Volumes.$i.Roles.$j)"
         j=$((j + 1))
       done
-      fail "$vol is not a Data volume (roles: $(value Containers.0.Volumes.$i.Roles.0))"
+      fail "$vol is not a $role volume (roles:${roles:- none})"
     fi
     i=$((i + 1))
   done
@@ -158,6 +168,54 @@ copy_out() {
   echo "empty files: $(cd "$out" && find . -type f -size 0 | wc -l | tr -d ' ')"
 }
 
+# file_facts PATH: size, inode and mtime in seconds with the fraction, from the file itself (GNU stat on the host test,
+# BSD stat on the Mac).
+file_facts() {
+  if stat --version >/dev/null 2>&1; then stat -c '%s %i %.9Y' -- "$1"; else stat -f '%z %i %Fm' "$1"; fi
+}
+
+# The files each role is searched for, as find expressions run in the volume's root.
+search_role() {
+  case "$1" in
+  Data)
+    find . -type f \( -name '*.csstore' -o -path '*LaunchServices*' -o -path '*/com.apple.lsd*' -o -name 'lsdschemes*' \) -print0
+    ;;
+  Preboot)
+    find . -type f \( -name '*.boot-prefetch' -o -path '*/Switch-Staging/*' -o \( -ipath '*cryptex*' -iname '*.dmg' \) \) -print0
+    ;;
+  esac
+}
+
+# Prints the matches and how the search ended. find's own errors (a directory this user may not enter) are kept apart
+# from "no match": either one is told, and a search with errors exits 3.
+inventory() {
+  root="$1"; role="$2"
+  [ -d "$root" ] || fail "no such folder: $root"
+  LIST_FILE="$(mktemp)"; ERR_FILE="$(mktemp)"
+  (cd "$root" && search_role "$role") >"$LIST_FILE" 2>"$ERR_FILE"
+  search_status=$?
+  count=0
+  printf '%s\t%s\t%s\t%s\n' size inode mtime path
+  while IFS= read -r -d '' path; do
+    path="${path#./}"
+    if facts="$(cd "$root" && file_facts "$path" 2>>"$ERR_FILE")"; then
+      read -r size inode mtime <<<"$facts"
+      printf '%s\t%s\t%s\t%s\n' "$size" "$inode" "$mtime" "$path"
+      count=$((count + 1))
+    else
+      echo "cannot read the facts of $path" >>"$ERR_FILE"
+    fi
+  done < <(sort -z "$LIST_FILE")
+  errors="$(grep -c . "$ERR_FILE")"
+  if [ "$search_status" -ne 0 ] || [ "$errors" -gt 0 ]; then
+    echo "inventory ($role): $count files; search INCOMPLETE, $errors errors, no match is not a finding" >&2
+    head -5 "$ERR_FILE" >&2
+    return 3
+  fi
+  [ "$count" -gt 0 ] || echo "no matching file ($role search complete)"
+  echo "inventory ($role): $count files; search complete"
+}
+
 case "${1:-}" in
 list)
   list_disks
@@ -175,7 +233,23 @@ read)
   mount_read_only "$dev"
   copy_out "$MOUNT" "$3"
   ;;
+inventory)
+  [ $# -eq 6 ] && [ "$3" = "--card" ] && [ "$5" = "--role" ] || fail "usage: $0 inventory diskNsM --card diskN --role Data|Preboot"
+  dev="$2"; card="$4"; role="$6"
+  printf '%s' "$dev" | grep -Eq '^disk[0-9]+s[0-9]+$' || fail "not a volume like disk15s2: $dev"
+  printf '%s' "$card" | grep -Eq '^disk[0-9]+$' || fail "not a whole disk like disk14: $card"
+  case "$role" in Data|Preboot) ;; *) fail "the role is Data or Preboot, not '$role'";; esac
+  if [ -n "${SWITCH_LOG_ROOT:-}" ]; then
+    inventory "$SWITCH_LOG_ROOT" "$role"
+    exit $?
+  fi
+  check_volume "$dev" "$card" "$role"
+  mount_read_only "$dev"
+  inventory "$MOUNT" "$role"
+  status=$?
+  exit $status
+  ;;
 *)
-  fail "usage: $0 list | $0 read diskNsM OUT_DIR --card diskN"
+  fail "usage: $0 list | $0 read diskNsM OUT_DIR --card diskN | $0 inventory diskNsM --card diskN --role Data|Preboot"
   ;;
 esac
